@@ -1459,7 +1459,7 @@ sequenceDiagram
 
 ```mermaid
 sequenceDiagram
-    participant Actor as Owning Player / Game Master
+    participant User as Owning Player / Game Master
     participant UA as user-admin (RBAC & Group Clock)
     participant Reg as character-registry (PostgreSQL 18+)
     participant Sheet as sheet-aggregator & attr-*
@@ -1468,16 +1468,16 @@ sequenceDiagram
     participant Gest as sim-gestation & sim-prenatal-loss
 
     alt Player Joining Group G with Era-Alive Owned Character (Live or Already-Simulated)
-        Actor->>UA: SelectGroupCharacter(group_id=G, character_id=C)
+        User->>UA: SelectGroupCharacter(group_id=G, character_id=C)
         UA->>Reg: Verify owner == Actor, not child born in G, date_of_birth <= T_sim < date_of_death
         Reg-->>UA: Eligible (simulation_mode = REPLAY_IMMUTABLE if life_simulation_status == COMPLETED)
         UA->>Reg: Record GROUP_CHARACTER_PARTICIPATION (role=PLAYER_CHARACTER, mode=REPLAY_IMMUTABLE, activated_by=Actor)
     else Player Lacks Era-Alive Character in Group G (Two-Path Fallback)
-        Actor->>UA: Choose Generate (PLAYER_GROUP_JOIN) OR ClaimNpcOwnership(group_id=G, npc_id=C)
+        User->>UA: Choose Generate (PLAYER_GROUP_JOIN) OR ClaimNpcOwnership(group_id=G, npc_id=C)
         UA->>Reg: Verify Player has zero era-alive owned chars - atomic UPDATE owner_user_id WHERE owner_user_id IS NULL RETURNING OLD, NEW
         Reg-->>UA: Ownership transferred (NPC_OWNERSHIP_CLAIM + audit_log + character.ownership.claimed - history stays immutable if already simulated)
     else Game Master Activating Unowned NPC in Group G
-        Actor->>UA: ActivateGroupNpc(group_id=G, character_id=C)
+        User->>UA: ActivateGroupNpc(group_id=G, character_id=C)
         UA->>Reg: Verify Actor is GM of G, owner_user_id IS NULL (denied if Player-owned), date_of_birth <= T_sim < date_of_death
         Reg-->>UA: Activated as GROUP_CHARACTER_PARTICIPATION (role=NPC, mode=REPLAY_IMMUTABLE if completed, activated_by=GM)
     end
@@ -1497,7 +1497,7 @@ sequenceDiagram
             Gest->>Reg: Append scoped pregnancy-driven maternal writes (weight_kg, waking HR, BP, cycle suppression, fertility=0, recovery, rh_sensitized) with pregnancy_id inside [started_at_sim, recovery_end_sim] (non-pregnancy attrs & date_of_death stay immutable)
             Reg-->>Sheet: Emit character.history.appended (invalidate cached maternal views across [started_at_sim, recovery_end_sim] & post-sensitization)
         else Biological Window Blocked (Pre-Ovulation, Climacteric, Overlap, Forward Collision, Post-Death, or No Oocyte)
-            Conc-->>Actor: Conception biologically disallowed in finished life timeline
+            Conc-->>User: Conception biologically disallowed in finished life timeline
         end
     end
 ```
@@ -1566,19 +1566,19 @@ sequenceDiagram
     Note over RP: Structural schema rule: strictly 2 scalar UUIDs (never 1, never >= 3)
     RP->>UA: AuthorizeSimulationStart(actor, scope, group_id?, male_id, female_id, T_sim)
 
-    alt scope == GROUP (In-Group Simulation)
+    alt scope equals GROUP (In-Group Simulation)
         UA-->>UA: Require actor_role == GAME_MASTER AND group.game_master_id == actor (Players & other GMs -> PermissionDenied)
         UA->>Reg: ValidateSimulationPairAndTimelines [FOR UPDATE on (min_id, max_id)]
         Reg-->>Reg: Verify male.gender==MALE, female.gender==FEMALE, male!=female, both ACTIVE in group_id
-        Reg-->>Reg: Verify both simultaneously alive & fertile at group T_sim (fertility_score > 0; 6-gate check if female REPLAY_IMMUTABLE)
-    else scope == PLAYER_STANDALONE (Off-Group Player Simulation)
+        Reg-->>Reg: Verify both simultaneously alive & fertile at group T_sim (fertility_score > 0 - 6-gate check if female REPLAY_IMMUTABLE)
+    else scope equals PLAYER_STANDALONE (Off-Group Player Simulation)
         UA-->>UA: Require group_id == NULL & no GM roleplay_event_id (enforce Player standalone quota/cooldown)
         UA->>Reg: ValidateSimulationPairAndTimelines [FOR UPDATE on (min_id, max_id)]
         Reg-->>Reg: Verify male.gender==MALE, female.gender==FEMALE, male!=female
         Reg-->>Reg: Verify male.owner_user_id == actor AND female.owner_user_id == actor (mutual ownership)
         Reg-->>Reg: Verify ZERO active GROUP_CHARACTER_PARTICIPATION & ZERO active GROUP_MEMBERSHIP selections for BOTH characters
         Reg-->>Reg: Verify T_sim strictly outside ALL [entry_sim_date, exit_sim_date] timelines of BOTH characters (plus projected female gestation/recovery non-overlap)
-        Reg-->>Reg: Verify both simultaneously alive & fertile at T_sim (fertility_score > 0; 6-gate check if female REPLAY_IMMUTABLE)
+        Reg-->>Reg: Verify both simultaneously alive & fertile at T_sim (fertility_score > 0 - 6-gate check if female REPLAY_IMMUTABLE)
     end
 
     alt Any Rule Violated
