@@ -7,9 +7,10 @@ This file provides authoritative instructions for AI coding agents and contribut
 ## 1. Project Overview & Current Phase
 
 - **What PrincessPink Is:** An open-source, scientific, population-level simulation of human reproduction and generational lineage presented through a pen-and-paper RPG interface.
-- **Current Stage:** Phase 0 (Architectural Foundation). Shared libraries under `libs/` and microservices under `services/` are being built incrementally according to the phased roadmap in `docs/Concept.md`.
+- **Current Stage:** Phase 0 (Architectural Foundation). Shared libraries under `libs/` and microservices under `services/` are being built incrementally according to the phased roadmap in [`docs/ROADMAP.md`](docs/ROADMAP.md) and [`docs/Concept.md`](docs/Concept.md).
 - **Authoritative Documentation:**
   - [`docs/Concept.md`](docs/Concept.md) — Domain model, lifecycle, genetics/simulation rules, service catalog, storage, and AKS deployment architecture.
+  - [`docs/ROADMAP.md`](docs/ROADMAP.md) — High-level project roadmap (Phases 0–5), Phase 0 → Phase 1 exit criteria, and GitHub issue triage.
   - [`docs/architecture/ADR-0001`](docs/architecture/ADR-0001-minimum-postgresql-version.md) — Minimum PostgreSQL 18+ baseline.
   - [`docs/architecture/ADR-0002`](docs/architecture/ADR-0002-world-chat-microservices-and-server-selection.md) — World Chat microservices & server selection.
   - [`docs/architecture/ADR-0003`](docs/architecture/ADR-0003-shared-logging-library.md) — Shared structured logging (`libs/logging`).

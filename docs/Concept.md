@@ -1030,6 +1030,7 @@ princesspink/
 │   └── sim-lifecycle/
 ├── docs/
 │   ├── Concept.md           # This technical concept
+│   ├── ROADMAP.md           # High-level project roadmap, Phase 0 exit gates & issue triage
 │   ├── api/                 # OpenAPI & Protobuf API specifications
 │   ├── architecture/        # ADRs, sequence diagrams, infrastructure specs
 │   └── runbooks/            # Operational & incident response runbooks
@@ -1629,6 +1630,8 @@ PrincessPink runs on **Azure Kubernetes Service (AKS)** using **Azure CNI** with
 ---
 
 ## 9. Phased Implementation Roadmap
+
+*(For Phase 0 → Phase 1 transition criteria, phase exit gates, and GitHub issue triage across Phases 0–5, see [`docs/ROADMAP.md`](ROADMAP.md).)*
 
 1. **Phase 1 — Platform Foundation**
    - Establish shared `libs/` libraries (logging per [ADR-0003](architecture/ADR-0003-shared-logging-library.md), OpenTelemetry per [ADR-0004](architecture/ADR-0004-shared-opentelemetry-observability.md), gRPC contracts per [ADR-0005](architecture/ADR-0005-shared-grpc-protobuf-contracts.md), config per [ADR-0006](architecture/ADR-0006-shared-configuration-library.md), UUID utilities per [ADR-0007](architecture/ADR-0007-shared-uuid-utilities.md)), `Makefile` ([ADR-0008](architecture/ADR-0008-multi-module-makefile-build-automation.md)), and GitHub Actions CI ([ADR-0009](architecture/ADR-0009-github-actions-ci-cd.md)).

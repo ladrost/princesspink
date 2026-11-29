@@ -56,9 +56,10 @@ Whether you are proposing a scientific model refinement, writing a shared librar
 
 ## Before You Start
 
-PrincessPink is currently in **Phase 0 (Architectural Foundation)**, transitioning into **Phase 1 (Platform Foundation)** as described in [`docs/Concept.md`](docs/Concept.md#9-phased-implementation-roadmap). Before opening a pull request, familiarize yourself with the project's authoritative documentation:
+PrincessPink is currently in **Phase 0 (Architectural Foundation)**, transitioning into **Phase 1 (Platform Foundation)** as described in [`docs/ROADMAP.md`](docs/ROADMAP.md) and [`docs/Concept.md`](docs/Concept.md#9-phased-implementation-roadmap). Before opening a pull request, familiarize yourself with the project's authoritative documentation:
 
 - **[`README.md`](README.md)** — Project overview, architecture summary, and roadmap.
+- **[`docs/ROADMAP.md`](docs/ROADMAP.md)** — High-level project roadmap, Phase 0 → Phase 1 transition criteria, and GitHub issue triage.
 - **[`docs/Concept.md`](docs/Concept.md)** — Domain model, character lifecycle, genetics/simulation rules, microservice catalog, persistence strategy, and AKS deployment design.
 - **[`docs/architecture/`](docs/architecture/)** — Architecture Decision Records ([ADR-0001](docs/architecture/ADR-0001-minimum-postgresql-version.md) through [ADR-0014](docs/architecture/ADR-0014-compulsory-go-and-open-source-source-code-documentation.md)).
 - **[`AGENTS.md`](AGENTS.md)** — Coding standards, domain invariants, linter policies, and shared library rules (applies to both human contributors and AI coding agents).

@@ -85,6 +85,7 @@ princesspink/
 │   └── workflows/          # CI/CD pipelines (lint, test, security scan, container build & deploy)
 ├── docs/
 │   ├── Concept.md          # Comprehensive technical concept & architecture specification
+│   ├── ROADMAP.md          # High-level project roadmap, Phase 0 exit gates & issue triage
 │   ├── api/                # OpenAPI & Protobuf API specifications
 │   ├── architecture/       # Architecture Decision Records (ADRs) & infrastructure specs
 │   └── runbooks/           # Operational & incident response runbooks
@@ -147,7 +148,7 @@ make versions
 
 ## Project Status & Roadmap
 
-PrincessPink is currently in **Phase 0 / Architectural Foundation**. Planned implementation phases (detailed in [docs/Concept.md](docs/Concept.md#9-phased-implementation-roadmap)):
+PrincessPink is currently in **Phase 0 / Architectural Foundation**. See [`docs/ROADMAP.md`](docs/ROADMAP.md) for the high-level project roadmap, mandatory **Phase 0 → Phase 1 transition criteria**, and GitHub issue triage (aligned with [docs/Concept.md](docs/Concept.md#9-phased-implementation-roadmap)):
 
 1. **Phase 1 — Platform Foundation:** Shared `libs/` libraries (logging [ADR-0003](docs/architecture/ADR-0003-shared-logging-library.md), OpenTelemetry [ADR-0004](docs/architecture/ADR-0004-shared-opentelemetry-observability.md), gRPC contracts [ADR-0005](docs/architecture/ADR-0005-shared-grpc-protobuf-contracts.md), config [ADR-0006](docs/architecture/ADR-0006-shared-configuration-library.md), UUID utilities [ADR-0007](docs/architecture/ADR-0007-shared-uuid-utilities.md)), `Makefile` ([ADR-0008](docs/architecture/ADR-0008-multi-module-makefile-build-automation.md)), GitHub Actions CI ([ADR-0009](docs/architecture/ADR-0009-github-actions-ci-cd.md)), and `user-admin` with PostgreSQL, Argon2id auth, RBAC (`PLAYER` / `GAME_MASTER` / `SYSTEM_ADMIN`), and Group management ([ADR-0010](docs/architecture/ADR-0010-user-admin-auth-rbac-and-group-management.md)).
 2. **Phase 2 — Character Sheet, Chat, Static Website & Frontend MVP:** `frontend-gateway`, `frontend-website`, `website-service` (built-in pure-Go static website service editable by `SYSTEM_ADMIN` for Landing Page, Imprint, Privacy Policy, and native public service results presentation without Ghost/WordPress/Drupal per [ADR-0013](docs/architecture/ADR-0013-static-website-service-and-public-results-presentation.md)), `frontend-sheets`, `frontend-gm`, `frontend-chat`, `chat-service`, `chat-world-registry` (player-selectable World Chat Servers, Group Chat, and 1-to-1 Direct Messages), `character-registry`, `sheet-aggregator`, initial `attr-*` microservices, and `portrait-renderer`.
@@ -160,6 +161,7 @@ PrincessPink is currently in **Phase 0 / Architectural Foundation**. Planned imp
 ## Documentation
 
 - **[Technical Concept (`docs/Concept.md`)](docs/Concept.md)** — Full domain model, ER & sequence diagrams, character lifecycle, gamete DNA & SQLite architecture, microservice catalog, chat design, Azure AKS topology, and glossary.
+- **[Project Roadmap (`docs/ROADMAP.md`)](docs/ROADMAP.md)** — High-level project roadmap (Phases 0–5), Phase 0 → Phase 1 transition criteria, phase exit gates, and GitHub issue triage.
 - **[API Specifications (`docs/api/`)](docs/api/)** — OpenAPI and Protobuf contract documentation (planned).
 - **[Architecture Docs (`docs/architecture/`)](docs/architecture/)** — Architecture Decision Records (ADRs) and infrastructure specifications:
   - [ADR-0001: Minimum PostgreSQL Version (PostgreSQL 18+)](docs/architecture/ADR-0001-minimum-postgresql-version.md)
