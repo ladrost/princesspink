@@ -3,13 +3,13 @@
 - **Status:** Accepted
 - **Date:** 2026-11-22
 - **Deciders:** PrincessPink Architecture
-- **Related Documents:** [`docs/Concept.md`](../Concept.md), [`README.md`](../../README.md), [`ADR-0004`](ADR-0004-shared-opentelemetry-observability.md), [`ADR-0006`](ADR-0006-shared-configuration-library.md), [`ADR-0007`](ADR-0007-shared-uuid-utilities.md)
+- **Related Documents:** [`docs/Concept.md`](../Concept.md), [`README.md`](../../README.md), [`ADR-0004`](ADR-0004-shared-opentelemetry-observability.md), [`ADR-0006`](ADR-0006-shared-configuration-library.md), [`ADR-0007`](ADR-0007-shared-uuid-utilities.md), [`ADR-0015`](ADR-0015-scientific-access-role-and-biology-statistics-microservices.md)
 
 ---
 
 ## Context
 
-PrincessPink decomposes its platform into dozens of independently versioned Go (`1.27+`) microservices across six functional domains (`frontend-*`, `website-service`, `user-admin`, `chat-*`, `character-registry`/`sheet-aggregator`/`attr-*`, and `sim-*`) running on **Azure Kubernetes Service (AKS)** and shipping logs to **Azure Monitor & Log Analytics** (Concept §6.2 & §7.1).
+PrincessPink decomposes its platform into dozens of independently versioned Go (`1.27+`) microservices across seven functional domains (`frontend-*`, `website-service`, `user-admin`, `chat-*`, `character-registry`/`sheet-aggregator`/`attr-*`, `sim-*`, and `stats-*`) running on **Azure Kubernetes Service (AKS)** and shipping logs to **Azure Monitor & Log Analytics** (Concept §6.2 & §7.1).
 
 Without a shared logging library under `libs/logging`:
 
@@ -87,7 +87,7 @@ PrincessPink establishes a shared Go module **`libs/logging`** built strictly on
 ## Consequences
 
 ### Positive
-- Uniform, machine-parseable JSON logs across all AKS namespaces (`frontend`, `website`, `user-admin`, `chat`, `character-sheet`, `simulation`).
+- Uniform, machine-parseable JSON logs across all AKS namespaces (`frontend`, `website`, `user-admin`, `chat`, `character-sheet`, `simulation`, `statistics`).
 - Automatic correlation between logs, OpenTelemetry traces, and PrincessPink domain entities (`character_uuid`, `group_id`, `user_uuid`).
 - Zero third-party logging framework lock-in; seamless interoperability with Go 1.27+ libraries.
 
