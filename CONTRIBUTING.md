@@ -59,6 +59,7 @@ Whether you are proposing a scientific model refinement, writing a shared librar
 PrincessPink is currently in **Phase 0 (Architectural Foundation)**, transitioning into **Phase 1 (Platform Foundation)** as described in [`docs/ROADMAP.md`](docs/ROADMAP.md) and [`docs/Concept.md`](docs/Concept.md#9-phased-implementation-roadmap). Before opening a pull request, familiarize yourself with the project's authoritative documentation:
 
 - **[`README.md`](README.md)** — Project overview, architecture summary, and roadmap.
+- **[`docs/DEVELOPER_GUIDE.md`](docs/DEVELOPER_GUIDE.md)** — Hands-on Go 1.27+ software engineering playbook (Linux-only local setup, `go.work`, canonical microservice anatomy, `libs/*` usage, compulsory documentation per [ADR-0014](docs/architecture/ADR-0014-compulsory-go-and-open-source-source-code-documentation.md), persistence/simulation patterns, security/WebSockets, testing, profiling, and release workflows).
 - **[`docs/ROADMAP.md`](docs/ROADMAP.md)** — High-level project roadmap, Phase 0 → Phase 1 transition criteria, and GitHub issue triage.
 - **[`docs/SETUP.md`](docs/SETUP.md)** — End-to-end 9-stage Setup & Bootstrap guide for local Linux dev/test and Azure AKS clouds ([ADR-0017](docs/architecture/ADR-0017-system-setup-and-bootstrap-process.md)).
 - **[`docs/Concept.md`](docs/Concept.md)** — Domain model, character lifecycle, genetics/simulation rules, microservice catalog, persistence strategy, and AKS deployment design.

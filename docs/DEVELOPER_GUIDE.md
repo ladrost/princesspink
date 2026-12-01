@@ -313,17 +313,19 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 	"os"
 	"os/signal"
 	"syscall"
 	"time"
 )
 
-// Build metadata injected at link time by root Makefile (`make build`).
+// Build metadata injected at link time by root Makefile via -ldflags.
 var (
-	Version   = "0.0.0-dev"
-	Commit    = "unknown"
+	// Version is the semantic version read from services/<svc>/VERSION.
+	Version = "0.0.0-dev"
+	// Commit is the short Git commit SHA of the build.
+	Commit = "unknown"
+	// BuildDate is the UTC RFC 3339 timestamp of the build.
 	BuildDate = "unknown"
 )
 
@@ -356,18 +358,33 @@ func run(args []string) error {
 	}
 }
 
+// Drainable represents a server, consumer, or SQLite store that flushes
+// in-flight work cleanly during SIGTERM shutdown (ADR-0018).
+type Drainable interface {
+	Shutdown(ctx context.Context) error
+}
+
 func runServe(ctx context.Context) error {
-	// 1. Load & fail-fast validate typed config (`libs/config`), rejecting
+	// 1. Load and fail-fast validate typed config (libs/config), rejecting
 	//    plaintext transports in dev/staging/prod (ADR-0006, ADR-0012).
-	// 2. Construct structured JSON logger (`libs/logging`) with Version/Commit.
-	// 3. Initialize OpenTelemetry & :9090 /healthz, /readyz, /metrics (`libs/telemetry`).
+	// 2. Construct structured JSON logger (libs/logging) with Version/Commit.
+	// 3. Initialize OpenTelemetry and :9090 /healthz, /readyz, /metrics (libs/telemetry).
 	// 4. Construct repository, domain service, gRPC/HTTP servers, and outbox relay.
-	// 5. Block on <-ctx.Done(), flip /readyz to 503, and drain within bounded timeout.
+	var components []Drainable
+
+	// Wait until SIGTERM or SIGINT arrives, then flip /readyz to 503 and drain.
+	<-ctx.Done()
+
 	shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 45*time.Second)
 	defer cancel()
-	_ = shutdownCtx
-	_ = slog.Default // Replaced by injected libs/logging *slog.Logger in real services.
-	return nil
+
+	var errs []error
+	for _, c := range components {
+		if err := c.Shutdown(shutdownCtx); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
 }
 
 func runMigrate(ctx context.Context) error {
@@ -468,7 +485,7 @@ package transfer
 
 import (
 	"context"
-	"fmt"
+	"errors"
 	"log/slog"
 	"time"
 )
@@ -494,13 +511,13 @@ type Service struct {
 // NewService constructs a transfer [Service] with validated dependencies.
 func NewService(store CharacterOwnershipStore, clock Clock, logger *slog.Logger) (*Service, error) {
 	if store == nil {
-		return nil, fmt.Errorf("new transfer service: store is required")
+		return nil, errors.New("new transfer service: store is required")
 	}
 	if clock == nil {
-		return nil, fmt.Errorf("new transfer service: clock is required")
+		return nil, errors.New("new transfer service: clock is required")
 	}
 	if logger == nil {
-		return nil, fmt.Errorf("new transfer service: logger is required")
+		return nil, errors.New("new transfer service: logger is required")
 	}
 	return &Service{store: store, clock: clock, logger: logger}, nil
 }
@@ -563,15 +580,23 @@ package aggregator
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
-	"sync"
 	"time"
 
 	"golang.org/x/sync/errgroup"
 )
 
+// AttributeSpec describes a single attribute service to query during sheet fan-out.
+type AttributeSpec struct {
+	// Key identifies the attribute microservice (for example, "desire-points").
+	Key string
+	// Required aborts the fan-out when true; optional attributes degrade gracefully.
+	Required bool
+}
+
 // AttributeResult holds either a calculated sheet attribute payload or a
-// graceful-degradation flag when an individual attr-* service timed out.
+// graceful-degradation flag when an optional attr-* service timed out.
 type AttributeResult struct {
 	Key      string
 	Value    string
@@ -584,46 +609,48 @@ type AttributeClient interface {
 }
 
 // FanOutAttributes queries attribute microservices concurrently with bounded
-// parallelism and per-call deadlines, degrading individual failures cleanly.
+// parallelism and per-call deadlines, aborting on required failures while
+// degrading optional failures cleanly.
 func FanOutAttributes(
 	ctx context.Context,
 	client AttributeClient,
 	logger *slog.Logger,
 	characterID string,
-	keys []string,
+	specs []AttributeSpec,
 	perCallTimeout time.Duration,
-) []AttributeResult {
-	results := make([]AttributeResult, len(keys))
-	var mu sync.Mutex
+) ([]AttributeResult, error) {
+	results := make([]AttributeResult, len(specs))
 
-	// Use errgroup without cancelling siblings so one slow attr-* service
-	// degrades gracefully instead of failing the entire character sheet.
-	var g errgroup.Group
+	g, gCtx := errgroup.WithContext(ctx)
 	g.SetLimit(8)
 
-	for i, key := range keys {
+	for i, spec := range specs {
 		g.Go(func() error {
-			callCtx, cancel := context.WithTimeout(ctx, perCallTimeout)
+			callCtx, cancel := context.WithTimeout(gCtx, perCallTimeout)
 			defer cancel()
 
-			val, err := client.Calculate(callCtx, key, characterID)
-			mu.Lock()
-			defer mu.Unlock()
+			// Writing to disjoint index i is race-free without locking.
+			val, err := client.Calculate(callCtx, spec.Key, characterID)
 			if err != nil {
+				if spec.Required {
+					return fmt.Errorf("calculate required attribute %s: %w", spec.Key, err)
+				}
 				logger.WarnContext(callCtx, "attribute calculation degraded",
-					slog.String("attribute_key", key),
+					slog.String("attribute_key", spec.Key),
 					slog.String("error", err.Error()),
 				)
-				results[i] = AttributeResult{Key: key, Degraded: true}
+				results[i] = AttributeResult{Key: spec.Key, Degraded: true}
 				return nil
 			}
-			results[i] = AttributeResult{Key: key, Value: val}
+			results[i] = AttributeResult{Key: spec.Key, Value: val}
 			return nil
 		})
 	}
 
-	_ = g.Wait() // All goroutines return nil by design after recording degradation.
-	return results
+	if err := g.Wait(); err != nil {
+		return nil, err
+	}
+	return results, nil
 }
 ```
 
@@ -727,7 +754,30 @@ func (p Pool) CanStartIntercourse() bool {
 
 ### 5.3 Runnable `Example*` Tests, Module `README.md` & `CHANGELOG.md`
 
-- **Runnable `Example*` Functions (Enforced by `testableexamples` & `make test-race`):** Every shared package under `libs/` (and any reusable exported Go API) **must** include runnable `Example*` functions in `example_test.go` with verified `// Output:` (or `// Unordered output:`) comments so documentation is continuously compiled, executed, and rendered via `make doc` (`go doc -all -ex`).
+- **Runnable `Example*` Functions (Enforced by `testableexamples` & `make test-race`):** Every shared package under `libs/` (and any reusable exported Go API) **must** include runnable `Example*` functions in `example_test.go` with verified `// Output:` (or `// Unordered output:`) comments so documentation is continuously compiled, executed, and rendered via `make doc` (`go doc -all -ex`):
+
+```go
+// SPDX-License-Identifier: BSD-3-Clause
+
+package desire_test
+
+import (
+	"fmt"
+
+	"github.com/ladrost/princesspink/services/sim-roleplay/internal/domain/desire"
+)
+
+func ExamplePool_CanStartIntercourse() {
+	satisfied := desire.Pool{Current: 0, Max: 36}
+	ready := desire.Pool{Current: 18, Max: 36}
+
+	fmt.Println(satisfied.CanStartIntercourse())
+	fmt.Println(ready.CanStartIntercourse())
+	// Output:
+	// false
+	// true
+}
+```
 - **Per-Module & Per-Service `README.md`:** Every `libs/<module>/` and `services/<service>/` must include a concise `README.md` covering:
   1. Bounded responsibility and links to [`docs/Concept.md`](Concept.md) and governing ADRs.
   2. Owned PostgreSQL 18+ schema/tables or SQLite reference/gamete artifacts.
@@ -890,6 +940,7 @@ package prng
 
 import (
 	"crypto/sha256"
+	"encoding/binary"
 	"math/rand/v2"
 )
 
@@ -900,14 +951,13 @@ import (
 // GROUP runs or ("standalone", runID, simTick, subsystem) for PLAYER_STANDALONE
 // runs. Do NOT use this generator for cryptographic tokens or secrets.
 func NewDeterministic(parts ...string) *rand.Rand {
-	h := sha256.New()
+	var buf []byte
 	for _, p := range parts {
-		// Null-byte framing prevents ambiguous concatenation such as ("ab","c") vs ("a","bc").
-		_, _ = h.Write([]byte(p))
-		_, _ = h.Write([]byte{0})
+		// Length-prefix framing prevents ambiguous concatenation such as ("ab","c") vs ("a","bc").
+		buf = binary.AppendUvarint(buf, uint64(len(p)))
+		buf = append(buf, p...)
 	}
-	var seed [32]byte
-	h.Sum(seed[:0])
+	seed := sha256.Sum256(buf)
 	return rand.New(rand.NewChaCha8(seed))
 }
 ```
