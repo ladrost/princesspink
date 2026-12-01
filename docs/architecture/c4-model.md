@@ -24,7 +24,7 @@
   - [4.3 Component Diagram: `user-admin` (Identity, 4-Role Governance, Groups & Sealed Setup)](#43-component-diagram-user-admin-identity-4-role-governance-groups--sealed-setup)
   - [4.4 Component Diagram: `character-registry` & `sheet-aggregator` (Temporal Ledger, Lineage ACL & Attribute Fan-Out)](#44-component-diagram-character-registry--sheet-aggregator-temporal-ledger-lineage-acl--attribute-fan-out)
   - [4.5 Component Diagram: Simulation Pipeline & Gamete SQLite Engine (`sim-*`)](#45-component-diagram-simulation-pipeline--gamete-sqlite-engine-sim-)
-  - [4.6 Component Diagram: Biology Statistics CQRS (`stats-*`) & Private Technical SysAdmin (`sysadmin-service`)](#46-component-diagram-biology-statistics-cqrs-stats--private-technical-sysadmin-sysadmin-service)
+  - [4.6 Component Diagram: Biology Statistics CQRS (`stats-*`) & Private Technical SysAdmin (`sysadmin-service`)](#46-component-diagram-biology-statistics-cqrs-stats---private-technical-sysadmin-sysadmin-service)
 - [5. Level 4 — Code (Go Workspace, Interfaces, Contracts & Physical Schemas)](#5-level-4--code-go-workspace-interfaces-contracts--physical-schemas)
   - [5.1 Open-Source C4 Level 4 Principle (Live Contracts Over Stale Diagrams)](#51-open-source-c4-level-4-principle-live-contracts-over-stale-diagrams)
   - [5.2 Multi-Module Go 1.27+ Workspace Layout (`go.work`)](#52-multi-module-go-127-workspace-layout-gowork)
@@ -179,7 +179,7 @@ flowchart TB
     FSci -->|"mTLS gRPC"| SAGG
     FS & FG -->|"mTLS gRPC"| SA & CR & GAM & UA
     FG -->|"mTLS gRPC"| SCLK & SCTL
-    PR -. "Facial traits ONLY (no breast profile)" .-> SA
+    PR -.->|"Facial traits ONLY (no breast profile)"| SA
     FC -->|"mTLS gRPC"| CS & CWR
 
     WS -->|"mTLS gRPC (Read-Only Snapshots)"| UA & CWR & GAM & SAGG
@@ -198,9 +198,9 @@ flowchart TB
 
     UA & WS & CS & CWR & CR & GAM & SCLK & SING & SAGG & SCALC & SSYS -->|"PG TLS 1.3 verify-full<br/>(Strict Own-Schema Role Only)"| PG
     FSYS -->|"mTLS gRPC"| SSYS & UA
-    SSYS -. "Ephemeral Job Dispatch" .-> AZJOB
+    SSYS -.->|"Ephemeral Job Dispatch"| AZJOB
     SSYS -->|"mTLS gRPC (Closed Ops Only)"| UA & ECO & WS & CWR & SCLK & SAGG
-    GW & UA & CR & SCTL & SAGG & SSYS -. "OTLP TLS 1.3 / mTLS" .-> OTEL
+    GW & UA & CR & SCTL & SAGG & SSYS -.->|"OTLP TLS 1.3 / mTLS"| OTEL
 ```
 
 ### 3.2 Complete Container Catalog by Domain
@@ -592,7 +592,7 @@ classDiagram
     class Secret {
         <<libs/config>>
         -raw string
-        +String() string "[REDACTED]"
+        +String() string
         +MarshalJSON() ([]byte, error)
         +LogValue() slog.Value
         +Expose() string

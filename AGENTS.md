@@ -12,6 +12,8 @@ This file provides authoritative instructions for AI coding agents and contribut
   - [`docs/Concept.md`](docs/Concept.md) — Domain model, lifecycle, genetics/simulation rules, service catalog, storage, and AKS deployment architecture.
   - [`docs/domain/data-models.md`](docs/domain/data-models.md) — Authoritative ≥3NF PostgreSQL 18+ and SQLite schemas, anti-over-normalization ledger, strictly acyclic tree/DAG foreign-key resolution, and DDD Bounded Context boundaries per microservice.
   - [`docs/api/README.md`](docs/api/README.md) — Contract-first API governance and initial Phase 1 OpenAPI 3.1.0 (`edge-auth-groups-v1.yaml`), `ADR-0022` WebSocket (`websocket-contracts-v1.md`), and Protobuf (`common/v1`, `useradmin/v1`) contract specifications.
+  - [`docs/architecture/system-context.md`](docs/architecture/system-context.md) — C4 Level 1 System Context, actors, external dependencies, security perimeter, Azure AKS infrastructure strategy, and local Linux `Makefile`/Docker Compose orchestration.
+  - [`docs/architecture/c4-model.md`](docs/architecture/c4-model.md) — C4 Architecture Model (Levels 1–4: Context, Containers, Components, and Code) mapping microservice interactions, `ADR-0022` WebSocket boundaries, Go packages, interfaces, and schemas.
   - [`docs/ROADMAP.md`](docs/ROADMAP.md) — High-level project roadmap (Phases 0–5), Phase 0 → Phase 1 exit criteria, and GitHub issue triage.
   - [`docs/SETUP.md`](docs/SETUP.md) — End-to-end 9-stage (Stages 0–8) Setup & Bootstrap guide for local Linux dev/test and Azure AKS cloud environments ([ADR-0017](docs/architecture/ADR-0017-system-setup-and-bootstrap-process.md)).
   - [`docs/architecture/ADR-0001`](docs/architecture/ADR-0001-minimum-postgresql-version.md) — Minimum PostgreSQL 18+ baseline.

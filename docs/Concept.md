@@ -1678,6 +1678,8 @@ PrincessPink follows a **distributed microservices architecture** written exclus
 
 ### 3.2 High-Level Architecture Diagram
 
+> **C4 Architecture Blueprint & Infrastructure Strategy:** For the complete four-level C4 drill-down (**Context → Containers → Components → Code**), external dependency matrix, `ADR-0022` WebSocket boundaries, Azure AKS runtime rationale, and local Linux `Makefile`/Docker Compose orchestration strategy, see [`docs/architecture/system-context.md`](architecture/system-context.md) and [`docs/architecture/c4-model.md`](architecture/c4-model.md).
+
 ```mermaid
 flowchart TB
     Client[Web Browser / Visitor, Player, GM, Scientist & System Admin] -->|HTTPS / wss TLS 1.3| Edge[Azure Front Door]
@@ -1923,7 +1925,7 @@ princesspink/
 │   ├── ROADMAP.md           # High-level project roadmap, Phase 0 exit gates & issue triage
 │   ├── SETUP.md             # End-to-end 9-stage Setup & Bootstrap guide (ADR-0017)
 │   ├── api/                 # OpenAPI 3.1.0, WebSocket (ADR-0022) & initial Protobuf API specifications (`README.md`)
-│   ├── architecture/        # ADRs, sequence diagrams, infrastructure specs
+│   ├── architecture/        # System Context (`system-context.md`), C4 Model (`c4-model.md`) & ADRs (`ADR-0001`–`ADR-0023`)
 │   ├── domain/              # Normalized (>=3NF, acyclic) data models & DDD bounded contexts (`data-models.md`)
 │   └── runbooks/            # Operational & incident response runbooks
 └── .github/workflows/       # CI/CD pipelines (lint, test, build, deploy)
