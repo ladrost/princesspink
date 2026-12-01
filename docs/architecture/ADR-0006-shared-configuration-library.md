@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Date:** 2026-11-22
 - **Deciders:** PrincessPink Architecture
-- **Related Documents:** [`docs/Concept.md`](../Concept.md), [`README.md`](../../README.md), [`ADR-0001`](ADR-0001-minimum-postgresql-version.md), [`ADR-0003`](ADR-0003-shared-logging-library.md), [`ADR-0004`](ADR-0004-shared-opentelemetry-observability.md), [`ADR-0012`](ADR-0012-private-subnet-isolation-and-encrypted-cloud-communication.md)
+- **Related Documents:** [`docs/Concept.md`](../Concept.md), [`docs/SETUP.md`](../SETUP.md), [`README.md`](../../README.md), [`ADR-0001`](ADR-0001-minimum-postgresql-version.md), [`ADR-0003`](ADR-0003-shared-logging-library.md), [`ADR-0004`](ADR-0004-shared-opentelemetry-observability.md), [`ADR-0012`](ADR-0012-private-subnet-isolation-and-encrypted-cloud-communication.md), [`ADR-0017`](ADR-0017-system-setup-and-bootstrap-process.md)
 
 ---
 
@@ -26,7 +26,7 @@ PrincessPink establishes a shared Go module **`libs/config`** implementing a **1
 ### 1. Configuration Loading & Precedence
 
 - **Typed Struct Binding:** Each microservice defines a Go `Config` struct embedding relevant shared blocks from `libs/config` (e.g., `ServiceInfo`, `ServerConfig`, `PostgresConfig`, `NATSConfig`, `TelemetryConfig`, `LogConfig`, `SQLiteConfig`) annotated with explicit struct tags (`env:"..."`, `default:"..."`, `required:"true"`).
-- **Environment-First with `*_FILE` Secret Indirection:** For any secret field (e.g., `DB_PASSWORD`, `JWT_SIGNING_KEY`, `NATS_TOKEN`), `libs/config` supports a paired `*_FILE` variable (e.g., `DB_PASSWORD_FILE=/mnt/secrets-store/db-password`). When `*_FILE` is set, `libs/config` reads and trims the mounted secret file from the AKS **Secrets Store CSI Driver** (or Docker secret) so secrets are never passed as plaintext Kubernetes environment variables.
+- **Environment-First with `*_FILE` Secret Indirection:** For any secret field (e.g., `DB_PASSWORD`, `JWT_SIGNING_KEY`, `NATS_TOKEN`, `STATS_HMAC_PEPPER`, and ephemeral Stage 5 `BOOTSTRAP_ADMIN_EMAIL` / `BOOTSTRAP_ADMIN_PASSWORD` per [ADR-0017](ADR-0017-system-setup-and-bootstrap-process.md)), `libs/config` supports a paired `*_FILE` variable (e.g., `DB_PASSWORD_FILE=/mnt/secrets-store/db-password`). When `*_FILE` is set, `libs/config` reads and trims the mounted secret file from the AKS **Secrets Store CSI Driver** (or local untracked `.local/secrets/` / Docker secret) so secrets are never passed as plaintext Kubernetes environment variables or CLI arguments.
 - **No Implicit `.env` Loading in Production:** Local development may opt into a local `.env` file via `Makefile` / Docker Compose, but `libs/config` never silently reads workspace files in container builds.
 
 ### 2. Fail-Fast Validation & Safe Redaction

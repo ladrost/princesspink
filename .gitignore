@@ -25,5 +25,8 @@ profile.cov
 # env file
 .env
 
+# Local dev setup secrets (ADR-0017 / docs/SETUP.md)
+.local/
+
 # Editor/IDE
 .idea/*

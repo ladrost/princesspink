@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Date:** 2026-11-21
 - **Deciders:** PrincessPink Architecture
-- **Related Documents:** [`docs/Concept.md`](../Concept.md), [`README.md`](../../README.md), [`ADR-0001`](ADR-0001-minimum-postgresql-version.md), [`ADR-0012`](ADR-0012-private-subnet-isolation-and-encrypted-cloud-communication.md)
+- **Related Documents:** [`docs/Concept.md`](../Concept.md), [`docs/SETUP.md`](../SETUP.md), [`README.md`](../../README.md), [`ADR-0001`](ADR-0001-minimum-postgresql-version.md), [`ADR-0012`](ADR-0012-private-subnet-isolation-and-encrypted-cloud-communication.md), [`ADR-0017`](ADR-0017-system-setup-and-bootstrap-process.md)
 
 ---
 
@@ -142,4 +142,4 @@ sequenceDiagram
 ### Trade-offs & Operational Notes
 - **Additional Microservice (`chat-world-registry`):** Adds one lightweight independently versioned Go microservice in the `chat` namespace, with corresponding gRPC contract in `libs/proto/chat/v1`, Kubernetes `NetworkPolicy` rules (`frontend-chat` → `chat-world-registry`, `chat-service` → `chat-world-registry`, `chat-world-registry` → PostgreSQL & NATS), and CI/CD pipeline entries.
 - **Eventually Consistent Occupancy Counts:** Live player counts per World Chat Server are aggregated from periodic pod heartbeats and presented as population bands (`LOW`, `MEDIUM`, `HIGH`, `FULL`), which is intentionally approximate (a few seconds of lag) and sufficient for server selection.
-- **Anti-Hopping & Capacity Edge Cases:** `chat-service` must enforce a configurable switch cooldown to prevent abuse, and must handle race conditions near `max_capacity` gracefully by allowing slight soft-cap burst or prompting the player to choose another server.
+- **Anti-Hopping, Idempotent Bootstrap Seeding & Capacity Edge Cases:** `chat-service` must enforce a configurable switch cooldown to prevent abuse, and must handle race conditions near `max_capacity` gracefully by allowing slight soft-cap burst or prompting the player to choose another server. During Stage 6 first-run setup ([ADR-0017](ADR-0017-system-setup-and-bootstrap-process.md)), `chat-world-registry bootstrap` (executed inside `snet-chat`) idempotently seeds starter World Chat Servers and matching `GLOBAL` `chat.channels` (`ON CONFLICT (slug) DO NOTHING`) so `RecommendWorldServer` always has eligible `ONLINE` realms on initial launch.

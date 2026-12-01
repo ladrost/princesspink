@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Date:** 2026-11-21
 - **Deciders:** PrincessPink Architecture
-- **Related Documents:** [`docs/Concept.md`](../Concept.md), [`README.md`](../../README.md), [`ADR-0012`](ADR-0012-private-subnet-isolation-and-encrypted-cloud-communication.md), [`ADR-0013`](ADR-0013-static-website-service-and-public-results-presentation.md), [`ADR-0015`](ADR-0015-scientific-access-role-and-biology-statistics-microservices.md)
+- **Related Documents:** [`docs/Concept.md`](../Concept.md), [`docs/SETUP.md`](../SETUP.md), [`README.md`](../../README.md), [`ADR-0012`](ADR-0012-private-subnet-isolation-and-encrypted-cloud-communication.md), [`ADR-0013`](ADR-0013-static-website-service-and-public-results-presentation.md), [`ADR-0015`](ADR-0015-scientific-access-role-and-biology-statistics-microservices.md), [`ADR-0017`](ADR-0017-system-setup-and-bootstrap-process.md)
 
 ---
 
@@ -76,6 +76,6 @@ Status verified as of **November 2026** against the PostgreSQL community version
 - Nearly four years of upstream security support before the next mandatory major-version upgrade.
 
 ### Trade-offs & Operational Notes
-- **Azure Flexible Server AIO Limitation:** On Azure Database for PostgreSQL Flexible Server, `io_method = io_uring` is not available; services must rely on the default `worker` I/O method and must not hardcode `io_uring` in database configuration or migrations.
+- **Azure Flexible Server AIO Limitation & Setup Pre-Flight ([ADR-0017](ADR-0017-system-setup-and-bootstrap-process.md)):** On Azure Database for PostgreSQL Flexible Server, `io_method = io_uring` is not available; services must rely on the default `worker` I/O method and must not hardcode `io_uring` in database configuration or migrations. During Stage 2 system setup, pre-flight checks fail fast if `server_version_num < 180000`, native `uuidv7()` fails, `ssl` is off in cloud, or `io_uring` is active, and provision separate least-privilege `<schema>_migrator` (ephemeral DDL Jobs) vs. `<schema>_app` (runtime DML pods) roles per schema.
 - **Developer Environment Alignment:** Contributors running PostgreSQL locally without Docker must install **PostgreSQL 18+** (Docker Compose with `postgres:18-alpine` is recommended to guarantee parity).
 - **Future Upgrades:** Once PostgreSQL 19 (or later) reaches General Availability on Azure Database for PostgreSQL Flexible Server across target regions, the minimum or recommended target version may be revisited in a superseding ADR using Azure's in-place Major Version Upgrade (MVU).

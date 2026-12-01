@@ -4,7 +4,7 @@
 - **Date:** 2026-11-27
 - **Amended:** 2026-11-30
 - **Deciders:** PrincessPink Architecture
-- **Related Documents:** [`docs/Concept.md`](../Concept.md), [`README.md`](../../README.md), [`AGENTS.md`](../../AGENTS.md), [`SECURITY.md`](../../SECURITY.md), [`CONTRIBUTING.md`](../../CONTRIBUTING.md), [`ADR-0001`](ADR-0001-minimum-postgresql-version.md), [`ADR-0002`](ADR-0002-world-chat-microservices-and-server-selection.md), [`ADR-0004`](ADR-0004-shared-opentelemetry-observability.md), [`ADR-0005`](ADR-0005-shared-grpc-protobuf-contracts.md), [`ADR-0006`](ADR-0006-shared-configuration-library.md), [`ADR-0009`](ADR-0009-github-actions-ci-cd.md), [`ADR-0010`](ADR-0010-user-admin-auth-rbac-and-group-management.md), [`ADR-0013`](ADR-0013-static-website-service-and-public-results-presentation.md), [`ADR-0015`](ADR-0015-scientific-access-role-and-biology-statistics-microservices.md)
+- **Related Documents:** [`docs/Concept.md`](../Concept.md), [`docs/SETUP.md`](../SETUP.md), [`README.md`](../../README.md), [`AGENTS.md`](../../AGENTS.md), [`SECURITY.md`](../../SECURITY.md), [`CONTRIBUTING.md`](../../CONTRIBUTING.md), [`ADR-0001`](ADR-0001-minimum-postgresql-version.md), [`ADR-0002`](ADR-0002-world-chat-microservices-and-server-selection.md), [`ADR-0004`](ADR-0004-shared-opentelemetry-observability.md), [`ADR-0005`](ADR-0005-shared-grpc-protobuf-contracts.md), [`ADR-0006`](ADR-0006-shared-configuration-library.md), [`ADR-0009`](ADR-0009-github-actions-ci-cd.md), [`ADR-0010`](ADR-0010-user-admin-auth-rbac-and-group-management.md), [`ADR-0013`](ADR-0013-static-website-service-and-public-results-presentation.md), [`ADR-0015`](ADR-0015-scientific-access-role-and-biology-statistics-microservices.md), [`ADR-0017`](ADR-0017-system-setup-and-bootstrap-process.md)
 
 ---
 
@@ -80,7 +80,7 @@ Every Kubernetes namespace in the High-Level Architecture Diagram and Cluster To
 | `snet-messaging` (`messaging`) | `snet-observability`, `snet-private-endpoints` (plus intra-subnet NATS cluster peers) | NATS TLS 1.3/mTLS (cluster/leaf/JetStream), OTLP TLS 1.3/mTLS, HTTPS TLS 1.3 |
 | `snet-observability` (`observability`) | Scrape targets on internal admin mTLS ports across workload subnets, `snet-private-endpoints` (AMPLS) | HTTPS / mTLS (TLS 1.3) |
 
-*(Note: All intra-subnet communication—such as `frontend-gateway` → `frontend-sheets`, `sheet-aggregator` → `attr-*`, `chat-service` → `chat-world-registry`, or `sim-*` → `sim-*`—also remains encrypted via mTLS/TLS 1.3 and governed by default-deny `NetworkPolicy`.)*
+*(Note: All intra-subnet communication—such as `frontend-gateway` → `frontend-sheets`, `sheet-aggregator` → `attr-*`, `chat-service` → `chat-world-registry`, or `sim-*` → `sim-*`—also remains encrypted via mTLS/TLS 1.3 and governed by default-deny `NetworkPolicy`. Likewise, per [ADR-0017](ADR-0017-system-setup-and-bootstrap-process.md), first-run schema migration and bootstrap `Job`s execute strictly inside each owning service's own namespace and private subnet—never via a privileged cross-subnet "god-mode" setup pod.)*
 
 ```mermaid
 flowchart TB

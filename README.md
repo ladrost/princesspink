@@ -89,6 +89,7 @@ princesspink/
 ├── docs/
 │   ├── Concept.md          # Comprehensive technical concept & architecture specification
 │   ├── ROADMAP.md          # High-level project roadmap, Phase 0 exit gates & issue triage
+│   ├── SETUP.md            # End-to-end 9-stage Setup & Bootstrap guide (local Linux & Azure AKS)
 │   ├── api/                # OpenAPI & Protobuf API specifications
 │   ├── architecture/       # Architecture Decision Records (ADRs) & infrastructure specs
 │   └── runbooks/           # Operational & incident response runbooks
@@ -145,7 +146,7 @@ make test-sim
 make versions
 ```
 
-> **Note:** PrincessPink is currently in the **concept and architectural foundation** stage—no microservice implementations have been committed under `libs/` or `services/` yet. Start by reading [`docs/Concept.md`](docs/Concept.md) to explore the domain model, service boundaries, and implementation plan.
+> **Note:** PrincessPink is currently in the **concept and architectural foundation** stage—no microservice implementations have been committed under `libs/` or `services/` yet. Start by reading [`docs/Concept.md`](docs/Concept.md) to explore the domain model, service boundaries, and implementation plan, and see [`docs/SETUP.md`](docs/SETUP.md) for the full Phase 0 workstation setup and Phase 1–5 local Linux & Azure AKS bootstrap workflow.
 
 ---
 
@@ -165,6 +166,7 @@ PrincessPink is currently in **Phase 0 / Architectural Foundation**. See [`docs/
 
 - **[Technical Concept (`docs/Concept.md`)](docs/Concept.md)** — Full domain model, ER & sequence diagrams, character lifecycle, gamete DNA & SQLite architecture, microservice catalog, chat design, Azure AKS topology, and glossary.
 - **[Project Roadmap (`docs/ROADMAP.md`)](docs/ROADMAP.md)** — High-level project roadmap (Phases 0–5), Phase 0 → Phase 1 transition criteria, phase exit gates, and GitHub issue triage.
+- **[System Setup & Bootstrap Guide (`docs/SETUP.md`)](docs/SETUP.md)** — End-to-end 9-stage (Stages 0–8) idempotent setup blueprint for local Linux dev/test (`make dev-up`, `make setup-local`, `make setup-verify`) and Azure AKS cloud deployments ([ADR-0017](docs/architecture/ADR-0017-system-setup-and-bootstrap-process.md)).
 - **[API Specifications (`docs/api/`)](docs/api/)** — OpenAPI and Protobuf contract documentation (planned).
 - **[Architecture Docs (`docs/architecture/`)](docs/architecture/)** — Architecture Decision Records (ADRs) and infrastructure specifications:
   - [ADR-0001: Minimum PostgreSQL Version (PostgreSQL 18+)](docs/architecture/ADR-0001-minimum-postgresql-version.md)
@@ -182,6 +184,7 @@ PrincessPink is currently in **Phase 0 / Architectural Foundation**. See [`docs/
   - [ADR-0013: Built-In Static Website Service (`frontend-website` & `website-service`), Strict 6-Page Public Surface, System Admin Editorial Portal & Authenticated Service Results Presentation](docs/architecture/ADR-0013-static-website-service-and-public-results-presentation.md)
   - [ADR-0014: Compulsory Go & Open-Source Source Code Documentation Standards](docs/architecture/ADR-0014-compulsory-go-and-open-source-source-code-documentation.md)
   - [ADR-0015: Scientific Access (`SCIENTIST` Role), Dedicated Biology Statistics Microservices (`stats-*`) & Authenticated Research Observatory UI (`frontend-science`)](docs/architecture/ADR-0015-scientific-access-role-and-biology-statistics-microservices.md)
+  - [ADR-0017: System Setup & Idempotent First-Run Bootstrap Process](docs/architecture/ADR-0017-system-setup-and-bootstrap-process.md) *(Note: `ADR-0016` is reserved for planned Technical System Administration `#13`.)*
 - **[Operational Runbooks (`docs/runbooks/`)](docs/runbooks/)** — Deployment, backup, and incident response runbooks (planned).
 
 ---

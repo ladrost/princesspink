@@ -60,8 +60,9 @@ PrincessPink is currently in **Phase 0 (Architectural Foundation)**, transitioni
 
 - **[`README.md`](README.md)** — Project overview, architecture summary, and roadmap.
 - **[`docs/ROADMAP.md`](docs/ROADMAP.md)** — High-level project roadmap, Phase 0 → Phase 1 transition criteria, and GitHub issue triage.
+- **[`docs/SETUP.md`](docs/SETUP.md)** — End-to-end 9-stage Setup & Bootstrap guide for local Linux dev/test and Azure AKS clouds ([ADR-0017](docs/architecture/ADR-0017-system-setup-and-bootstrap-process.md)).
 - **[`docs/Concept.md`](docs/Concept.md)** — Domain model, character lifecycle, genetics/simulation rules, microservice catalog, persistence strategy, and AKS deployment design.
-- **[`docs/architecture/`](docs/architecture/)** — Architecture Decision Records ([ADR-0001](docs/architecture/ADR-0001-minimum-postgresql-version.md) through [ADR-0015](docs/architecture/ADR-0015-scientific-access-role-and-biology-statistics-microservices.md)).
+- **[`docs/architecture/`](docs/architecture/)** — Architecture Decision Records ([ADR-0001](docs/architecture/ADR-0001-minimum-postgresql-version.md) through [ADR-0015](docs/architecture/ADR-0015-scientific-access-role-and-biology-statistics-microservices.md) and [ADR-0017](docs/architecture/ADR-0017-system-setup-and-bootstrap-process.md)).
 - **[`AGENTS.md`](AGENTS.md)** — Coding standards, domain invariants, linter policies, and shared library rules (applies to both human contributors and AI coding agents).
 
 ---
@@ -202,7 +203,8 @@ After creating the module, run `make work-use && make work-sync` to register it 
 ### Local Configuration & Secrets
 
 - Microservices load operational settings through `libs/config` (`config.Load[T](ctx)`) with fail-fast validation and `*_FILE` secret indirection ([ADR-0006](docs/architecture/ADR-0006-shared-configuration-library.md)).
-- Never commit `.env` files (already ignored in [`.gitignore`](.gitignore)), private keys, certificates, or real credentials.
+- Never commit `.env` files or local setup secret directories (`.local/`, both ignored in [`.gitignore`](.gitignore)), private keys, certificates, or real credentials.
+- For the complete local Linux runtime stack (`make dev-up`, `make setup-local`, `make setup-verify`, `make setup-reset-local`) and Azure AKS cloud bootstrap stages, see [`docs/SETUP.md`](docs/SETUP.md) and [ADR-0017](docs/architecture/ADR-0017-system-setup-and-bootstrap-process.md).
 - Use synthetic test credentials and dummy data in unit and integration tests.
 
 ---
