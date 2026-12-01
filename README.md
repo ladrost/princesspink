@@ -98,6 +98,7 @@ princesspink/
 │   ├── SETUP.md            # End-to-end 9-stage Setup & Bootstrap guide (local Linux & Azure AKS)
 │   ├── api/                # OpenAPI & Protobuf API specifications
 │   ├── architecture/       # Architecture Decision Records (ADRs) & infrastructure specs
+│   ├── domain/             # Normalized (>=3NF, acyclic) data models & DDD bounded contexts (`data-models.md`)
 │   └── runbooks/           # Operational & incident response runbooks
 ├── libs/                   # Shared Go libraries (gRPC/Protobuf contracts, auth middleware, telemetry, helpers)
 ├── services/               # Independently deployable and versioned Go microservices
@@ -174,6 +175,7 @@ PrincessPink is currently in **Phase 0 / Architectural Foundation**. See [`docs/
 ## Documentation
 
 - **[Technical Concept (`docs/Concept.md`)](docs/Concept.md)** — Full domain model, ER & sequence diagrams, character lifecycle, gamete DNA & SQLite architecture, microservice catalog, chat design, Azure AKS topology, and glossary.
+- **[Domain Data Models & Bounded Contexts (`docs/domain/data-models.md`)](docs/domain/data-models.md)** — Authoritative ≥3NF PostgreSQL 18+ and SQLite physical schemas, anti-over-normalization ledger, strictly acyclic tree/DAG foreign-key graphs, and DDD Bounded Context boundaries per microservice.
 - **[Project Roadmap (`docs/ROADMAP.md`)](docs/ROADMAP.md)** — High-level project roadmap (Phases 0–5), Phase 0 → Phase 1 transition criteria, phase exit gates, and GitHub issue triage.
 - **[System Setup & Bootstrap Guide (`docs/SETUP.md`)](docs/SETUP.md)** — End-to-end 9-stage (Stages 0–8) idempotent setup blueprint for local Linux dev/test (`make dev-up`, `make setup-local`, `make setup-verify`) and Azure AKS cloud deployments ([ADR-0017](docs/architecture/ADR-0017-system-setup-and-bootstrap-process.md)).
 - **[API Specifications (`docs/api/`)](docs/api/)** — OpenAPI and Protobuf contract documentation (planned).

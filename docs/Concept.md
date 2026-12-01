@@ -83,6 +83,8 @@ PrincessPink strictly enforces a **zero-violence, zero-nudity** policy:
 
 ### 2.1 Core Entities & Relationships
 
+> **Physical Schema & Bounded-Context Specification:** The diagram below presents the logical cross-domain conceptual model. For the authoritative **≥3NF physical PostgreSQL 18+ schemas**, **anti-over-normalization ledger**, **strictly acyclic tree/DAG foreign-key graphs** (including cycle resolution via `website.page_publications` and `character_registry.character_parents`), **local SQLite DDL**, and **microservice Bounded Context ownership**, see [`docs/domain/data-models.md`](domain/data-models.md).
+
 ```mermaid
 erDiagram
     USER ||--o{ GROUP_MEMBERSHIP : "belongs to"
@@ -156,6 +158,7 @@ erDiagram
     PLAYER_CLASS_PROFILE ||--o{ GM_CAMPAIGN_PRESET : "saves validated GM presets (ARCH Lvl 9+)"
     USER ||--o{ STATIC_PAGE_REVISION : "authors & publishes (SYSTEM_ADMIN)"
     STATIC_PAGE ||--|{ STATIC_PAGE_REVISION : "stores immutable versions"
+    STATIC_PAGE_REVISION ||--o| STATIC_PAGE_PUBLICATION : "published revision pointer (acyclic tree)"
     USER ||--o{ SCIENTIFIC_EXPORT_AUDIT : "requests aggregate export (SCIENTIST)"
     USER ||--o{ GM_PROMOTION_REQUEST : "requests GM role (PLAYER)"
     USER ||--o{ GM_PROMOTION_REQUEST : "reviews GM request (GAME_MASTER)"
@@ -170,7 +173,6 @@ erDiagram
         string display_name
         string role "PLAYER | GAME_MASTER | SYSTEM_ADMIN | SCIENTIST (mutually exclusive; SYSTEM_ADMIN may not hold any other role)"
         string status "ACTIVE | PENDING_VERIFICATION | SUSPENDED | LOCKED | BANNED | DELETED"
-        timestamp banned_at "nullable"
         timestamp created_at
     }
 
@@ -213,8 +215,7 @@ erDiagram
         string name
         uuid game_master_id FK
         string status "LOBBY | ACTIVE | PAUSED_NO_GM | ARCHIVED"
-        date sim_start_date "mandatory at sim start (dd/MM/YYYY); starts at 0:00 h"
-        string sim_clock_state "STOPPED | RUNNING"
+        date sim_start_date "mandatory at sim start (dd/MM/YYYY); starts at 0:00 h (live clock state owned by sim_clock.*)"
         jsonb simulation_config "per-group sim tick rate (default: 1 sim year = 24h real time), weight/health bounds, prenatal loss toggle (default on) & prenatal care tier, character_generation limits & age policies, npc_ownership_claim & reappearance policies, roleplay_events pacing/cooldowns, discovery_mode (REALISTIC_FOG | CLINICAL_TRANSPARENT), campaign_challenges, opt-in community_visibility (default false) for authenticated role-gated almanac/chronicle portal, etc."
         timestamp created_at
     }
@@ -251,10 +252,12 @@ erDiagram
 
     CHAT_CHANNEL {
         uuid id PK
-        string channel_type "GLOBAL | GROUP | DIRECT"
-        uuid world_server_id FK "nullable, set for GLOBAL (World Chat)"
-        uuid group_id FK "nullable, set for GROUP"
-        string name
+        string channel_type "GLOBAL | GROUP | DIRECT (3-way subtype CHECK)"
+        uuid world_server_id FK "nullable, set strictly for GLOBAL (World Chat)"
+        uuid group_id FK "nullable, set strictly for GROUP"
+        uuid dm_user_low_id "nullable, canonical low user UUID for DIRECT"
+        uuid dm_user_high_id "nullable, canonical high user UUID for DIRECT (low < high)"
+        string custom_name "nullable; NULL on GLOBAL/DIRECT"
         timestamp created_at
     }
 
@@ -262,8 +265,8 @@ erDiagram
         uuid id PK
         uuid channel_id FK
         uuid sender_user_id FK
-        uuid recipient_user_id FK "nullable, set for DIRECT"
         text body
+        bool is_redacted
         timestamp sent_at
     }
 
@@ -645,10 +648,7 @@ erDiagram
         string selected_dice_theme "equipped cosmetic d20 roll card theme"
         bool show_title_in_chat "opt-in Chat class flair"
         jsonb dynasty_house_crest "nullable; curated SVG vector crest unlocked at Name Level 9"
-        string dynasty_house_motto "nullable; policy-filtered zero-violence/zero-nudity motto unlocked at Name Level 9"
-        smallint highest_class_level "1..20"
-        smallint name_level_class_count "0..5; >= 2 unlocks Multi-Class Prestige Title"
-        bigint total_xp "cumulative account XP across all classes"
+        string dynasty_house_motto "nullable; policy-filtered zero-violence/zero-nudity motto unlocked at Name Level 9 (rollups via v_player_class_summary)"
         timestamp updated_at
     }
 
@@ -707,17 +707,15 @@ erDiagram
         string slug "landing | imprint | privacy | custom slug (unique per locale)"
         string page_type "LANDING_PAGE | IMPRINT | PRIVACY_POLICY | CUSTOM_STATIC"
         string locale "default en"
-        bool is_system_page "true for landing, imprint, privacy (protected from deletion/unpublish)"
-        string access_scope "PUBLIC (strictly landing, imprint, privacy via DB CHECK) | AUTHENTICATED_RBAC (all custom pages)"
-        text[] allowed_roles "non-empty RBAC roles required when access_scope = AUTHENTICATED_RBAC"
-        uuid current_published_revision_id FK "nullable until first publish; seeded on bootstrap for system pages"
+        bool is_system_page "GENERATED ALWAYS AS (page_type in LANDING_PAGE, IMPRINT, PRIVACY_POLICY)"
+        string access_scope "GENERATED ALWAYS AS PUBLIC (system pages) | AUTHENTICATED_RBAC (custom pages; roles in page_allowed_roles)"
         bigint version "optimistic concurrency lock"
         timestamp updated_at
     }
 
     STATIC_PAGE_REVISION {
         uuid id PK
-        uuid page_id FK
+        uuid page_id FK "UNIQUE (page_id, id) & UNIQUE (page_id, revision_number)"
         int revision_number "monotonic per page"
         string title
         string meta_description
@@ -725,21 +723,27 @@ erDiagram
         text rendered_html "allow-list sanitized, policy-checked static HTML"
         string content_sha256 "ETag & integrity digest"
         jsonb showcase_config "authenticated portal service-result widgets, ordering & captions (must be empty on PUBLIC pages)"
-        string status "DRAFT | PUBLISHED | ARCHIVED"
+        string status "DRAFT | PUBLISHED (immutable once PUBLISHED)"
+        bool requires_operator_review "true on bootstrap placeholder rev 1"
         string change_summary
         uuid author_user_id FK "SYSTEM_ADMIN UUID"
-        uuid published_by_user_id FK "nullable; SYSTEM_ADMIN UUID"
-        timestamp published_at "nullable"
         string service_version "producing website-service version"
         timestamp created_at
+    }
+
+    STATIC_PAGE_PUBLICATION {
+        uuid page_id PK "FK -> STATIC_PAGE; composite FK (page_id, published_revision_id) -> STATIC_PAGE_REVISION (acyclic 3-level tree)"
+        uuid published_revision_id FK "active PUBLISHED revision for page_id"
+        uuid published_by_user_id FK "SYSTEM_ADMIN UUID"
+        timestamp published_at
+        timestamp updated_at
     }
 
     SERVICE_RESULT_SNAPSHOT {
         uuid id PK
         string widget_key UK "world_chat_directory | population_stats | community_almanacs | codex_stats | platform_status"
         string source_service "chat-world-registry | stats-aggregator | gamification-service | website-service"
-        text[] required_roles "explicit RBAC roles required to view snapshot (never unauthenticated)"
-        jsonb payload "non-PII anonymized or opt-in authenticated service result projection"
+        jsonb payload "non-PII anonymized or opt-in authenticated service result projection (required roles normalized in snapshot_required_roles)"
         string content_sha256
         timestamp refreshed_at
         timestamp expires_at
@@ -1920,6 +1924,7 @@ princesspink/
 │   ├── SETUP.md             # End-to-end 9-stage Setup & Bootstrap guide (ADR-0017)
 │   ├── api/                 # OpenAPI & Protobuf API specifications
 │   ├── architecture/        # ADRs, sequence diagrams, infrastructure specs
+│   ├── domain/              # Normalized (>=3NF, acyclic) data models & DDD bounded contexts (`data-models.md`)
 │   └── runbooks/            # Operational & incident response runbooks
 └── .github/workflows/       # CI/CD pipelines (lint, test, build, deploy)
 ```
@@ -2525,7 +2530,7 @@ Hosted on **Azure Database for PostgreSQL (Flexible Server)** running **PostgreS
   - `website-service`: Managed static pages (`website.pages`, with `access_scope`/`allowed_roles` and DB `CHECK` lock restricting `PUBLIC` strictly to `landing`, `imprint`, and `privacy`), append-only immutable page revisions (`website.page_revisions`), cached non-PII authenticated service result snapshots (`website.service_result_snapshots`), and transactional publication outbox (`website.outbox_events`) (see [ADR-0013](architecture/ADR-0013-static-website-service-and-public-results-presentation.md)).
   - `stats-ingestor`, `stats-aggregator` & `stats-*`: Isolated, de-identified analytical read models (`stats.ingested_events`, `stats.cohort_subjects`, `stats.reproduction_events`, `stats.pregnancy_outcomes`, `stats.physiology_observations`), k-anonymized (`k >= 10`) materialized snapshots (`stats.computed_snapshots`), and append-only scientific export audit trails (`stats.export_audits`) accessed exclusively via least-privilege `stats_app` role with zero PII and zero grants on other schemas (see [ADR-0015](architecture/ADR-0015-scientific-access-role-and-biology-statistics-microservices.md)).
   - `sysadmin-service`: Isolated operational control-plane ledger (`sysadmin.action_executions` sealed immutable on terminal states with `REVOKE DELETE`, distributed concurrency locks `sysadmin.action_locks`, and transactional `sysadmin.outbox_events`) accessed exclusively via least-privilege `sysadmin_app` / `sysadmin_migrator` roles with zero grants on gameplay, chat, or PII schemas (see [ADR-0016](architecture/ADR-0016-technical-system-administration.md)).
-- **Schema Isolation:** Logical separation via dedicated PostgreSQL schemas (e.g., `user_admin.*`, `character_registry.*`, `gamification.*`, `chat.*`, `sim_clock.*`, `website.*`, `stats.*`, `sysadmin.*`) with per-service database credentials and least-privilege grants.
+- **Schema Isolation & Authoritative Data Models:** Logical separation via dedicated PostgreSQL schemas (e.g., `user_admin.*`, `character_registry.*`, `gamification.*`, `chat.*`, `sim_clock.*`, `website.*`, `stats.*`, `sysadmin.*`) with per-service database credentials, least-privilege grants, zero cross-schema foreign keys, ≥3NF normalization, and strictly acyclic tree/DAG foreign-key graphs specified in [`docs/domain/data-models.md`](domain/data-models.md).
 
 ### 5.2 Local SQLite in Simulation Microservices
 Selected simulation microservices use embedded **SQLite** databases for low-latency, zero-network-hop data access. Because SQLite is file-based and single-writer, PrincessPink distinguishes four explicit deployment patterns on Kubernetes:
