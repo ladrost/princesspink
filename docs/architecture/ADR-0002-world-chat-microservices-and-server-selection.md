@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Date:** 2026-11-21
 - **Deciders:** PrincessPink Architecture
-- **Related Documents:** [`docs/Concept.md`](../Concept.md), [`docs/SETUP.md`](../SETUP.md), [`README.md`](../../README.md), [`ADR-0001`](ADR-0001-minimum-postgresql-version.md), [`ADR-0012`](ADR-0012-private-subnet-isolation-and-encrypted-cloud-communication.md), [`ADR-0016`](ADR-0016-technical-system-administration.md), [`ADR-0017`](ADR-0017-system-setup-and-bootstrap-process.md), [`ADR-0018`](ADR-0018-eco-modus-on-demand-microservice-activation.md), [`ADR-0022`](ADR-0022-websocket-website-ui-counterparts-and-internal-data-transfer.md)
+- **Related Documents:** [`docs/Concept.md`](../Concept.md), [`docs/domain/data-models.md`](../domain/data-models.md), [`docs/SETUP.md`](../SETUP.md), [`README.md`](../../README.md), [`ADR-0001`](ADR-0001-minimum-postgresql-version.md), [`ADR-0012`](ADR-0012-private-subnet-isolation-and-encrypted-cloud-communication.md), [`ADR-0016`](ADR-0016-technical-system-administration.md), [`ADR-0017`](ADR-0017-system-setup-and-bootstrap-process.md), [`ADR-0018`](ADR-0018-eco-modus-on-demand-microservice-activation.md), [`ADR-0022`](ADR-0022-websocket-website-ui-counterparts-and-internal-data-transfer.md)
 
 ---
 
@@ -39,11 +39,12 @@ Instead of binding each browser directly to a dedicated stateful server process 
   - World Chat: `chat.world.<world_server_id>` (replacing a single unpartitioned `chat.global` firehose)
   - Group Chat: `chat.group.<group_id>`
   - Direct Messages: `chat.dm.<pair_id>`
-- **PostgreSQL 18+ Schema (`chat.*`):**
-  - `chat.world_servers`: `id` (`uuidv7()` PK), `slug` (unique, e.g., `eu-en-general-1`, `de-rp-1`, `global-science-1`), `display_name`, `region`, `language`, `category` (`GENERAL` | `ROLEPLAY` | `SCIENCE` | `NEWCOMER`), `status` (`ONLINE` | `HIGH_LOAD` | `FULL` | `MAINTENANCE` | `DRAINING`), `max_capacity`, `created_at`.
-  - `chat.channels`: `id` (`uuidv7()` PK), `channel_type` (`GLOBAL` | `GROUP` | `DIRECT`), `world_server_id` (nullable FK to `chat.world_servers`, required when `channel_type = 'GLOBAL'`), `group_id` (nullable FK, required when `channel_type = 'GROUP'`), `name`, `created_at`.
+- **PostgreSQL 18+ Schema (`chat.*`, normalized ≥3NF & acyclic — see [`docs/domain/data-models.md` §5.3](../domain/data-models.md#53-bounded-context-3--real-time-world-group--direct-chat-chat)):**
+  - `chat.world_servers`: `id` (`uuidv7()` PK), `slug` (unique, e.g., `eu-en-general-1`, `de-rp-1`, `global-science-1`), `display_name`, `region`, `language`, `category` (`GENERAL` | `ROLEPLAY` | `SCIENCE` | `NEWCOMER`), `status` (`ONLINE` | `HIGH_LOAD` | `FULL` | `MAINTENANCE` | `DRAINING`), `max_capacity`, `created_at`, `updated_at`.
+  - `chat.channels`: `id` (`uuidv7()` PK), `channel_type` (`GLOBAL` | `GROUP` | `DIRECT`), `world_server_id` (nullable FK to `chat.world_servers`, required strictly for `GLOBAL`), `group_id` (nullable logical UUID, required strictly for `GROUP`), canonical `dm_user_low_id`/`dm_user_high_id` (`dm_user_low_id < dm_user_high_id`, required strictly for `DIRECT`), `custom_name` (strictly `NULL` for `GLOBAL`/`DIRECT` so `world_servers.display_name` is never duplicated), `created_at`, guarded by a 3-way subtype `CHECK` and per-type partial unique indexes.
   - `chat.user_world_preferences`: `user_id` (PK), `world_server_id` (FK), `switched_at`, `updated_at` — persists each Player's and Game Master's chosen World Chat Server across logins and devices.
-  - `chat.messages`: `id` (`uuidv7()` PK), `channel_id` (FK), `sender_user_id`, `recipient_user_id`, `body`, `sent_at`, indexed by `(channel_id, id)` for fast cursor-paginated history retrieval on join/switch.
+  - `chat.messages`: `id` (`uuidv7()` PK), `channel_id` (FK), `sender_user_id`, `body`, `is_redacted`, `sent_at`, indexed by `(channel_id, id DESC)` for fast cursor-paginated history retrieval on join/switch (DM pair is normalized on `chat.channels`, eliminating redundant `recipient_user_id` per message).
+  - `chat.channel_read_markers`, `chat.user_blocks` (global across all World Chat Servers), append-only `chat.moderation_logs` (`REVOKE UPDATE, DELETE`), and `chat.outbox_events`.
 - **Orthogonal Group & Direct Message Channels:** Unlike traditional MMORPGs where a character is locked to a single realm for all social features, a Player's **Group Chat** (`group_id`) and **1-to-1 Direct Messages** are independent of their active World Chat Server. Switching World Chat Servers never interrupts Group or DM conversations.
 
 ### 2. How Players Choose & Switch Their World Chat Server
