@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# PrincessPink — Reference Buf v2 Configuration (Phase 0 Contract-First Blueprint)
+#
+# Phase 0 -> Phase 1 Promotion Rule (ADR-0005):
+#   During Phase 0 (Concept & Architecture), initial Phase 1 Protobuf contracts
+#   are drafted and peer-reviewed under docs/api/proto/ while libs/ contains no
+#   Go modules yet. At the start of Phase 1 (Platform Foundation), these .proto
+#   files and this buf.yaml are promoted (moved, not duplicated) into libs/proto/
+#   as the single authoritative source of truth governed by `make proto-lint`,
+#   `make proto-breaking`, and `make proto-gen`.
+
+version: v2
+modules:
+  - path: .
+lint:
+  use:
+    # Enforces directory-package matching, version suffixes, PascalCase messages/RPCs,
+    # snake_case fields, enum prefixes/zero values, and unique Request/Response names.
+    - STANDARD
+    # Compulsory source documentation (ADR-0005 & ADR-0014): requires leading comments on
+    # every service, RPC, message, field, enum, enum value, and oneof declaration.
+    - COMMENTS
+breaking:
+  use:
+    # Prevents wire-incompatible and Go-source-incompatible changes within a major version.
+    - FILE

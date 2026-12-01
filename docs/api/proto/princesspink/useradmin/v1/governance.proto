@@ -1,0 +1,524 @@
+// SPDX-License-Identifier: BSD-3-Clause
+
+// Package princesspink.useradmin.v1 defines role governance (sealed SYSTEM_ADMIN
+// bootstrap, peer GAME_MASTER promotion, initial GM nomination, GM revocation,
+// user banning, and PAUSED_NO_GM Group handoff) and Eco Modus policy contracts
+// (ADR-0010, ADR-0017, ADR-0018).
+syntax = "proto3";
+
+package princesspink.useradmin.v1;
+
+import "google/protobuf/duration.proto";
+import "google/protobuf/timestamp.proto";
+import "princesspink/common/v1/common.proto";
+import "princesspink/useradmin/v1/auth.proto";
+
+option go_package = "github.com/ladrost/princesspink/libs/proto/gen/go/princesspink/useradmin/v1;useradminv1";
+
+// GmPromotionStatus enumerates the lifecycle states of a peer GM promotion request.
+enum GmPromotionStatus {
+  // GM_PROMOTION_STATUS_UNSPECIFIED indicates an unset promotion request status.
+  GM_PROMOTION_STATUS_UNSPECIFIED = 0;
+  // GM_PROMOTION_STATUS_PENDING indicates an open request awaiting target GM decision.
+  GM_PROMOTION_STATUS_PENDING = 1;
+  // GM_PROMOTION_STATUS_APPROVED indicates the target GM promoted the requester to GAME_MASTER.
+  GM_PROMOTION_STATUS_APPROVED = 2;
+  // GM_PROMOTION_STATUS_REJECTED indicates the target GM declined the promotion request.
+  GM_PROMOTION_STATUS_REJECTED = 3;
+  // GM_PROMOTION_STATUS_CANCELLED indicates the requester cancelled or system invalidated the request.
+  GM_PROMOTION_STATUS_CANCELLED = 4;
+  // GM_PROMOTION_STATUS_EXPIRED indicates the request elapsed past its expires_at deadline.
+  GM_PROMOTION_STATUS_EXPIRED = 5;
+}
+
+// GmPromotionRequestRecord represents a persisted row from user_admin.gm_promotion_requests.
+message GmPromotionRequestRecord {
+  // request_id is the UUIDv7 identifier of the promotion request.
+  princesspink.common.v1.Uuid request_id = 1;
+  // requester_user_id is the active PLAYER requesting promotion to GAME_MASTER.
+  princesspink.common.v1.Uuid requester_user_id = 2;
+  // target_gm_user_id is the existing active GAME_MASTER asked to review the request.
+  princesspink.common.v1.Uuid target_gm_user_id = 3;
+  // status is the current lifecycle state of the request.
+  GmPromotionStatus status = 4;
+  // request_note is the requester's non-explicit rationale note.
+  string request_note = 5;
+  // decision_reason is the reviewing GM's optional rationale upon approval or rejection.
+  string decision_reason = 6;
+  // decided_at is the UTC timestamp when the request was resolved, if decided.
+  optional google.protobuf.Timestamp decided_at = 7;
+  // expires_at is the UTC expiration timestamp for pending review.
+  google.protobuf.Timestamp expires_at = 8;
+  // created_at is the UTC timestamp when the request was opened.
+  google.protobuf.Timestamp created_at = 9;
+}
+
+// UserBanRecord represents an immutable governance record from user_admin.user_bans.
+message UserBanRecord {
+  // ban_id is the UUIDv7 identifier of the ban record.
+  princesspink.common.v1.Uuid ban_id = 1;
+  // user_id is the banned user's UUIDv7 (PLAYER, GAME_MASTER, or SCIENTIST; never SYSTEM_ADMIN).
+  princesspink.common.v1.Uuid user_id = 2;
+  // banned_by_admin_id is the MFA-verified SYSTEM_ADMIN who enacted the ban.
+  princesspink.common.v1.Uuid banned_by_admin_id = 3;
+  // prior_role records the user's role immediately before banning (GM role is permanently stripped).
+  princesspink.common.v1.Role prior_role = 4;
+  // reason is the mandatory audit rationale for the ban.
+  string reason = 5;
+  // banned_at is the UTC timestamp when the ban took effect.
+  google.protobuf.Timestamp banned_at = 6;
+  // lifted_at is the UTC timestamp when the ban was lifted, if unbanned.
+  optional google.protobuf.Timestamp lifted_at = 7;
+  // lifted_by_admin_id is the SYSTEM_ADMIN who lifted the ban, if unbanned.
+  optional princesspink.common.v1.Uuid lifted_by_admin_id = 8;
+  // lift_reason is the audit rationale for lifting the ban, if unbanned.
+  string lift_reason = 9;
+}
+
+// EcoTierOverride specifies bounded operator overrides for a single Eco Modus tier.
+message EcoTierOverride {
+  // tier identifies the on-demand Eco Modus tier (Tier 0 CORE cannot be scaled to zero).
+  princesspink.common.v1.EcoTier tier = 1;
+  // idle_cooldown overrides the inactivity timeout before scaling down to zero.
+  optional google.protobuf.Duration idle_cooldown = 2;
+  // logout_cooldown overrides the post-logout hysteresis window.
+  optional google.protobuf.Duration logout_cooldown = 3;
+  // pin_awake_until keeps the tier pinned awake until this mandatory auto-expiry timestamp.
+  optional google.protobuf.Timestamp pin_awake_until = 4;
+  // pin_reason records the operational justification for an active wake pin.
+  string pin_reason = 5;
+}
+
+// EcoModePolicy represents the singleton user_admin.eco_mode_policies configuration (ADR-0018).
+message EcoModePolicy {
+  // profile selects OFF, BALANCED, or DEEP_ECO.
+  princesspink.common.v1.EcoModeProfile profile = 1;
+  // tier_overrides lists bounded per-tier cooldowns and active auto-expiring wake pins.
+  repeated EcoTierOverride tier_overrides = 2;
+  // updated_by_admin_id is the SYSTEM_ADMIN who last modified the policy.
+  princesspink.common.v1.Uuid updated_by_admin_id = 3;
+  // updated_at is the UTC timestamp of the last policy update.
+  google.protobuf.Timestamp updated_at = 4;
+}
+
+// RolePresenceCount reports non-PII active session presence counts for a single role.
+message RolePresenceCount {
+  // role is the platform role whose active presence is counted.
+  princesspink.common.v1.Role role = 1;
+  // active_session_count is the count of non-revoked sessions within session_presence_ttl.
+  int32 active_session_count = 2;
+  // prewarming_session_count is the count of post-password pre-MFA challenges (for example, SCIENTIST).
+  int32 prewarming_session_count = 3;
+}
+
+// RoleGovernanceService enforces all privileged role lifecycle transitions, initial
+// setup sealing, peer GM promotions, GM revocations, user bans, and paused-Group handoffs
+// (ADR-0010, ADR-0017). Every mutation writes an atomic RETURNING OLD, NEW audit log.
+service RoleGovernanceService {
+  // BootstrapSystemAdmin provisions the initial exclusive SYSTEM_ADMIN account during
+  // initial system setup inside a SERIALIZABLE transaction and irreversibly seals
+  // user_admin.system_state (id = 1). Internal mTLS / setup Job only; rejects replays
+  // with FailedPrecondition and logs BOOTSTRAP_REPLAY_REJECTED (ADR-0017).
+  rpc BootstrapSystemAdmin(BootstrapSystemAdminRequest) returns (BootstrapSystemAdminResponse);
+
+  // RequestGmPromotion opens a peer promotion request from an active PLAYER to an
+  // existing active GAME_MASTER (enforcing requester != target and at most 1 PENDING request).
+  rpc RequestGmPromotion(RequestGmPromotionRequest) returns (RequestGmPromotionResponse);
+
+  // CancelGmPromotionRequest cancels the calling PLAYER's own open promotion request.
+  rpc CancelGmPromotionRequest(CancelGmPromotionRequestRequest) returns (CancelGmPromotionRequestResponse);
+
+  // ListGmPromotionRequests lists outgoing requests (for PLAYER) or incoming requests (for GAME_MASTER).
+  rpc ListGmPromotionRequests(ListGmPromotionRequestsRequest) returns (ListGmPromotionRequestsResponse);
+
+  // ApproveGmPromotionRequest allows strictly the addressed active GAME_MASTER to promote
+  // the requesting PLAYER to GAME_MASTER atomically.
+  rpc ApproveGmPromotionRequest(ApproveGmPromotionRequestRequest) returns (ApproveGmPromotionRequestResponse);
+
+  // RejectGmPromotionRequest allows strictly the addressed active GAME_MASTER to decline
+  // an incoming promotion request with an optional reason.
+  rpc RejectGmPromotionRequest(RejectGmPromotionRequestRequest) returns (RejectGmPromotionRequestResponse);
+
+  // NominateInitialGameMaster allows an MFA-verified SYSTEM_ADMIN to nominate an active
+  // PLAYER as the first GAME_MASTER strictly when active_gm_count == 0 under a lock on
+  // user_admin.system_state (also serving as audited zero-GM recovery).
+  rpc NominateInitialGameMaster(NominateInitialGameMasterRequest) returns (NominateInitialGameMasterResponse);
+
+  // RevokeGameMasterRole allows an MFA-verified SYSTEM_ADMIN to revert GAME_MASTER -> PLAYER,
+  // cancel pending incoming promotion requests, revoke stale sessions, and pause managed
+  // active Groups into PAUSED_NO_GM.
+  rpc RevokeGameMasterRole(RevokeGameMasterRoleRequest) returns (RevokeGameMasterRoleResponse);
+
+  // BanUser allows an MFA-verified SYSTEM_ADMIN to ban a PLAYER, GAME_MASTER, or SCIENTIST
+  // (never self or sole SYSTEM_ADMIN), stripping GM role if present, revoking all sessions
+  // and wss:// sockets immediately, pausing managed Groups, and preserving historical lineages.
+  rpc BanUser(BanUserRequest) returns (BanUserResponse);
+
+  // UnbanUser allows an MFA-verified SYSTEM_ADMIN to lift an active user ban (restoring
+  // PLAYER or SCIENTIST status without automatically restoring a previously stripped GM role).
+  rpc UnbanUser(UnbanUserRequest) returns (UnbanUserResponse);
+
+  // ReassignPausedGroupGm allows an MFA-verified SYSTEM_ADMIN to hand off a PAUSED_NO_GM
+  // Group to another active GAME_MASTER without ever assuming GM gameplay powers.
+  rpc ReassignPausedGroupGm(ReassignPausedGroupGmRequest) returns (ReassignPausedGroupGmResponse);
+
+  // ArchivePausedGroup allows an MFA-verified SYSTEM_ADMIN to cleanly archive a PAUSED_NO_GM
+  // Group (permanently sealing all IN_GROUP character transfers non-reversible).
+  rpc ArchivePausedGroup(ArchivePausedGroupRequest) returns (ArchivePausedGroupResponse);
+}
+
+// EcoPolicyService exposes MFA-verified SYSTEM_ADMIN Eco Modus policy controls and
+// internal non-PII active-role session presence queries for eco-orchestrator (ADR-0018).
+service EcoPolicyService {
+  // GetEcoModePolicy returns the authoritative Eco Modus profile and tier overrides.
+  rpc GetEcoModePolicy(GetEcoModePolicyRequest) returns (GetEcoModePolicyResponse);
+
+  // UpdateEcoModePolicy updates the Eco Modus profile and bounded cooldowns (SYSTEM_ADMIN + MFA)
+  // and broadcasts eco.config.updated via transactional outbox.
+  rpc UpdateEcoModePolicy(UpdateEcoModePolicyRequest) returns (UpdateEcoModePolicyResponse);
+
+  // PinTierAwake temporarily pins a single on-demand tier awake with a mandatory auto-expiry TTL.
+  rpc PinTierAwake(PinTierAwakeRequest) returns (PinTierAwakeResponse);
+
+  // UnpinTier clears an active manual wake pin early so normal idle cooldowns resume.
+  rpc UnpinTier(UnpinTierRequest) returns (UnpinTierResponse);
+
+  // GetActiveRolePresence returns aggregate non-PII active-session counts by role and
+  // active Group count for eco-orchestrator startup and periodic reconciliation.
+  rpc GetActiveRolePresence(GetActiveRolePresenceRequest) returns (GetActiveRolePresenceResponse);
+}
+
+// BootstrapSystemAdminRequest triggers sealed one-time SYSTEM_ADMIN creation during setup.
+message BootstrapSystemAdminRequest {
+  // email is the initial SYSTEM_ADMIN email loaded strictly from *_FILE secrets.
+  string email = 1;
+  // password is the initial high-entropy password (>= 20 chars in cloud) loaded from *_FILE.
+  string password = 2;
+  // display_name is the administrator display name.
+  string display_name = 3;
+  // force_password_rotation enforces BOOTSTRAP_ONBOARDING_ONLY password change on first login (true in cloud).
+  bool force_password_rotation = 4;
+  // environment identifies the deployment environment ("local", "dev", "staging", or "prod").
+  string environment = 5;
+  // correlation_id is the UUIDv7 setup correlation identifier.
+  princesspink.common.v1.Uuid correlation_id = 6;
+}
+
+// BootstrapSystemAdminResponse confirms sealed provisioning of the initial SYSTEM_ADMIN.
+message BootstrapSystemAdminResponse {
+  // admin_user_id is the UUIDv7 of the provisioned SYSTEM_ADMIN account.
+  princesspink.common.v1.Uuid admin_user_id = 1;
+  // bootstrap_completed_at is the UTC timestamp sealed in user_admin.system_state.
+  google.protobuf.Timestamp bootstrap_completed_at = 2;
+  // service_version identifies the user-admin build that sealed system_state.
+  string service_version = 3;
+}
+
+// RequestGmPromotionRequest submits a peer promotion request from a PLAYER to a GAME_MASTER.
+message RequestGmPromotionRequest {
+  // actor identifies the requesting active PLAYER.
+  princesspink.common.v1.ActorContext actor = 1;
+  // target_gm_user_id identifies the existing active GAME_MASTER being asked to promote.
+  princesspink.common.v1.Uuid target_gm_user_id = 2;
+  // request_note is a short non-explicit introduction or campaign motivation note.
+  string request_note = 3;
+}
+
+// RequestGmPromotionResponse returns the newly opened promotion request record.
+message RequestGmPromotionResponse {
+  // request is the created PENDING promotion request.
+  GmPromotionRequestRecord request = 1;
+  // service_version identifies the user-admin build that recorded the request.
+  string service_version = 2;
+}
+
+// CancelGmPromotionRequestRequest withdraws an open promotion request opened by the caller.
+message CancelGmPromotionRequestRequest {
+  // actor identifies the requesting PLAYER who owns the pending request.
+  princesspink.common.v1.ActorContext actor = 1;
+  // request_id is the UUIDv7 identifier of the pending promotion request.
+  princesspink.common.v1.Uuid request_id = 2;
+}
+
+// CancelGmPromotionRequestResponse returns the cancelled promotion request record.
+message CancelGmPromotionRequestResponse {
+  // request is the updated CANCELLED promotion request.
+  GmPromotionRequestRecord request = 1;
+  // service_version identifies the user-admin build that cancelled the request.
+  string service_version = 2;
+}
+
+// ListGmPromotionRequestsRequest queries promotion requests visible to the caller.
+message ListGmPromotionRequestsRequest {
+  // actor identifies the authenticated PLAYER (outgoing) or GAME_MASTER (incoming/outgoing).
+  princesspink.common.v1.ActorContext actor = 1;
+  // status_filter optionally restricts results to a specific GmPromotionStatus.
+  GmPromotionStatus status_filter = 2;
+  // page specifies cursor pagination bounds.
+  princesspink.common.v1.PageRequest page = 3;
+}
+
+// ListGmPromotionRequestsResponse returns paginated promotion request records.
+message ListGmPromotionRequestsResponse {
+  // requests lists matching promotion request records.
+  repeated GmPromotionRequestRecord requests = 1;
+  // page_info carries pagination cursor state.
+  princesspink.common.v1.PageInfo page_info = 2;
+  // service_version identifies the user-admin build that served the list.
+  string service_version = 3;
+}
+
+// ApproveGmPromotionRequestRequest authorizes promoting the requester to GAME_MASTER.
+message ApproveGmPromotionRequestRequest {
+  // actor identifies the addressed active GAME_MASTER (MFA enforced when REQUIRE_GM_MFA=true).
+  princesspink.common.v1.ActorContext actor = 1;
+  // request_id is the UUIDv7 identifier of the PENDING promotion request.
+  princesspink.common.v1.Uuid request_id = 2;
+  // decision_reason is an optional note recorded in audit logs.
+  string decision_reason = 3;
+}
+
+// ApproveGmPromotionRequestResponse returns the resolved request and promoted user profile.
+message ApproveGmPromotionRequestResponse {
+  // request is the updated APPROVED promotion request.
+  GmPromotionRequestRecord request = 1;
+  // promoted_user is the newly promoted GAME_MASTER profile.
+  UserProfile promoted_user = 2;
+  // service_version identifies the user-admin build that approved the promotion.
+  string service_version = 3;
+}
+
+// RejectGmPromotionRequestRequest declines an incoming peer GM promotion request.
+message RejectGmPromotionRequestRequest {
+  // actor identifies the addressed active GAME_MASTER.
+  princesspink.common.v1.ActorContext actor = 1;
+  // request_id is the UUIDv7 identifier of the PENDING promotion request.
+  princesspink.common.v1.Uuid request_id = 2;
+  // decision_reason explains why the request was declined.
+  string decision_reason = 3;
+}
+
+// RejectGmPromotionRequestResponse returns the rejected promotion request record.
+message RejectGmPromotionRequestResponse {
+  // request is the updated REJECTED promotion request.
+  GmPromotionRequestRecord request = 1;
+  // service_version identifies the user-admin build that rejected the request.
+  string service_version = 2;
+}
+
+// NominateInitialGameMasterRequest nominates the first active PLAYER as GAME_MASTER
+// strictly when zero active GAME_MASTER accounts exist (active_gm_count == 0).
+message NominateInitialGameMasterRequest {
+  // actor identifies the MFA-verified SYSTEM_ADMIN.
+  princesspink.common.v1.ActorContext actor = 1;
+  // target_player_user_id identifies the active PLAYER nominated as the initial GAME_MASTER.
+  princesspink.common.v1.Uuid target_player_user_id = 2;
+  // rationale is the mandatory governance justification recorded in user_admin.audit_logs.
+  string rationale = 3;
+}
+
+// NominateInitialGameMasterResponse confirms the initial GAME_MASTER nomination.
+message NominateInitialGameMasterResponse {
+  // nominated_user is the newly promoted GAME_MASTER profile.
+  UserProfile nominated_user = 1;
+  // nominated_at is the UTC timestamp recorded on user_admin.system_state.
+  google.protobuf.Timestamp nominated_at = 2;
+  // service_version identifies the user-admin build that performed the nomination.
+  string service_version = 3;
+}
+
+// RevokeGameMasterRoleRequest removes GAME_MASTER privileges from a user (GAME_MASTER -> PLAYER).
+message RevokeGameMasterRoleRequest {
+  // actor identifies the MFA-verified SYSTEM_ADMIN.
+  princesspink.common.v1.ActorContext actor = 1;
+  // target_user_id identifies the GAME_MASTER whose GM role is being revoked.
+  princesspink.common.v1.Uuid target_user_id = 2;
+  // rationale is the mandatory governance justification recorded in user_admin.audit_logs.
+  string rationale = 3;
+}
+
+// RevokeGameMasterRoleResponse returns the updated user profile and affected Groups.
+message RevokeGameMasterRoleResponse {
+  // user is the reverted PLAYER profile.
+  UserProfile user = 1;
+  // paused_group_ids lists active Groups transitioned into PAUSED_NO_GM.
+  repeated princesspink.common.v1.Uuid paused_group_ids = 2;
+  // cancelled_promotion_request_count is the count of pending incoming requests cancelled.
+  int32 cancelled_promotion_request_count = 3;
+  // service_version identifies the user-admin build that revoked the GM role.
+  string service_version = 4;
+}
+
+// BanUserRequest permanently bars a PLAYER, GAME_MASTER, or SCIENTIST from authenticating.
+message BanUserRequest {
+  // actor identifies the MFA-verified SYSTEM_ADMIN.
+  princesspink.common.v1.ActorContext actor = 1;
+  // target_user_id identifies the user to ban (never self or sole SYSTEM_ADMIN).
+  princesspink.common.v1.Uuid target_user_id = 2;
+  // reason is the mandatory ban rationale stored immutably in user_admin.user_bans.
+  string reason = 3;
+}
+
+// BanUserResponse returns the immutable ban record and affected Groups.
+message BanUserResponse {
+  // ban is the persisted user_admin.user_bans record.
+  UserBanRecord ban = 1;
+  // paused_group_ids lists active Groups transitioned into PAUSED_NO_GM if the user was a GM.
+  repeated princesspink.common.v1.Uuid paused_group_ids = 2;
+  // revoked_session_count is the number of active sessions immediately revoked.
+  int32 revoked_session_count = 3;
+  // service_version identifies the user-admin build that enacted the ban.
+  string service_version = 4;
+}
+
+// UnbanUserRequest lifts an active user ban with mandatory audit justification.
+message UnbanUserRequest {
+  // actor identifies the MFA-verified SYSTEM_ADMIN.
+  princesspink.common.v1.ActorContext actor = 1;
+  // target_user_id identifies the currently BANNED user to reinstate.
+  princesspink.common.v1.Uuid target_user_id = 2;
+  // lift_reason is the mandatory rationale recorded on user_admin.user_bans.
+  string lift_reason = 3;
+}
+
+// UnbanUserResponse returns the updated ban record and restored user profile.
+message UnbanUserResponse {
+  // ban is the updated user_admin.user_bans record with lifted_at populated.
+  UserBanRecord ban = 1;
+  // user is the reinstated account profile (PLAYER or SCIENTIST; never auto-restores GM).
+  UserProfile user = 2;
+  // service_version identifies the user-admin build that lifted the ban.
+  string service_version = 3;
+}
+
+// ReassignPausedGroupGmRequest hands a PAUSED_NO_GM Group to another active GAME_MASTER.
+message ReassignPausedGroupGmRequest {
+  // actor identifies the MFA-verified SYSTEM_ADMIN.
+  princesspink.common.v1.ActorContext actor = 1;
+  // group_id identifies the PAUSED_NO_GM Group being reassigned.
+  princesspink.common.v1.Uuid group_id = 2;
+  // new_game_master_user_id identifies an active GAME_MASTER accepting stewardship.
+  princesspink.common.v1.Uuid new_game_master_user_id = 3;
+  // rationale is the mandatory governance justification recorded in audit logs.
+  string rationale = 4;
+}
+
+// ReassignPausedGroupGmResponse confirms reassignment of the paused Group.
+message ReassignPausedGroupGmResponse {
+  // group_id is the reassigned Group UUIDv7.
+  princesspink.common.v1.Uuid group_id = 1;
+  // new_game_master_user_id is the new managing GAME_MASTER UUIDv7.
+  princesspink.common.v1.Uuid new_game_master_user_id = 2;
+  // service_version identifies the user-admin build that reassigned the Group.
+  string service_version = 3;
+}
+
+// ArchivePausedGroupRequest archives an orphaned PAUSED_NO_GM Group cleanly.
+message ArchivePausedGroupRequest {
+  // actor identifies the MFA-verified SYSTEM_ADMIN.
+  princesspink.common.v1.ActorContext actor = 1;
+  // group_id identifies the PAUSED_NO_GM Group to archive.
+  princesspink.common.v1.Uuid group_id = 2;
+  // rationale is the mandatory governance justification recorded in audit logs.
+  string rationale = 3;
+}
+
+// ArchivePausedGroupResponse confirms archival of the paused Group.
+message ArchivePausedGroupResponse {
+  // group_id is the archived Group UUIDv7.
+  princesspink.common.v1.Uuid group_id = 1;
+  // archived_at is the UTC timestamp when the Group became ARCHIVED.
+  google.protobuf.Timestamp archived_at = 2;
+  // service_version identifies the user-admin build that archived the Group.
+  string service_version = 3;
+}
+
+// GetEcoModePolicyRequest fetches the active Eco Modus policy configuration.
+message GetEcoModePolicyRequest {
+  // actor optionally identifies an authenticated SYSTEM_ADMIN (omitted for internal eco-orchestrator mTLS calls).
+  optional princesspink.common.v1.ActorContext actor = 1;
+}
+
+// GetEcoModePolicyResponse returns the current authoritative EcoModePolicy.
+message GetEcoModePolicyResponse {
+  // policy is the singleton Eco Modus policy stored in user_admin.eco_mode_policies.
+  EcoModePolicy policy = 1;
+  // service_version identifies the user-admin build that served the policy.
+  string service_version = 2;
+}
+
+// UpdateEcoModePolicyRequest modifies Eco Modus profile and bounded cooldowns.
+message UpdateEcoModePolicyRequest {
+  // actor identifies the MFA-verified SYSTEM_ADMIN modifying the policy.
+  princesspink.common.v1.ActorContext actor = 1;
+  // profile is the target EcoModeProfile (OFF, BALANCED, or DEEP_ECO).
+  princesspink.common.v1.EcoModeProfile profile = 2;
+  // tier_overrides replaces bounded per-tier cooldown settings.
+  repeated EcoTierOverride tier_overrides = 3;
+  // rationale is the mandatory operational justification recorded in audit logs.
+  string rationale = 4;
+}
+
+// UpdateEcoModePolicyResponse returns the newly persisted EcoModePolicy.
+message UpdateEcoModePolicyResponse {
+  // policy is the updated Eco Modus policy broadcast via eco.config.updated.
+  EcoModePolicy policy = 1;
+  // service_version identifies the user-admin build that updated the policy.
+  string service_version = 2;
+}
+
+// PinTierAwakeRequest temporarily pins a single on-demand tier awake until an expiry timestamp.
+message PinTierAwakeRequest {
+  // actor identifies the MFA-verified SYSTEM_ADMIN.
+  princesspink.common.v1.ActorContext actor = 1;
+  // tier identifies the on-demand tier to pin awake.
+  princesspink.common.v1.EcoTier tier = 2;
+  // pin_awake_until is the mandatory auto-expiry UTC timestamp (bounded to [15m, 24h] from now).
+  google.protobuf.Timestamp pin_awake_until = 3;
+  // reason explains why the tier is pinned awake (for example, "Scheduled university workshop").
+  string reason = 4;
+}
+
+// PinTierAwakeResponse returns the updated EcoModePolicy reflecting the active pin.
+message PinTierAwakeResponse {
+  // policy is the updated Eco Modus policy.
+  EcoModePolicy policy = 1;
+  // service_version identifies the user-admin build that applied the wake pin.
+  string service_version = 2;
+}
+
+// UnpinTierRequest removes an active manual wake pin early.
+message UnpinTierRequest {
+  // actor identifies the MFA-verified SYSTEM_ADMIN.
+  princesspink.common.v1.ActorContext actor = 1;
+  // tier identifies the tier whose manual wake pin is being cleared.
+  princesspink.common.v1.EcoTier tier = 2;
+  // reason records the operational justification.
+  string reason = 3;
+}
+
+// UnpinTierResponse returns the updated EcoModePolicy with the pin cleared.
+message UnpinTierResponse {
+  // policy is the updated Eco Modus policy.
+  EcoModePolicy policy = 1;
+  // service_version identifies the user-admin build that cleared the wake pin.
+  string service_version = 2;
+}
+
+// GetActiveRolePresenceRequest queries non-PII active-session presence counts for Eco reconciliation.
+message GetActiveRolePresenceRequest {
+  // correlation_id is the UUIDv7 request correlation identifier from eco-orchestrator.
+  princesspink.common.v1.Uuid correlation_id = 1;
+}
+
+// GetActiveRolePresenceResponse returns aggregate role-presence counts and active Group counts.
+message GetActiveRolePresenceResponse {
+  // role_counts lists active and prewarming session counts per platform role (zero PII).
+  repeated RolePresenceCount role_counts = 1;
+  // active_group_count is the count of Groups currently in ACTIVE status.
+  int32 active_group_count = 2;
+  // evaluated_at is the UTC timestamp when presence counts were sampled.
+  google.protobuf.Timestamp evaluated_at = 3;
+  // service_version identifies the user-admin build that evaluated presence.
+  string service_version = 4;
+}

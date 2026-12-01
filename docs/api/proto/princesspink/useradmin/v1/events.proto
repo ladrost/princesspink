@@ -1,0 +1,319 @@
+// SPDX-License-Identifier: BSD-3-Clause
+
+// Package princesspink.useradmin.v1 defines the canonical NATS JetStream domain
+// event payloads published via user_admin.outbox_events on stream USERS_GOVERNANCE
+// (ADR-0005, ADR-0010, ADR-0017, ADR-0018). All event payloads are strictly
+// non-PII (using UUIDv7 identifiers only; never emails, display names, or secrets).
+syntax = "proto3";
+
+package princesspink.useradmin.v1;
+
+import "google/protobuf/timestamp.proto";
+import "princesspink/common/v1/common.proto";
+import "princesspink/useradmin/v1/governance.proto";
+import "princesspink/useradmin/v1/group.proto";
+
+option go_package = "github.com/ladrost/princesspink/libs/proto/gen/go/princesspink/useradmin/v1;useradminv1";
+
+// SessionEndReason classifies why an active role session ended for Eco Modus presence tracking.
+enum SessionEndReason {
+  // SESSION_END_REASON_UNSPECIFIED indicates an unset session end reason.
+  SESSION_END_REASON_UNSPECIFIED = 0;
+  // SESSION_END_REASON_EXPLICIT_LOGOUT indicates the user clicked Logout (short hysteresis).
+  SESSION_END_REASON_EXPLICIT_LOGOUT = 1;
+  // SESSION_END_REASON_IDLE_EXPIRED indicates session_presence_ttl elapsed without refresh.
+  SESSION_END_REASON_IDLE_EXPIRED = 2;
+  // SESSION_END_REASON_REVOKED_BAN indicates immediate termination caused by BanUser.
+  SESSION_END_REASON_REVOKED_BAN = 3;
+  // SESSION_END_REASON_REVOKED_GM_ROLE indicates termination caused by RevokeGameMasterRole.
+  SESSION_END_REASON_REVOKED_GM_ROLE = 4;
+  // SESSION_END_REASON_TOKEN_REUSE indicates family-wide revocation on refresh-token reuse.
+  SESSION_END_REASON_TOKEN_REUSE = 5;
+}
+
+// SessionRevocationReason classifies why active JWTs and wss:// sockets must terminate immediately.
+enum SessionRevocationReason {
+  // SESSION_REVOCATION_REASON_UNSPECIFIED indicates an unset revocation reason.
+  SESSION_REVOCATION_REASON_UNSPECIFIED = 0;
+  // SESSION_REVOCATION_REASON_USER_BANNED indicates immediate revocation due to BanUser.
+  SESSION_REVOCATION_REASON_USER_BANNED = 1;
+  // SESSION_REVOCATION_REASON_GM_ROLE_REVOKED indicates revocation due to RevokeGameMasterRole.
+  SESSION_REVOCATION_REASON_GM_ROLE_REVOKED = 2;
+  // SESSION_REVOCATION_REASON_USER_REVOKE_ALL indicates user-initiated RevokeAllSessions.
+  SESSION_REVOCATION_REASON_USER_REVOKE_ALL = 3;
+  // SESSION_REVOCATION_REASON_PASSWORD_RESET indicates forced sign-out after CompletePasswordReset.
+  SESSION_REVOCATION_REASON_PASSWORD_RESET = 4;
+  // SESSION_REVOCATION_REASON_TOKEN_REUSE indicates refresh-token reuse detection.
+  SESSION_REVOCATION_REASON_TOKEN_REUSE = 5;
+}
+
+// SystemBootstrapCompletedEvent is published on subject "system.bootstrap.completed"
+// once user-admin irreversibly seals user_admin.system_state (ADR-0017).
+message SystemBootstrapCompletedEvent {
+  // initial_system_admin_id is the UUIDv7 of the setup-provisioned SYSTEM_ADMIN account.
+  princesspink.common.v1.Uuid initial_system_admin_id = 1;
+  // environment identifies the bootstrapped environment ("local", "dev", "staging", "prod").
+  string environment = 2;
+  // bootstrap_completed_at is the UTC timestamp sealed on user_admin.system_state.
+  google.protobuf.Timestamp bootstrap_completed_at = 3;
+}
+
+// UserRegisteredEvent is published on subject "user.registered" when a new PLAYER
+// or SCIENTIST account registers via /auth/sign-up.
+message UserRegisteredEvent {
+  // user_id is the newly assigned UUIDv7 identifier (zero PII).
+  princesspink.common.v1.Uuid user_id = 1;
+  // role is strictly ROLE_PLAYER or ROLE_SCIENTIST.
+  princesspink.common.v1.Role role = 2;
+  // status is ACTIVE or PENDING_VERIFICATION depending on environment policy.
+  princesspink.common.v1.AccountStatus status = 3;
+}
+
+// UserSessionPrewarmingEvent is published on subject "user.session.prewarming" after
+// primary password verification passes and before MFA finishes (for example, SCIENTIST
+// sign-in pre-warming Eco Modus Tier 1 statistics during TOTP/WebAuthn entry, ADR-0018).
+message UserSessionPrewarmingEvent {
+  // role is the authenticated user's role determining which Eco tier to pre-warm.
+  princesspink.common.v1.Role role = 1;
+  // prewarm_expires_at is the bounded TTL (default 90 seconds) of this pre-warm hint.
+  google.protobuf.Timestamp prewarm_expires_at = 2;
+}
+
+// UserSessionStartedEvent is published on subject "user.session.started" when an
+// authenticated session establishes active presence for Eco Modus tracking (ADR-0018).
+message UserSessionStartedEvent {
+  // session_id is the UUIDv7 session identifier.
+  princesspink.common.v1.Uuid session_id = 1;
+  // user_id is the non-PII UUIDv7 of the signed-in user.
+  princesspink.common.v1.Uuid user_id = 2;
+  // role is the user's platform role driving role-aware Eco Modus tier activation.
+  princesspink.common.v1.Role role = 3;
+  // presence_expires_at is the active presence lease deadline (access_jwt_ttl + 2m).
+  google.protobuf.Timestamp presence_expires_at = 4;
+  // active_sessions_for_role is the updated non-PII count of active sessions for role.
+  int32 active_sessions_for_role = 5;
+}
+
+// UserSessionEndedEvent is published on subject "user.session.ended" when a session
+// logs out, expires idle presence, or is revoked, allowing idle Eco tiers to scale down.
+message UserSessionEndedEvent {
+  // session_id is the UUIDv7 identifier of the ended session.
+  princesspink.common.v1.Uuid session_id = 1;
+  // user_id is the non-PII UUIDv7 of the user whose session ended.
+  princesspink.common.v1.Uuid user_id = 2;
+  // role is the user's platform role.
+  princesspink.common.v1.Role role = 3;
+  // reason classifies whether logout hysteresis or standard idle cooldown applies.
+  SessionEndReason reason = 4;
+  // active_sessions_for_role is the remaining count of active sessions for role.
+  int32 active_sessions_for_role = 5;
+}
+
+// UserSessionRevokedEvent is published on subject "user.session.revoked" and consumed by
+// frontend-gateway, frontend-chat, and all frontend-* user-facing WebSocket counterparts
+// to immediately invalidate short-lived JWTs and close live wss:// sockets (ADR-0010, ADR-0022).
+message UserSessionRevokedEvent {
+  // user_id is the UUIDv7 of the affected user.
+  princesspink.common.v1.Uuid user_id = 1;
+  // session_ids lists specific revoked session IDs; empty means all sessions prior to revoked_before.
+  repeated princesspink.common.v1.Uuid session_ids = 2;
+  // revoked_before instructs edge caches to reject any JWT issued before this timestamp.
+  google.protobuf.Timestamp revoked_before = 3;
+  // reason classifies why immediate revocation occurred.
+  SessionRevocationReason reason = 4;
+}
+
+// UserGmPromotionRequestedEvent is published on subject "user.gm_promotion.requested".
+message UserGmPromotionRequestedEvent {
+  // request_id is the UUIDv7 of the newly created GM promotion request.
+  princesspink.common.v1.Uuid request_id = 1;
+  // requester_user_id is the requesting PLAYER UUIDv7.
+  princesspink.common.v1.Uuid requester_user_id = 2;
+  // target_gm_user_id is the addressed GAME_MASTER UUIDv7.
+  princesspink.common.v1.Uuid target_gm_user_id = 3;
+  // expires_at is the UTC deadline of the open request.
+  google.protobuf.Timestamp expires_at = 4;
+}
+
+// UserGmPromotionApprovedEvent is published on subject "user.gm_promotion.approved".
+message UserGmPromotionApprovedEvent {
+  // request_id is the UUIDv7 of the approved GM promotion request.
+  princesspink.common.v1.Uuid request_id = 1;
+  // promoted_user_id is the PLAYER promoted to GAME_MASTER.
+  princesspink.common.v1.Uuid promoted_user_id = 2;
+  // approving_gm_user_id is the peer GAME_MASTER who approved the promotion.
+  princesspink.common.v1.Uuid approving_gm_user_id = 3;
+}
+
+// UserGmPromotionRejectedEvent is published on subject "user.gm_promotion.rejected".
+message UserGmPromotionRejectedEvent {
+  // request_id is the UUIDv7 of the rejected GM promotion request.
+  princesspink.common.v1.Uuid request_id = 1;
+  // requester_user_id is the requesting PLAYER UUIDv7.
+  princesspink.common.v1.Uuid requester_user_id = 2;
+  // rejecting_gm_user_id is the peer GAME_MASTER who declined the request.
+  princesspink.common.v1.Uuid rejecting_gm_user_id = 3;
+}
+
+// UserGmInitialNominatedEvent is published on subject "user.gm.initial_nominated".
+message UserGmInitialNominatedEvent {
+  // nominated_user_id is the active PLAYER nominated as the first GAME_MASTER.
+  princesspink.common.v1.Uuid nominated_user_id = 1;
+  // nominating_admin_id is the MFA-verified SYSTEM_ADMIN who performed the nomination.
+  princesspink.common.v1.Uuid nominating_admin_id = 2;
+}
+
+// UserGmRoleRevokedEvent is published on subject "user.gm_role.revoked" (freezing
+// CAMPAIGN_ARCHITECT progression read-only in gamification-service per ADR-0019).
+message UserGmRoleRevokedEvent {
+  // user_id is the user reverted from GAME_MASTER to PLAYER.
+  princesspink.common.v1.Uuid user_id = 1;
+  // revoked_by_admin_id is the MFA-verified SYSTEM_ADMIN who revoked the GM role.
+  princesspink.common.v1.Uuid revoked_by_admin_id = 2;
+  // paused_group_ids lists active Groups paused to PAUSED_NO_GM.
+  repeated princesspink.common.v1.Uuid paused_group_ids = 3;
+}
+
+// UserRoleUpdatedEvent is published on subject "user.role.updated" whenever a user's
+// role transitions legitimately between PLAYER and GAME_MASTER.
+message UserRoleUpdatedEvent {
+  // user_id is the affected user's UUIDv7.
+  princesspink.common.v1.Uuid user_id = 1;
+  // old_role is the previous role.
+  princesspink.common.v1.Role old_role = 2;
+  // new_role is the new role.
+  princesspink.common.v1.Role new_role = 3;
+  // actor_user_id is the peer GM or SYSTEM_ADMIN who authorized the transition.
+  princesspink.common.v1.Uuid actor_user_id = 4;
+}
+
+// UserBannedEvent is published on subject "user.banned" when SYSTEM_ADMIN bans a user.
+message UserBannedEvent {
+  // ban_id is the UUIDv7 of the immutable user_admin.user_bans row.
+  princesspink.common.v1.Uuid ban_id = 1;
+  // user_id is the banned user's UUIDv7.
+  princesspink.common.v1.Uuid user_id = 2;
+  // prior_role is the user's role immediately before banning.
+  princesspink.common.v1.Role prior_role = 3;
+  // banned_by_admin_id is the MFA-verified SYSTEM_ADMIN who enacted the ban.
+  princesspink.common.v1.Uuid banned_by_admin_id = 4;
+  // paused_group_ids lists managed Groups transitioned to PAUSED_NO_GM.
+  repeated princesspink.common.v1.Uuid paused_group_ids = 5;
+}
+
+// UserUnbannedEvent is published on subject "user.unbanned" when a ban is lifted.
+message UserUnbannedEvent {
+  // ban_id is the UUIDv7 of the lifted user_admin.user_bans row.
+  princesspink.common.v1.Uuid ban_id = 1;
+  // user_id is the reinstated user's UUIDv7.
+  princesspink.common.v1.Uuid user_id = 2;
+  // restored_role is the user's active role upon reinstatement (PLAYER or SCIENTIST).
+  princesspink.common.v1.Role restored_role = 3;
+  // lifted_by_admin_id is the MFA-verified SYSTEM_ADMIN who lifted the ban.
+  princesspink.common.v1.Uuid lifted_by_admin_id = 4;
+}
+
+// EcoConfigUpdatedEvent is published on subject "eco.config.updated" so eco-orchestrator
+// applies updated profiles, cooldowns, and wake pins immediately (ADR-0018).
+message EcoConfigUpdatedEvent {
+  // policy is the newly committed EcoModePolicy.
+  EcoModePolicy policy = 1;
+}
+
+// GroupCreatedEvent is published on subject "group.created".
+message GroupCreatedEvent {
+  // group_id is the UUIDv7 of the newly created LOBBY Group.
+  princesspink.common.v1.Uuid group_id = 1;
+  // game_master_id is the managing GAME_MASTER UUIDv7.
+  princesspink.common.v1.Uuid game_master_id = 2;
+}
+
+// GroupStartedEvent is published on subject "group.started" to initialize sim-clock at 00:00 h.
+message GroupStartedEvent {
+  // group_id is the UUIDv7 of the started Group.
+  princesspink.common.v1.Uuid group_id = 1;
+  // game_master_id is the managing GAME_MASTER UUIDv7.
+  princesspink.common.v1.Uuid game_master_id = 2;
+  // sim_start_date is the mandatory dd/MM/YYYY start date (00:00 h).
+  princesspink.common.v1.SimDate sim_start_date = 3;
+  // tick_rate_sim_years_per_24h is the initial simulation speed (default 1.0).
+  double tick_rate_sim_years_per_24h = 4;
+}
+
+// GroupPausedNoGmEvent is published on subject "group.paused_no_gm" so sim-clock halts ticks.
+message GroupPausedNoGmEvent {
+  // group_id is the UUIDv7 of the paused Group.
+  princesspink.common.v1.Uuid group_id = 1;
+  // former_game_master_id is the revoked or banned GM UUIDv7.
+  princesspink.common.v1.Uuid former_game_master_id = 2;
+}
+
+// GroupGmReassignedEvent is published on subject "group.gm_reassigned".
+message GroupGmReassignedEvent {
+  // group_id is the UUIDv7 of the reassigned Group.
+  princesspink.common.v1.Uuid group_id = 1;
+  // new_game_master_id is the active GAME_MASTER assuming management.
+  princesspink.common.v1.Uuid new_game_master_id = 2;
+  // reassigned_by_admin_id is the SYSTEM_ADMIN who performed the handoff.
+  princesspink.common.v1.Uuid reassigned_by_admin_id = 3;
+}
+
+// GroupArchivedEvent is published on subject "group.archived", signaling character-registry
+// to seal all IN_GROUP character transfers permanently non-reversible and finalize any
+// ongoing reappearance pregnancies deterministically (Concept §2.8.3, §2.11).
+message GroupArchivedEvent {
+  // group_id is the UUIDv7 of the permanently archived Group.
+  princesspink.common.v1.Uuid group_id = 1;
+  // archived_by_user_id is the managing GM or SYSTEM_ADMIN who archived the Group.
+  princesspink.common.v1.Uuid archived_by_user_id = 2;
+  // archived_at is the UTC timestamp of archival.
+  google.protobuf.Timestamp archived_at = 3;
+}
+
+// GroupConfigUpdatedEvent is published on subject "group.config.updated".
+message GroupConfigUpdatedEvent {
+  // group_id is the UUIDv7 of the updated Group.
+  princesspink.common.v1.Uuid group_id = 1;
+  // updated_by_gm_id is the managing GAME_MASTER UUIDv7.
+  princesspink.common.v1.Uuid updated_by_gm_id = 2;
+}
+
+// GroupMemberJoinedEvent is published on subject "group.member.joined".
+message GroupMemberJoinedEvent {
+  // group_id is the UUIDv7 of the Group.
+  princesspink.common.v1.Uuid group_id = 1;
+  // user_id is the joining member's UUIDv7.
+  princesspink.common.v1.Uuid user_id = 2;
+  // member_role is PLAYER or GAME_MASTER.
+  GroupMemberRole member_role = 3;
+}
+
+// GroupMemberRemovedEvent is published on subject "group.member.removed".
+message GroupMemberRemovedEvent {
+  // group_id is the UUIDv7 of the Group.
+  princesspink.common.v1.Uuid group_id = 1;
+  // user_id is the removed member's UUIDv7.
+  princesspink.common.v1.Uuid user_id = 2;
+  // released_character_id is the character seat freed by removal, if any.
+  optional princesspink.common.v1.Uuid released_character_id = 3;
+}
+
+// GroupCharacterSelectedEvent is published on subject "group.character.selected".
+message GroupCharacterSelectedEvent {
+  // group_id is the UUIDv7 of the Group.
+  princesspink.common.v1.Uuid group_id = 1;
+  // user_id is the owning Player's UUIDv7.
+  princesspink.common.v1.Uuid user_id = 2;
+  // character_id is the selected era-alive character UUIDv7.
+  princesspink.common.v1.Uuid character_id = 3;
+}
+
+// GroupNpcActivatedEvent is published on subject "group.npc.activated".
+message GroupNpcActivatedEvent {
+  // group_id is the UUIDv7 of the Group.
+  princesspink.common.v1.Uuid group_id = 1;
+  // game_master_id is the managing GAME_MASTER who activated the unowned NPC.
+  princesspink.common.v1.Uuid game_master_id = 2;
+  // npc_character_id is the activated unowned character UUIDv7.
+  princesspink.common.v1.Uuid npc_character_id = 3;
+}

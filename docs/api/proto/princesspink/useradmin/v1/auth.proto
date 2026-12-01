@@ -1,0 +1,532 @@
+// SPDX-License-Identifier: BSD-3-Clause
+
+// Package princesspink.useradmin.v1 defines the authentication, account security,
+// and user profile gRPC contracts exposed by services/user-admin/ over mandatory
+// cloud mTLS (ADR-0005, ADR-0010, ADR-0012, ADR-0015, ADR-0017).
+syntax = "proto3";
+
+package princesspink.useradmin.v1;
+
+import "google/protobuf/timestamp.proto";
+import "princesspink/common/v1/common.proto";
+
+option go_package = "github.com/ladrost/princesspink/libs/proto/gen/go/princesspink/useradmin/v1;useradminv1";
+
+// RegistrationRole restricts public self-registration strictly to PLAYER or SCIENTIST
+// (ADR-0010, ADR-0015). GAME_MASTER and SYSTEM_ADMIN are structurally absent from this
+// enum so public SignUp (/auth/sign-up) can never create privileged accounts.
+enum RegistrationRole {
+  // REGISTRATION_ROLE_UNSPECIFIED indicates an unset registration role and is rejected.
+  REGISTRATION_ROLE_UNSPECIFIED = 0;
+  // REGISTRATION_ROLE_PLAYER creates a standard RPG Player account.
+  REGISTRATION_ROLE_PLAYER = 1;
+  // REGISTRATION_ROLE_SCIENTIST creates a read-only, non-PII Biology Scientist account.
+  REGISTRATION_ROLE_SCIENTIST = 2;
+}
+
+// MfaMethod enumerates the multi-factor authentication mechanisms supported by user-admin.
+enum MfaMethod {
+  // MFA_METHOD_UNSPECIFIED indicates an unset MFA method.
+  MFA_METHOD_UNSPECIFIED = 0;
+  // MFA_METHOD_TOTP identifies RFC 6238 time-based one-time passwords.
+  MFA_METHOD_TOTP = 1;
+  // MFA_METHOD_WEBAUTHN identifies WebAuthn / Passkey hardware or platform authenticators.
+  MFA_METHOD_WEBAUTHN = 2;
+}
+
+// SessionScope distinguishes standard authenticated sessions from the restricted
+// first-login onboarding session enforced for newly bootstrapped SYSTEM_ADMIN accounts.
+enum SessionScope {
+  // SESSION_SCOPE_UNSPECIFIED indicates an unset session scope.
+  SESSION_SCOPE_UNSPECIFIED = 0;
+  // SESSION_SCOPE_FULL grants normal RBAC-governed access for the user's role.
+  SESSION_SCOPE_FULL = 1;
+  // SESSION_SCOPE_BOOTSTRAP_ONBOARDING_ONLY permits strictly password rotation and MFA
+  // enrollment until initial cloud SYSTEM_ADMIN onboarding completes (ADR-0017).
+  SESSION_SCOPE_BOOTSTRAP_ONBOARDING_ONLY = 2;
+}
+
+// UserProfile represents the sanitized account metadata returned to authenticated callers.
+// Password hashes, MFA secrets, and recovery code hashes are never serialized.
+message UserProfile {
+  // user_id is the permanent RFC 9562 UUIDv7 identifier of the user.
+  princesspink.common.v1.Uuid user_id = 1;
+  // email is the user's normalized email address (returned strictly to the owning user or admin governance view; never logged).
+  string email = 2;
+  // display_name is the user's public RPG or researcher display name (subject to zero-violence/zero-nudity validation).
+  string display_name = 3;
+  // role is the user's single mutually exclusive platform role.
+  princesspink.common.v1.Role role = 4;
+  // status is the current account lifecycle status.
+  princesspink.common.v1.AccountStatus status = 5;
+  // mfa_enabled indicates whether at least one verified MFA credential is active.
+  bool mfa_enabled = 6;
+  // must_change_password indicates whether password rotation is required before full access.
+  bool must_change_password = 7;
+  // email_verified_at records when the user verified their email address, if applicable.
+  optional google.protobuf.Timestamp email_verified_at = 8;
+  // created_at is the UTC timestamp when the account was created.
+  google.protobuf.Timestamp created_at = 9;
+  // updated_at is the UTC timestamp of the most recent profile or governance update.
+  google.protobuf.Timestamp updated_at = 10;
+}
+
+// AuthTokens carries the short-lived Ed25519 access JWT and rotating 256-bit refresh token
+// issued upon successful login, MFA verification, or token refresh.
+message AuthTokens {
+  // access_token is the short-lived (10-15 min) EdDSA JWT carrying zero PII.
+  string access_token = 1;
+  // access_token_expires_at is the UTC expiration timestamp of access_token.
+  google.protobuf.Timestamp access_token_expires_at = 2;
+  // refresh_token is the opaque 256-bit crypto/rand token delivered via HttpOnly Secure SameSite=Strict cookie.
+  string refresh_token = 3;
+  // refresh_token_expires_at is the UTC expiration timestamp of refresh_token.
+  google.protobuf.Timestamp refresh_token_expires_at = 4;
+  // session_id is the UUIDv7 identifier of the persisted session in user_admin.sessions.
+  princesspink.common.v1.Uuid session_id = 5;
+  // session_scope indicates whether the session has full role access or bootstrap onboarding scope only.
+  SessionScope session_scope = 6;
+}
+
+// JsonWebKey represents an active or overlapping Ed25519 public signing key exposed via GetJwks.
+message JsonWebKey {
+  // kid is the unique key identifier embedded in JWT headers for key rotation.
+  string kid = 1;
+  // kty is the JWK key type ("OKP" for Ed25519).
+  string kty = 2;
+  // crv is the elliptic curve identifier ("Ed25519").
+  string crv = 3;
+  // alg is the JWS algorithm identifier ("EdDSA").
+  string alg = 4;
+  // use is the JWK public key use ("sig").
+  string use = 5;
+  // x is the base64url-encoded Ed25519 public key bytes.
+  string x = 6;
+  // expires_at is the scheduled retirement timestamp for overlapping key rotation.
+  optional google.protobuf.Timestamp expires_at = 7;
+}
+
+// AuthService manages public authentication flows (Sign In, SignUp, Password Reset),
+// MFA verification, rotating refresh sessions, and Ed25519 JWKS distribution.
+service AuthService {
+  // Register creates a new PLAYER or SCIENTIST account from /auth/sign-up.
+  // Any attempt to register a privileged role is structurally rejected and audit-logged.
+  rpc Register(RegisterRequest) returns (RegisterResponse);
+
+  // VerifyEmail consumes a single-use 256-bit email verification token.
+  rpc VerifyEmail(VerifyEmailRequest) returns (VerifyEmailResponse);
+
+  // Login verifies credentials using constant-time Argon2id with dummy hashing on unknown
+  // emails, returning either full/onboarding tokens or an MFA challenge token.
+  rpc Login(LoginRequest) returns (LoginResponse);
+
+  // VerifyMfa completes a TOTP, WebAuthn, or recovery-code challenge (or Tier H step-up)
+  // and issues MFA-verified tokens while emitting Eco Modus presence events.
+  rpc VerifyMfa(VerifyMfaRequest) returns (VerifyMfaResponse);
+
+  // RefreshSession rotates a 256-bit refresh token within its token_family_id, revoking
+  // the entire family immediately if reuse of an already-rotated token is detected.
+  rpc RefreshSession(RefreshSessionRequest) returns (RefreshSessionResponse);
+
+  // Logout revokes the active session and emits user.session.ended for Eco Modus tracking.
+  rpc Logout(LogoutRequest) returns (LogoutResponse);
+
+  // RevokeAllSessions revokes every active session belonging to the authenticated user
+  // and broadcasts user.session.revoked to terminate active JWTs and wss:// sockets.
+  rpc RevokeAllSessions(RevokeAllSessionsRequest) returns (RevokeAllSessionsResponse);
+
+  // ChangePassword verifies the current password and updates the Argon2id hash, clearing
+  // must_change_password during initial SYSTEM_ADMIN onboarding when applicable.
+  rpc ChangePassword(ChangePasswordRequest) returns (ChangePasswordResponse);
+
+  // RequestPasswordReset initiates password recovery with a uniform anti-enumeration
+  // response (returning identical success semantics regardless of account existence).
+  rpc RequestPasswordReset(RequestPasswordResetRequest) returns (RequestPasswordResetResponse);
+
+  // CompletePasswordReset consumes a single-use 256-bit password reset token, updates
+  // the password hash, and revokes all existing sessions for the account.
+  rpc CompletePasswordReset(CompletePasswordResetRequest) returns (CompletePasswordResetResponse);
+
+  // GetJwks returns active and overlapping Ed25519 public keys so frontend-gateway and
+  // frontend-sysadmin can verify short-lived access JWTs locally with low latency.
+  rpc GetJwks(GetJwksRequest) returns (GetJwksResponse);
+}
+
+// UserService manages authenticated user profiles and MFA credential enrollment.
+// Generic UpdateUserRole RPCs are intentionally omitted; all role transitions and bans
+// flow exclusively through RoleGovernanceService (ADR-0010).
+service UserService {
+  // GetUser fetches the sanitized profile of the requesting user (or target user for authorized admins).
+  rpc GetUser(GetUserRequest) returns (GetUserResponse);
+
+  // UpdateProfile updates non-privileged profile attributes such as display_name.
+  rpc UpdateProfile(UpdateProfileRequest) returns (UpdateProfileResponse);
+
+  // EnrollTotp generates a new encrypted TOTP secret and otpauth provisioning URI pending confirmation.
+  rpc EnrollTotp(EnrollTotpRequest) returns (EnrollTotpResponse);
+
+  // ConfirmTotp verifies the initial 6-digit RFC 6238 code, activates TOTP MFA, and issues
+  // single-use recovery codes (completing SYSTEM_ADMIN onboarding when password was rotated).
+  rpc ConfirmTotp(ConfirmTotpRequest) returns (ConfirmTotpResponse);
+
+  // RegisterWebAuthnCredential verifies and stores a WebAuthn / Passkey public-key credential.
+  rpc RegisterWebAuthnCredential(RegisterWebAuthnCredentialRequest) returns (RegisterWebAuthnCredentialResponse);
+
+  // DisableMfa disables MFA when permitted by environment policy (rejected for SYSTEM_ADMIN in cloud).
+  rpc DisableMfa(DisableMfaRequest) returns (DisableMfaResponse);
+
+  // RegenerateRecoveryCodes replaces existing unused MFA backup codes after fresh verification.
+  rpc RegenerateRecoveryCodes(RegenerateRecoveryCodesRequest) returns (RegenerateRecoveryCodesResponse);
+}
+
+// RegisterRequest carries self-registration fields submitted via /auth/sign-up.
+message RegisterRequest {
+  // email is the registrant's email address (uniquely indexed case-insensitively).
+  string email = 1;
+  // password is the plaintext candidate password validated against strength minimums before Argon2id hashing.
+  string password = 2;
+  // display_name is the chosen RPG or researcher display name.
+  string display_name = 3;
+  // registration_role selects strictly PLAYER or SCIENTIST.
+  RegistrationRole registration_role = 4;
+  // correlation_id is the UUIDv7 request correlation identifier.
+  princesspink.common.v1.Uuid correlation_id = 5;
+}
+
+// RegisterResponse returns the created account metadata and verification requirement.
+message RegisterResponse {
+  // user is the newly registered account profile.
+  UserProfile user = 1;
+  // email_verification_required indicates whether email verification must finish before sign-in.
+  bool email_verification_required = 2;
+  // service_version identifies the user-admin build that handled registration.
+  string service_version = 3;
+}
+
+// VerifyEmailRequest submits a single-use email verification token.
+message VerifyEmailRequest {
+  // verification_token is the raw 256-bit crypto/rand token presented by the user.
+  string verification_token = 1;
+  // correlation_id is the UUIDv7 request correlation identifier.
+  princesspink.common.v1.Uuid correlation_id = 2;
+}
+
+// VerifyEmailResponse confirms activation of the verified user account.
+message VerifyEmailResponse {
+  // user_id is the UUIDv7 of the verified user account.
+  princesspink.common.v1.Uuid user_id = 1;
+  // status is the resulting account status (ACTIVE upon verification).
+  princesspink.common.v1.AccountStatus status = 2;
+  // service_version identifies the user-admin build that handled verification.
+  string service_version = 3;
+}
+
+// LoginRequest submits primary email/password credentials from /auth/sign-in.
+message LoginRequest {
+  // email is the account email address.
+  string email = 1;
+  // password is the candidate password verified in constant time via Argon2id.
+  string password = 2;
+  // user_agent_hash is the SHA-256 digest of the client User-Agent header for session binding.
+  bytes user_agent_hash = 3;
+  // ip_prefix is the anonymized client IP prefix (/24 IPv4 or /48 IPv6) for session auditing.
+  string ip_prefix = 4;
+  // correlation_id is the UUIDv7 request correlation identifier.
+  princesspink.common.v1.Uuid correlation_id = 5;
+}
+
+// LoginResponse returns either active session tokens or a pending MFA challenge.
+message LoginResponse {
+  // user is the authenticated account profile.
+  UserProfile user = 1;
+  // mfa_required indicates whether VerifyMfa must be called before a full session is issued.
+  bool mfa_required = 2;
+  // mfa_challenge_token is a short-lived opaque token used strictly for VerifyMfa when mfa_required is true.
+  string mfa_challenge_token = 3;
+  // available_mfa_methods lists enrolled MFA methods when mfa_required is true.
+  repeated MfaMethod available_mfa_methods = 4;
+  // tokens carries issued access and refresh tokens when mfa_required is false (including onboarding-only scope).
+  optional AuthTokens tokens = 5;
+  // post_login_redirect_path suggests the role-appropriate landing path (for example, "/science" or "/admin/website").
+  string post_login_redirect_path = 6;
+  // service_version identifies the user-admin build that handled login.
+  string service_version = 7;
+}
+
+// VerifyMfaRequest completes an interactive MFA login challenge or fresh Tier H step-up.
+message VerifyMfaRequest {
+  // mfa_challenge_token is the challenge token from Login, or empty when performing an in-session step-up.
+  string mfa_challenge_token = 1;
+  // actor is populated when performing an authenticated fresh <= 5 min MFA step-up (ADR-0016).
+  optional princesspink.common.v1.ActorContext actor = 2;
+  // method selects TOTP or WebAuthn verification.
+  MfaMethod method = 3;
+  // totp_code is the 6-digit RFC 6238 code (or single-use recovery code when use_recovery_code is true).
+  string totp_code = 4;
+  // use_recovery_code indicates that totp_code carries a single-use backup recovery code.
+  bool use_recovery_code = 5;
+  // webauthn_assertion_json carries the serialized WebAuthn assertion when method is MFA_METHOD_WEBAUTHN.
+  bytes webauthn_assertion_json = 6;
+  // user_agent_hash is the SHA-256 digest of the client User-Agent header.
+  bytes user_agent_hash = 7;
+  // ip_prefix is the anonymized client IP prefix.
+  string ip_prefix = 8;
+  // correlation_id is the UUIDv7 request correlation identifier.
+  princesspink.common.v1.Uuid correlation_id = 9;
+}
+
+// VerifyMfaResponse returns MFA-verified session tokens and step-up timestamp.
+message VerifyMfaResponse {
+  // user is the authenticated account profile.
+  UserProfile user = 1;
+  // tokens carries the newly minted MFA-verified access JWT and rotating refresh token.
+  AuthTokens tokens = 2;
+  // mfa_verified_at records the UTC verification timestamp stamped into the JWT mfa_at claim.
+  google.protobuf.Timestamp mfa_verified_at = 3;
+  // post_login_redirect_path suggests the role-appropriate authenticated landing route.
+  string post_login_redirect_path = 4;
+  // service_version identifies the user-admin build that handled MFA verification.
+  string service_version = 5;
+}
+
+// RefreshSessionRequest exchanges a valid rotating refresh token for fresh credentials.
+message RefreshSessionRequest {
+  // refresh_token is the opaque 256-bit token read from the HttpOnly Secure cookie.
+  string refresh_token = 1;
+  // user_agent_hash is the SHA-256 digest of the client User-Agent header.
+  bytes user_agent_hash = 2;
+  // ip_prefix is the anonymized client IP prefix.
+  string ip_prefix = 3;
+  // correlation_id is the UUIDv7 request correlation identifier.
+  princesspink.common.v1.Uuid correlation_id = 4;
+}
+
+// RefreshSessionResponse returns rotated access and refresh tokens.
+message RefreshSessionResponse {
+  // user is the current account profile.
+  UserProfile user = 1;
+  // tokens carries the rotated access and refresh tokens within the same token_family_id.
+  AuthTokens tokens = 2;
+  // service_version identifies the user-admin build that refreshed the session.
+  string service_version = 3;
+}
+
+// LogoutRequest terminates a specific authenticated session.
+message LogoutRequest {
+  // actor identifies the authenticated user and session being logged out.
+  princesspink.common.v1.ActorContext actor = 1;
+  // refresh_token optionally identifies the refresh cookie token to revoke alongside session_id.
+  string refresh_token = 2;
+}
+
+// LogoutResponse confirms session termination.
+message LogoutResponse {
+  // revoked_at is the UTC timestamp when the session was revoked.
+  google.protobuf.Timestamp revoked_at = 1;
+  // service_version identifies the user-admin build that processed logout.
+  string service_version = 2;
+}
+
+// RevokeAllSessionsRequest revokes every active session for the authenticated user.
+message RevokeAllSessionsRequest {
+  // actor identifies the authenticated user requesting global sign-out.
+  princesspink.common.v1.ActorContext actor = 1;
+}
+
+// RevokeAllSessionsResponse reports how many sessions were revoked.
+message RevokeAllSessionsResponse {
+  // revoked_session_count is the number of active sessions terminated.
+  int32 revoked_session_count = 1;
+  // service_version identifies the user-admin build that processed revocation.
+  string service_version = 2;
+}
+
+// ChangePasswordRequest rotates an authenticated user's password (including onboarding scope).
+message ChangePasswordRequest {
+  // actor identifies the authenticated user changing their password.
+  princesspink.common.v1.ActorContext actor = 1;
+  // current_password is the existing password verified before updating.
+  string current_password = 2;
+  // new_password is the replacement candidate password meeting minimum complexity rules.
+  string new_password = 3;
+}
+
+// ChangePasswordResponse confirms password rotation and reports remaining onboarding state.
+message ChangePasswordResponse {
+  // must_change_password is false once rotation succeeds.
+  bool must_change_password = 1;
+  // mfa_enrollment_required indicates whether MFA enrollment is still required before full access.
+  bool mfa_enrollment_required = 2;
+  // service_version identifies the user-admin build that rotated the password.
+  string service_version = 3;
+}
+
+// RequestPasswordResetRequest initiates password recovery for an email address.
+message RequestPasswordResetRequest {
+  // email is the email address for which password recovery was requested.
+  string email = 1;
+  // correlation_id is the UUIDv7 request correlation identifier.
+  princesspink.common.v1.Uuid correlation_id = 2;
+}
+
+// RequestPasswordResetResponse returns uniform acknowledgement without leaking account existence.
+message RequestPasswordResetResponse {
+  // accepted is always true for syntactically valid requests to prevent account enumeration.
+  bool accepted = 1;
+  // service_version identifies the user-admin build that handled the request.
+  string service_version = 2;
+}
+
+// CompletePasswordResetRequest finalizes password recovery using a single-use token.
+message CompletePasswordResetRequest {
+  // reset_token is the raw 256-bit crypto/rand password reset token.
+  string reset_token = 1;
+  // new_password is the replacement candidate password.
+  string new_password = 2;
+  // correlation_id is the UUIDv7 request correlation identifier.
+  princesspink.common.v1.Uuid correlation_id = 3;
+}
+
+// CompletePasswordResetResponse confirms password update and bulk session revocation.
+message CompletePasswordResetResponse {
+  // completed_at is the UTC timestamp when the password reset succeeded.
+  google.protobuf.Timestamp completed_at = 1;
+  // service_version identifies the user-admin build that completed the reset.
+  string service_version = 2;
+}
+
+// GetJwksRequest requests the active and overlapping Ed25519 signing public keys.
+message GetJwksRequest {
+  // correlation_id is the optional UUIDv7 request correlation identifier.
+  optional princesspink.common.v1.Uuid correlation_id = 1;
+}
+
+// GetJwksResponse returns the Ed25519 JSON Web Key Set for local JWT validation.
+message GetJwksResponse {
+  // keys lists currently valid Ed25519 public signing keys (including rotation overlap keys).
+  repeated JsonWebKey keys = 1;
+  // service_version identifies the user-admin build that served the JWKS.
+  string service_version = 2;
+}
+
+// GetUserRequest fetches a user's sanitized profile.
+message GetUserRequest {
+  // actor identifies the authenticated caller.
+  princesspink.common.v1.ActorContext actor = 1;
+  // target_user_id identifies the user to retrieve (defaults to actor.user_id when omitted).
+  optional princesspink.common.v1.Uuid target_user_id = 2;
+}
+
+// GetUserResponse returns the requested sanitized UserProfile.
+message GetUserResponse {
+  // user is the sanitized account profile.
+  UserProfile user = 1;
+  // service_version identifies the user-admin build that served the profile.
+  string service_version = 2;
+}
+
+// UpdateProfileRequest modifies allowed non-privileged user profile fields.
+message UpdateProfileRequest {
+  // actor identifies the authenticated user updating their own profile.
+  princesspink.common.v1.ActorContext actor = 1;
+  // display_name is the new display name validated against zero-violence/zero-nudity rules.
+  string display_name = 2;
+}
+
+// UpdateProfileResponse returns the updated sanitized UserProfile.
+message UpdateProfileResponse {
+  // user is the updated account profile.
+  UserProfile user = 1;
+  // service_version identifies the user-admin build that updated the profile.
+  string service_version = 2;
+}
+
+// EnrollTotpRequest initiates TOTP enrollment for an authenticated user.
+message EnrollTotpRequest {
+  // actor identifies the authenticated user enrolling TOTP (allowed in onboarding-only scope).
+  princesspink.common.v1.ActorContext actor = 1;
+}
+
+// EnrollTotpResponse returns the provisioning URI and credential ID awaiting confirmation.
+message EnrollTotpResponse {
+  // credential_id is the UUIDv7 identifier of the pending mfa_credentials row.
+  princesspink.common.v1.Uuid credential_id = 1;
+  // otpauth_uri is the RFC 6238 otpauth:// provisioning URI displayed once to the user.
+  string otpauth_uri = 2;
+  // service_version identifies the user-admin build that created the TOTP enrollment.
+  string service_version = 3;
+}
+
+// ConfirmTotpRequest confirms TOTP enrollment by verifying a generated 6-digit code.
+message ConfirmTotpRequest {
+  // actor identifies the authenticated user confirming TOTP enrollment.
+  princesspink.common.v1.ActorContext actor = 1;
+  // credential_id is the UUIDv7 identifier returned by EnrollTotp.
+  princesspink.common.v1.Uuid credential_id = 2;
+  // totp_code is the 6-digit RFC 6238 verification code from the authenticator app.
+  string totp_code = 3;
+}
+
+// ConfirmTotpResponse confirms TOTP activation and returns one-time plaintext backup codes.
+message ConfirmTotpResponse {
+  // recovery_codes lists single-use backup recovery codes displayed once upon enrollment.
+  repeated string recovery_codes = 1;
+  // upgraded_tokens carries full-scope MFA-verified tokens when onboarding finishes.
+  optional AuthTokens upgraded_tokens = 2;
+  // service_version identifies the user-admin build that confirmed TOTP.
+  string service_version = 3;
+}
+
+// RegisterWebAuthnCredentialRequest stores a verified WebAuthn / Passkey credential.
+message RegisterWebAuthnCredentialRequest {
+  // actor identifies the authenticated user registering a WebAuthn authenticator.
+  princesspink.common.v1.ActorContext actor = 1;
+  // attestation_json carries the verified WebAuthn attestation payload from the browser.
+  bytes attestation_json = 2;
+  // friendly_name is an optional non-sensitive label for the authenticator.
+  string friendly_name = 3;
+}
+
+// RegisterWebAuthnCredentialResponse confirms WebAuthn enrollment.
+message RegisterWebAuthnCredentialResponse {
+  // credential_id is the UUIDv7 identifier of the persisted mfa_credentials row.
+  princesspink.common.v1.Uuid credential_id = 1;
+  // recovery_codes lists single-use backup codes if this is the user's first MFA credential.
+  repeated string recovery_codes = 2;
+  // upgraded_tokens carries full-scope MFA-verified tokens when onboarding finishes.
+  optional AuthTokens upgraded_tokens = 3;
+  // service_version identifies the user-admin build that stored the credential.
+  string service_version = 4;
+}
+
+// DisableMfaRequest disables MFA on a non-mandatory account after re-authentication.
+message DisableMfaRequest {
+  // actor identifies the authenticated user requesting MFA removal.
+  princesspink.common.v1.ActorContext actor = 1;
+  // current_password is required to authorize disabling MFA.
+  string current_password = 2;
+}
+
+// DisableMfaResponse confirms MFA deactivation.
+message DisableMfaResponse {
+  // mfa_enabled is false once MFA credentials have been removed.
+  bool mfa_enabled = 1;
+  // service_version identifies the user-admin build that disabled MFA.
+  string service_version = 2;
+}
+
+// RegenerateRecoveryCodesRequest replaces unused MFA recovery codes after verification.
+message RegenerateRecoveryCodesRequest {
+  // actor identifies the authenticated user regenerating backup codes.
+  princesspink.common.v1.ActorContext actor = 1;
+  // current_password is verified prior to rotating backup codes.
+  string current_password = 2;
+}
+
+// RegenerateRecoveryCodesResponse returns the newly generated one-time recovery codes.
+message RegenerateRecoveryCodesResponse {
+  // recovery_codes lists the freshly issued backup codes (displayed once).
+  repeated string recovery_codes = 1;
+  // service_version identifies the user-admin build that rotated recovery codes.
+  string service_version = 2;
+}
