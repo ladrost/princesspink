@@ -1,10 +1,10 @@
 # ADR-0012: Private Subnet Isolation per Namespace & End-to-End Encrypted Cloud Communication
 
-- **Status:** Accepted *(Amended 2026-12-01 — Dedicated `statistics` Namespace & `snet-statistics` Private Subnet [#73](https://github.com/ladrost/princesspink/issues/73) & Eco Modus On-Demand Scale-to-Zero Orchestration and Per-Namespace Node Pool Scaling [#83](https://github.com/ladrost/princesspink/issues/83))*
+- **Status:** Accepted *(Amended 2026-12-01 — Dedicated `statistics` Namespace & `snet-statistics` Private Subnet [#73](https://github.com/ladrost/princesspink/issues/73), Dedicated Private-Only `sysadmin` Namespace & `snet-sysadmin` Subnet [#13](https://github.com/ladrost/princesspink/issues/13) & Eco Modus On-Demand Scale-to-Zero Orchestration and Per-Namespace Node Pool Scaling [#83](https://github.com/ladrost/princesspink/issues/83))*
 - **Date:** 2026-11-27
 - **Amended:** 2026-12-01
 - **Deciders:** PrincessPink Architecture
-- **Related Documents:** [`docs/Concept.md`](../Concept.md), [`docs/SETUP.md`](../SETUP.md), [`README.md`](../../README.md), [`AGENTS.md`](../../AGENTS.md), [`SECURITY.md`](../../SECURITY.md), [`CONTRIBUTING.md`](../../CONTRIBUTING.md), [`ADR-0001`](ADR-0001-minimum-postgresql-version.md), [`ADR-0002`](ADR-0002-world-chat-microservices-and-server-selection.md), [`ADR-0004`](ADR-0004-shared-opentelemetry-observability.md), [`ADR-0005`](ADR-0005-shared-grpc-protobuf-contracts.md), [`ADR-0006`](ADR-0006-shared-configuration-library.md), [`ADR-0009`](ADR-0009-github-actions-ci-cd.md), [`ADR-0010`](ADR-0010-user-admin-auth-rbac-and-group-management.md), [`ADR-0013`](ADR-0013-static-website-service-and-public-results-presentation.md), [`ADR-0015`](ADR-0015-scientific-access-role-and-biology-statistics-microservices.md), [`ADR-0017`](ADR-0017-system-setup-and-bootstrap-process.md), [`ADR-0018`](ADR-0018-eco-modus-on-demand-microservice-activation.md)
+- **Related Documents:** [`docs/Concept.md`](../Concept.md), [`docs/SETUP.md`](../SETUP.md), [`README.md`](../../README.md), [`AGENTS.md`](../../AGENTS.md), [`SECURITY.md`](../../SECURITY.md), [`CONTRIBUTING.md`](../../CONTRIBUTING.md), [`ADR-0001`](ADR-0001-minimum-postgresql-version.md), [`ADR-0002`](ADR-0002-world-chat-microservices-and-server-selection.md), [`ADR-0004`](ADR-0004-shared-opentelemetry-observability.md), [`ADR-0005`](ADR-0005-shared-grpc-protobuf-contracts.md), [`ADR-0006`](ADR-0006-shared-configuration-library.md), [`ADR-0009`](ADR-0009-github-actions-ci-cd.md), [`ADR-0010`](ADR-0010-user-admin-auth-rbac-and-group-management.md), [`ADR-0013`](ADR-0013-static-website-service-and-public-results-presentation.md), [`ADR-0015`](ADR-0015-scientific-access-role-and-biology-statistics-microservices.md), [`ADR-0016`](ADR-0016-technical-system-administration.md), [`ADR-0017`](ADR-0017-system-setup-and-bootstrap-process.md), [`ADR-0018`](ADR-0018-eco-modus-on-demand-microservice-activation.md)
 
 ---
 
@@ -30,8 +30,8 @@ PrincessPink establishes three mandatory cloud networking and transport-security
 
 ### 1. Private / Non-Public Subnets for All Backend Services & Data Stores
 
-- **Zero Public Exposure for Backend Workloads:** Every PrincessPink backend namespace (`website`, `user-admin`, `chat`, `character-sheet`, `simulation`, `statistics`, `messaging`, `observability`)—as well as the `frontend` workload pods behind the edge ingress—resides strictly in **private / non-public Azure VNet subnets** (`no public IP addresses` on AKS nodes or pods, no public `LoadBalancer` or `NodePort` services, and no direct inbound internet routes), mirroring Azure Database for PostgreSQL Flexible Server in its dedicated delegated private subnet (`snet-postgresql`).
-- **Sole Public Entry Point:** External browser traffic (`HTTPS` and `wss://`) enters exclusively through the public edge layer (**Azure Front Door** and the dedicated edge `ingress` subnet `snet-ingress` running the AKS Ingress Controller / Azure Application Gateway for Containers), which bridges solely into `snet-frontend` over encrypted connections.
+- **Zero Public Exposure for Backend Workloads:** Every PrincessPink backend namespace (`website`, `user-admin`, `chat`, `character-sheet`, `simulation`, `statistics`, `messaging`, `observability`, `sysadmin`)—as well as the `frontend` workload pods behind the edge ingress—resides strictly in **private / non-public Azure VNet subnets** (`no public IP addresses` on AKS nodes or pods, no public `LoadBalancer` or `NodePort` services, and no direct inbound internet routes), mirroring Azure Database for PostgreSQL Flexible Server in its dedicated delegated private subnet (`snet-postgresql`).
+- **Sole Public Entry Point vs. Private Operator Entry Point:** External browser traffic (`HTTPS` and `wss://`) enters exclusively through the public edge layer (**Azure Front Door** and the dedicated edge `ingress` subnet `snet-ingress` running the AKS Ingress Controller / Azure Application Gateway for Containers), which bridges solely into `snet-frontend` over encrypted connections and unconditionally returns `404 Not Found` on `/admin/system/*`. Technical System Administration (`snet-sysadmin`, [ADR-0016](ADR-0016-technical-system-administration.md)) has **zero inbound route from `snet-ingress` or `snet-frontend`** and is reachable exclusively via a **Private Internal Load Balancer** over Azure VPN Gateway, ExpressRoute, or Azure Bastion.
 - **Private Azure PaaS & Control Plane:**
   - **Azure Database for PostgreSQL Flexible Server (18+):** Deployed with private VNet integration in its own delegated private subnet (`snet-postgresql`) with public network access disabled ([ADR-0001](ADR-0001-minimum-postgresql-version.md)).
   - **Azure Key Vault, Azure Container Registry (ACR), Azure Blob Storage (Egg-Reserve & Ejaculation SQLite artifacts), Azure Monitor Private Link Scope (AMPLS), and optional Azure Service Bus:** Accessed exclusively via **Azure Private Endpoints** in `snet-private-endpoints` with public network access disabled.
@@ -53,13 +53,14 @@ Every Kubernetes namespace in the High-Level Architecture Diagram and Cluster To
 | **`statistics`** | `stats-ingestor`, `stats-aggregator`, `stats-demographics`, `stats-genetics`, `stats-reproduction`, `stats-obstetrics`, `stats-physiology` ([ADR-0015](ADR-0015-scientific-access-role-and-biology-statistics-microservices.md)) | `snet-statistics` | **Private / Non-Public** |
 | **`messaging`** | Event Bus / NATS JetStream cluster (if run in-cluster) | `snet-messaging` | **Private / Non-Public** |
 | **`observability`** | OpenTelemetry Collector, Prometheus, Grafana / Azure Monitor agents, pure-Go `eco-orchestrator` ([ADR-0018](ADR-0018-eco-modus-on-demand-microservice-activation.md)) | `snet-observability` | **Private / Non-Public** |
+| **`sysadmin`** | Private Technical System Administration UI/UX (`frontend-sysadmin`), control plane (`sysadmin-service`), and ephemeral zero-idle sandboxed Azure CLI Jobs (`sysadmin-azcli-runner`) ([ADR-0016](ADR-0016-technical-system-administration.md)) | `snet-sysadmin` | **Strictly Private / Non-Public** *(Private Internal Load Balancer via VPN/ExpressRoute/Bastion only; zero inbound from `snet-ingress` or `snet-frontend`)* |
 | **`kube-system` (AKS System Pool)** | CoreDNS, Cilium / service-mesh control plane, `cert-manager`, Secrets Store CSI Driver, AKS-managed KEDA ([ADR-0018](ADR-0018-eco-modus-on-demand-microservice-activation.md)) | `snet-aks-system` | **Private / Non-Public** |
 | **Central PostgreSQL 18+ (Azure PaaS)** | Azure Database for PostgreSQL Flexible Server (18+) | `snet-postgresql` | **Delegated Private / Non-Public** |
 | **Azure PaaS Private Endpoints** | Azure Key Vault, ACR, Azure Blob Storage, AMPLS, optional Azure Service Bus | `snet-private-endpoints` | **Private / Non-Public** |
 
 #### How AKS Realizes 1:1 Namespace-to-Subnet Isolation
 
-1. **Azure CNI with Per-Namespace Private Subnets:** AKS runs **Azure CNI** (Azure CNI Powered by Cilium or Azure CNI Dynamic IP Allocation with pod subnets) with dedicated user node pools / pod subnets (`--vnet-subnet-id` / `--pod-subnet-id`) mapped 1:1 to each namespace's private subnet (`snet-frontend`, `snet-website`, `snet-user-admin`, `snet-chat`, `snet-character-sheet`, `snet-simulation`, `snet-statistics`, `snet-messaging`, `snet-observability`, and `snet-ingress`).
+1. **Azure CNI with Per-Namespace Private Subnets:** AKS runs **Azure CNI** (Azure CNI Powered by Cilium or Azure CNI Dynamic IP Allocation with pod subnets) with dedicated user node pools / pod subnets (`--vnet-subnet-id` / `--pod-subnet-id`) mapped 1:1 to each namespace's private subnet (`snet-frontend`, `snet-website`, `snet-user-admin`, `snet-chat`, `snet-character-sheet`, `snet-simulation`, `snet-statistics`, `snet-messaging`, `snet-observability`, `snet-sysadmin`, and `snet-ingress`).
 2. **Mandatory Pod-to-Subnet Placement Enforcement:** Each namespace node pool carries a dedicated node label and taint (e.g., `princesspink.io/namespace=<ns>:NoSchedule`). Admission enforcement (Kyverno / OPA Gatekeeper / `PodNodeSelector`) guarantees that pods in namespace `<ns>` schedule **exclusively** onto the node pool backed by `snet-<ns>`, ensuring services in the same namespace always share a subnet and services in different namespaces can never co-locate in the same subnet.
 3. **Dual-Layer Filtering (Azure NSGs + Kubernetes `NetworkPolicy`):**
    - **Cloud Layer (L3/L4):** Each private subnet attaches a dedicated **Azure Network Security Group (NSG)** with default-deny inter-subnet rules and explicit allow-lists strictly for required encrypted cross-subnet flows.
@@ -79,6 +80,7 @@ Every Kubernetes namespace in the High-Level Architecture Diagram and Cluster To
 | `snet-statistics` (`statistics`) | `snet-user-admin`, `snet-postgresql`, `snet-messaging`, `snet-observability`, `snet-private-endpoints` | gRPC mTLS (synchronous `SCIENTIST` RBAC & audit), PostgreSQL TLS 1.3 (`verify-full`, `stats.*` schema ONLY via `stats_app`), NATS TLS 1.3/mTLS (CQRS read-model ingestion), OTLP TLS 1.3/mTLS, HTTPS TLS 1.3 *(zero L3/L4 route to `snet-simulation`, `snet-character-sheet`, or `snet-chat`)* |
 | `snet-messaging` (`messaging`) | `snet-observability`, `snet-private-endpoints` (plus intra-subnet NATS cluster peers) | NATS TLS 1.3/mTLS (cluster/leaf/JetStream), OTLP TLS 1.3/mTLS, HTTPS TLS 1.3 |
 | `snet-observability` (`observability`) | Scrape targets on internal admin mTLS ports across workload subnets, `snet-messaging` (NATS TLS 1.3/mTLS for `eco-orchestrator`), `snet-user-admin` (mTLS gRPC policy/reconciliation for `eco-orchestrator`), `snet-private-endpoints` (AMPLS) | HTTPS / mTLS (TLS 1.3), NATS TLS 1.3/mTLS, gRPC mTLS *(zero route to `snet-postgresql`)* |
+| `snet-sysadmin` (`sysadmin`, [ADR-0016](ADR-0016-technical-system-administration.md)) | `snet-user-admin` (auth/MFA/audit/governance/Eco policy), `snet-observability` (`eco-orchestrator` & metrics), `snet-website` (snapshot refresh), `snet-chat` (`chat-world-registry` lifecycle only), `snet-simulation` (`sim-clock` maintenance freeze only), `snet-statistics` (health/lag status only), `snet-messaging` (NATS management + `sysadmin.>`), `snet-postgresql` (`sysadmin.*` schema only via `sysadmin_app`), `snet-private-endpoints` (Key Vault/ACR/Blob metadata/AMPLS/Private AKS API), controlled TLS 1.3 egress to `management.azure.com` / `login.microsoftonline.com` | gRPC mTLS (TLS 1.3), NATS TLS 1.3/mTLS, PostgreSQL TLS 1.3 (`verify-full`), HTTPS TLS 1.3 *(zero inbound from `snet-ingress` or `snet-frontend`; zero route to gameplay character sheets or chat message stores)* |
 | `snet-aks-system` (`kube-system`) | `snet-observability` (KEDA → `eco-orchestrator` `ExternalPushScaler` mTLS gRPC), `snet-messaging` (KEDA NATS JetStream scaler TLS 1.3/mTLS), AKS Private API Server | gRPC mTLS (TLS 1.3), NATS TLS 1.3/mTLS |
 
 *(Note: All intra-subnet communication—such as `frontend-gateway` → `frontend-sheets`, `sheet-aggregator` → `attr-*`, `chat-service` → `chat-world-registry`, or `sim-*` → `sim-*`—also remains encrypted via mTLS/TLS 1.3 and governed by default-deny `NetworkPolicy`. Likewise, per [ADR-0017](ADR-0017-system-setup-and-bootstrap-process.md), first-run schema migration and bootstrap `Job`s execute strictly inside each owning service's own namespace and private subnet—never via a privileged cross-subnet "god-mode" setup pod.)*
@@ -86,6 +88,7 @@ Every Kubernetes namespace in the High-Level Architecture Diagram and Cluster To
 ```mermaid
 flowchart TB
     Browser[Web Browser / Visitor, Player, GM, Scientist & System Admin] -->|HTTPS / wss TLS 1.3| Edge[Azure Front Door]
+    PrivAdmin[System Admin on Private VPN / ExpressRoute / Bastion] -->|HTTPS TLS 1.3 Private ILB| SysAdmin
 
     subgraph VNet["Azure Virtual Network (Private Cloud Network — All Traffic Encrypted: TLS 1.3 / mTLS)"]
         subgraph SubIngress["Subnet: snet-ingress (Namespace: ingress)"]
@@ -125,7 +128,11 @@ flowchart TB
         end
 
         subgraph SubObs["Private Subnet: snet-observability (Namespace: observability)"]
-            Obs[OTel Collector, Prometheus, Azure Monitor Agents]
+            Obs[OTel Collector, Prometheus, Azure Monitor Agents, eco-orchestrator]
+        end
+
+        subgraph SubSysAdmin["Private Subnet: snet-sysadmin (Namespace: sysadmin - Zero Public Edge Route)"]
+            SysAdmin[frontend-sysadmin, sysadmin-service, ephemeral sysadmin-azcli-runner Job]
         end
 
         subgraph SubPG["Delegated Private Subnet: snet-postgresql"]
@@ -180,6 +187,11 @@ flowchart TB
     Stats -.->|OTLP / Metrics TLS 1.3 mTLS| Obs
     Obs -->|TLS 1.3 Private Link| PaaS
     Sim -->|HTTPS TLS 1.3 Private Endpoint| PaaS
+    SysAdmin -->|mTLS gRPC Auth + Eco + Ops| UserAdmin
+    SysAdmin -->|mTLS gRPC Eco + Metrics| Obs
+    SysAdmin -->|TLS 1.3 verify-full sysadmin.*| PG
+    SysAdmin <-->|TLS 1.3 / mTLS| NATS
+    SysAdmin -->|HTTPS TLS 1.3 Private Endpoints + ARM| PaaS
 ```
 
 ### 3. End-to-End Encrypted Communication Within the Cloud (Zero Plaintext Hops)
