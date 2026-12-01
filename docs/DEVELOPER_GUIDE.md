@@ -1,0 +1,1169 @@
+# PrincessPink — Developer Guide
+
+- **Status:** Authoritative Engineering Guide *(Phase 0 — Gate 5 / Issue `#39`; continuously maintained across Phases 1–5)*
+- **Last Updated:** 2026-12-01
+- **License:** [BSD-3-Clause](../LICENSE)
+- **Go Baseline:** Go **1.27+** (`toolchain go1.27.4` in [`go.work`](../go.work), [`ADR-0011`](architecture/ADR-0011-go-as-sole-programming-language.md))
+- **Target OS & Binaries:** **Linux binaries exclusively** (`GOOS=linux`, `CGO_ENABLED=0`, `linux/amd64` & `linux/arm64` across Dev, Test & Prod; [`ADR-0023`](architecture/ADR-0023-linux-binaries-only-for-dev-test-and-prod.md))
+- **Authoritative References:** [`docs/Concept.md`](Concept.md), [`docs/domain/data-models.md`](domain/data-models.md), [`docs/api/README.md`](api/README.md), [`docs/architecture/system-context.md`](architecture/system-context.md), [`docs/architecture/c4-model.md`](architecture/c4-model.md), [`docs/SETUP.md`](SETUP.md), [`docs/ROADMAP.md`](ROADMAP.md), [`CONTRIBUTING.md`](../CONTRIBUTING.md), [`AGENTS.md`](../AGENTS.md), [`SECURITY.md`](../SECURITY.md), [`ADR-0001`](architecture/ADR-0001-minimum-postgresql-version.md)–[`ADR-0023`](architecture/ADR-0023-linux-binaries-only-for-dev-test-and-prod.md)
+
+---
+
+## Table of Contents
+
+- [1. Purpose, Audience & Documentation Map](#1-purpose-audience--documentation-map)
+  - [1.1 How This Guide Complements Existing Docs](#11-how-this-guide-complements-existing-docs)
+  - [1.2 Non-Negotiable Engineering & Content Safety Principles](#12-non-negotiable-engineering--content-safety-principles)
+- [2. Engineering Environment & Local Linux Workflow](#2-engineering-environment--local-linux-workflow)
+  - [2.1 Linux-Only Binaries Policy (`ADR-0023`) & Workstation Setup](#21-linux-only-binaries-policy-adr-0023--workstation-setup)
+  - [2.2 Toolchain, Workspace (`go.work`) & IDE Setup](#22-toolchain-workspace-gowork--ide-setup)
+  - [2.3 Local Stack & Idempotent Setup (`Makefile` + Docker Compose)](#23-local-stack--idempotent-setup-makefile--docker-compose)
+  - [2.4 Regular Go Toolchain Upgrade Policy (`#75`)](#24-regular-go-toolchain-upgrade-policy-75)
+- [3. Architecture & Multi-Module Workspace Anatomy](#3-architecture--multi-module-workspace-anatomy)
+  - [3.1 Repository Layout & Module Boundaries (`libs/` vs. `services/`)](#31-repository-layout--module-boundaries-libs-vs-services)
+  - [3.2 Monorepo Anti-Coupling Laws](#32-monorepo-anti-coupling-laws)
+  - [3.3 Canonical Microservice Layout & Scaffolding Walkthrough](#33-canonical-microservice-layout--scaffolding-walkthrough)
+  - [3.4 Canonical Entry Point (`main.go`) & Eco Modus Graceful Lifecycle (`SIGTERM`)](#34-canonical-entry-point-maingo--eco-modus-graceful-lifecycle-sigterm)
+  - [3.5 Static Linux Container Packaging (`Dockerfile` & `distroless/static`)](#35-static-linux-container-packaging-dockerfile--distrolessstatic)
+- [4. Idiomatic Go 1.27+ Software Engineering Standards](#4-idiomatic-go-127-software-engineering-standards)
+  - [4.1 Pure-Go Discipline & Package Design](#41-pure-go-discipline--package-design)
+  - [4.2 Consumer-Side Interfaces & Explicit Dependency Injection](#42-consumer-side-interfaces--explicit-dependency-injection)
+  - [4.3 Error Handling, Sentinel/Typed Errors & Boundary Status Mapping](#43-error-handling-sentineltyped-errors--boundary-status-mapping)
+  - [4.4 Context, Concurrency, Bounded Fan-Out (`errgroup`) & Resource Safety](#44-context-concurrency-bounded-fan-out-errgroup--resource-safety)
+  - [4.5 Memory, Allocation & GC Discipline in Gamete/Simulation Loops](#45-memory-allocation--gc-discipline-in-gametesimulation-loops)
+  - [4.6 Dependency & Open-Source Supply-Chain Governance](#46-dependency--open-source-supply-chain-governance)
+- [5. Compulsory Source Code Documentation (`ADR-0014`)](#5-compulsory-source-code-documentation-adr-0014)
+  - [5.1 SPDX License Headers, `doc.go` & Go 1.19+ Doc Comment Syntax](#51-spdx-license-headers-docgo--go-119-doc-comment-syntax)
+  - [5.2 Documenting Exported APIs, Units, Concurrency, Errors & Deprecations](#52-documenting-exported-apis-units-concurrency-errors--deprecations)
+  - [5.3 Runnable `Example*` Tests, Module `README.md` & `CHANGELOG.md`](#53-runnable-example-tests-module-readmemd--changelogmd)
+  - [5.4 High-Signal "Why" Comments, Tracked `TODO`s & Non-Go Contracts](#54-high-signal-why-comments-tracked-todos--non-go-contracts)
+- [6. Mandatory Shared Platform Libraries (`libs/*`)](#6-mandatory-shared-platform-libraries-libs)
+  - [6.1 Structured Non-PII Logging (`libs/logging`, `ADR-0003`)](#61-structured-non-pii-logging-libslogging-adr-0003)
+  - [6.2 OpenTelemetry Tracing, Metrics & Probes (`libs/telemetry`, `ADR-0004`)](#62-opentelemetry-tracing-metrics--probes-libstelemetry-adr-0004)
+  - [6.3 gRPC, Protocol Buffers & `buf` Workflow (`libs/proto`, `ADR-0005`)](#63-grpc-protocol-buffers--buf-workflow-libsproto-adr-0005)
+  - [6.4 Typed 12-Factor Configuration & Secrets (`libs/config`, `ADR-0006`)](#64-typed-12-factor-configuration--secrets-libsconfig-adr-0006)
+  - [6.5 RFC 9562 UUIDv7 & Safe SQLite Filenames (`libs/uuid`, `ADR-0007`)](#65-rfc-9562-uuidv7--safe-sqlite-filenames-libsuuid-adr-0007)
+- [7. Persistence, Events & Scientific Simulation Engineering](#7-persistence-events--scientific-simulation-engineering)
+  - [7.1 PostgreSQL 18+ Engineering (`pgx/v5`, ≥3NF Acyclic Schemas, `RETURNING OLD, NEW`)](#71-postgresql-18-engineering-pgxv5-3nf-acyclic-schemas-returning-old-new)
+  - [7.2 Transactional Outbox & Idempotent NATS JetStream Consumers](#72-transactional-outbox--idempotent-nats-jetstream-consumers)
+  - [7.3 Pure-Go SQLite (`modernc.org/sqlite`): Reference Curves & Gamete Artifacts](#73-pure-go-sqlite-moderncorgsqlite-reference-curves--gamete-artifacts)
+  - [7.4 Deterministic Stochasticity (`math/rand/v2`) & Scientific Traceability](#74-deterministic-stochasticity-mathrandv2--scientific-traceability)
+  - [7.5 Critical Domain Invariants Every Developer Must Preserve](#75-critical-domain-invariants-every-developer-must-preserve)
+- [8. Edge Web, Authentication, Security & WebSocket Engineering](#8-edge-web-authentication-security--websocket-engineering)
+  - [8.1 Strict 6-Page Public Allow-List, Default-Deny Login Wall & RFC 9457 Errors](#81-strict-6-page-public-allow-list-default-deny-login-wall--rfc-9457-errors)
+  - [8.2 Authentication, 4-Role RBAC & Defense-in-Depth Authorization](#82-authentication-4-role-rbac--defense-in-depth-authorization)
+  - [8.3 WebSocket Engineering & Binary Classification (`ADR-0022`)](#83-websocket-engineering--binary-classification-adr-0022)
+  - [8.4 Private Subnets, End-to-End Cloud Encryption & Private SysAdmin Rules](#84-private-subnets-end-to-end-cloud-encryption--private-sysadmin-rules)
+- [9. Testing Pyramid, Static Analysis, Debugging & Profiling](#9-testing-pyramid-static-analysis-debugging--profiling)
+  - [9.1 Layered Testing Strategy & Build Tags](#91-layered-testing-strategy--build-tags)
+  - [9.2 Writing Clean, Race-Free, Reproducible Go Tests](#92-writing-clean-race-free-reproducible-go-tests)
+  - [9.3 Static Analysis, Linting & Security Gates (`.golangci.yml`, `qodana.yaml`)](#93-static-analysis-linting--security-gates-golangciyml-qodanayaml)
+  - [9.4 Debugging & Performance Profiling (`pprof`, `trace`, Delve, `benchstat`)](#94-debugging--performance-profiling-pprof-trace-delve-benchstat)
+- [10. Open-Source Collaboration, CI/CD & Independent Releases](#10-open-source-collaboration-cicd--independent-releases)
+  - [10.1 Contract-First Development & Pull Request Workflow](#101-contract-first-development--pull-request-workflow)
+  - [10.2 Working Effectively With AI Coding Assistants](#102-working-effectively-with-ai-coding-assistants)
+  - [10.3 GitHub Actions CI/CD Parity & Independent SemVer Releases](#103-github-actions-cicd-parity--independent-semver-releases)
+  - [10.4 Pre-PR Developer Definition of Done Checklist](#104-pre-pr-developer-definition-of-done-checklist)
+
+---
+
+## 1. Purpose, Audience & Documentation Map
+
+This Developer Guide is the **hands-on Go software engineering playbook** for human contributors and maintainers building **PrincessPink**—an open-source, scientific, population-level simulation of human reproduction and generational lineage presented through a pen-and-paper RPG interface, engineered exclusively in **Go 1.27+** ([`ADR-0011`](architecture/ADR-0011-go-as-sole-programming-language.md)).
+
+It bridges high-level architectural specifications and everyday engineering execution by synthesizing:
+
+1. **Modern Software Engineering Principles:** Domain-Driven Design (DDD) bounded contexts, clean/hexagonal microservice layering, contract-first API evolution, defense-in-depth security, fail-fast configuration, deterministic reproducibility, and observability-by-default.
+2. **Go & Open-Source Community Best Practices:** [Effective Go](https://go.dev/doc/effective_go), [Go Code Review Comments](https://go.dev/wiki/CodeReviewComments), [Go Doc Comments](https://go.dev/doc/comment), [Go Proverbs](https://go-proverbs.github.io/), REUSE/SPDX license hygiene, Semantic Versioning, Keep a Changelog, and transparent peer review.
+3. **PrincessPink's Authoritative Architectural Rules:** Every constraint established in [`docs/Concept.md`](Concept.md), [`docs/domain/data-models.md`](domain/data-models.md), [`docs/api/README.md`](api/README.md), [`docs/architecture/c4-model.md`](architecture/c4-model.md), [`docs/SETUP.md`](SETUP.md), and [`ADR-0001`](architecture/ADR-0001-minimum-postgresql-version.md)–[`ADR-0023`](architecture/ADR-0023-linux-binaries-only-for-dev-test-and-prod.md).
+
+### 1.1 How This Guide Complements Existing Docs
+
+PrincessPink avoids documentation drift by assigning every document a distinct responsibility. Consult the authoritative source for each topic rather than duplicating rules across files:
+
+| Document | Primary Role | Read When You Need To… |
+| :--- | :--- | :--- |
+| **`docs/DEVELOPER_GUIDE.md`** *(this guide)* | **How to engineer Go code in PrincessPink** | Write, structure, document, test, profile, debug, and package Go `libs/*` and `services/*` idiomatically. |
+| [`CONTRIBUTING.md`](../CONTRIBUTING.md) | **Open-source contribution & review process** | Report bugs, propose features/ADRs, fork/branch, follow review etiquette, and complete PR checklists. |
+| [`AGENTS.md`](../AGENTS.md) | **Concise rulebook for AI coding agents & devs** | Direct AI assistants (Junie, Copilot, etc.) on hard architectural invariants and linter gates. |
+| [`docs/Concept.md`](Concept.md) | **Domain & scientific specification** | Understand biological models, lifecycles, RPG rules, service catalog, and glossary terms. |
+| [`docs/domain/data-models.md`](domain/data-models.md) | **Physical ≥3NF schemas & DDD boundaries** | Author SQL migrations, verify acyclic foreign-key trees, or inspect bounded-context ownership. |
+| [`docs/api/README.md`](api/README.md) | **Contract-first OpenAPI, WebSocket & Protobuf specs** | Design HTTP routes, WebSocket frames (`ADR-0022`), gRPC services (`libs/proto`), or NATS events. |
+| [`docs/architecture/system-context.md`](architecture/system-context.md) & [`c4-model.md`](architecture/c4-model.md) | **C4 Levels 1–4 architecture & infra blueprint** | Understand system boundaries, 14 private subnets, Eco Modus flows, and internal component diagrams. |
+| [`docs/SETUP.md`](SETUP.md) | **9-stage setup & first-run bootstrap** | Bootstrap local Linux dev stacks (`make setup-local`) or provision Azure AKS environments (`ADR-0017`). |
+| [`docs/ROADMAP.md`](ROADMAP.md) | **Phased milestones (Phases 0–5) & DoD** | See which modules belong to the current phase and check cross-phase exit gates. |
+| [`SECURITY.md`](../SECURITY.md) & [`CODE_OF_CONDUCT.md`](../CODE_OF_CONDUCT.md) | **Security disclosure & community standards** | Report vulnerabilities privately or review Contributor Covenant v2.0 expectations. |
+
+### 1.2 Non-Negotiable Engineering & Content Safety Principles
+
+Every line of code, HTML/HTMX template, SVG graphic, SQL migration, `.proto` comment, seed dataset, and test fixture **must** uphold seven foundational laws:
+
+1. **Zero Violence, Zero Gore & Zero Nudity ([`Concept.md` §1.3](Concept.md#13-non-negotiable-content--safety-principles)):** No combat mechanics, weapons, injury graphics, violent prose, nudity, or explicit adult content. Human biology and reproduction are modeled strictly through neutral clinical data, scientific curves, and tabletop attributes. Character artwork is limited exclusively to deterministic **head-and-shoulders comic-art face portraits** (`portrait-renderer` must **never** receive breast-size attributes per [`ADR-0021`](architecture/ADR-0021-female-breast-size-clinical-appearance-pregnancy-desire-and-mortality.md)), with zero unmoderated image uploads.
+2. **Go 1.27+ as Sole Programming Language ([`ADR-0011`](architecture/ADR-0011-go-as-sole-programming-language.md)):** Write all libraries, microservices, CLIs, frontend servers, scientific models, biostatistics calculators, and tests purely in Go (`CGO_ENABLED=0`). Never introduce Python, Rust, C++, Node.js/TypeScript SPA toolchains, or third-party CMS stacks (Ghost, WordPress, Drupal). Standard declarative formats (SQL, `.proto`, OpenAPI YAML, HTML/CSS/SVG/HTMX, Makefile, Dockerfiles, Helm/Terraform) remain normal.
+3. **Linux Binaries Only Across Dev, Test & Prod ([`ADR-0023`](architecture/ADR-0023-linux-binaries-only-for-dev-test-and-prod.md)):** Compile, test, package, and run strictly `GOOS=linux` (`linux/amd64` and `linux/arm64`). Never build, test, or release Windows or macOS binaries, and never commit `*_windows.go` or `*_darwin.go` shims. End-users enjoy PrincessPink purely in any modern browser on any OS ([`ADR-0022`](architecture/ADR-0022-websocket-website-ui-counterparts-and-internal-data-transfer.md)).
+4. **Contract-First & Strictly Bounded Microservices:** Design OpenAPI/WebSocket/Protobuf contracts before writing handlers ([`docs/api/README.md`](api/README.md)), enforce single-writer per PostgreSQL schema with zero cross-schema foreign keys ([`docs/domain/data-models.md`](domain/data-models.md)), and keep every service independently versioned (`services/<svc>/VERSION`).
+5. **Compulsory Documentation & Quality Gates ([`ADR-0014`](architecture/ADR-0014-compulsory-go-and-open-source-source-code-documentation.md)):** Documentation is code. Every authored Go file carries `SPDX-License-Identifier: BSD-3-Clause`, every package has a `doc.go`, every exported symbol has a complete Go doc comment, every `libs/` package has runnable `Example*` tests, and bare `//nolint` / `//revive:disable` / `//noinspection` bypasses are forbidden.
+6. **Zero-Trust Security & Privacy by Default ([`ADR-0010`](architecture/ADR-0010-user-admin-auth-rbac-and-group-management.md), [`ADR-0012`](architecture/ADR-0012-private-subnet-isolation-and-encrypted-cloud-communication.md), [`ADR-0013`](architecture/ADR-0013-static-website-service-and-public-results-presentation.md)):** Enforce the strict 6-page public allow-list, default-deny login wall, 4-role RBAC with `SYSTEM_ADMIN` single-role exclusivity, private 1:1 namespace-to-subnet isolation, end-to-end TLS 1.3 / mTLS in all cloud environments, zero PII in logs/JWTs/events/metrics, and k-anonymity (`k >= 10`) on biology statistics.
+7. **Scientific Reproducibility & Eco Modus Readiness ([`ADR-0018`](architecture/ADR-0018-eco-modus-on-demand-microservice-activation.md)):** Use explicit deterministic PRNG seeds (`math/rand/v2`), store biological parameters exclusively in SHA-256-verified read-only SQLite reference curves or versioned `GROUP.simulation_config` JSONB (never hardcoded magic constants or env vars), and design every service for `< 200 ms` cold start and clean `SIGTERM` graceful drain.
+
+---
+
+## 2. Engineering Environment & Local Linux Workflow
+
+### 2.1 Linux-Only Binaries Policy (`ADR-0023`) & Workstation Setup
+
+PrincessPink compiles and executes **Linux ELF binaries exclusively** in Development, Testing, and Production so local developer behavior matches GitHub Actions (`ubuntu-latest`) and Azure AKS production pods with zero OS-level drift (POSIX `SIGTERM` drain, `0600` secret file modes, case-sensitive canonical SQLite paths, SQLite WAL locking, Testcontainers networking, and `-race` execution).
+
+Root [`Makefile`](../Makefile) enforces this mechanically:
+- `GOOS := linux` is pinned; invoking `make build GOOS=windows` or `GOOS=darwin` fails immediately at parse time.
+- `PLATFORMS ?= linux/amd64,linux/arm64` rejects any non-`linux/*` entry.
+- `require-linux-host` guards `make test`, `make test-race`, `make test-cover`, `make test-sim`, `make test-integration`, and `make bench` so tests never execute as native Windows/macOS binaries.
+
+| Contributor Host OS | Supported Local Development Environment |
+| :--- | :--- |
+| **Linux (`amd64` / `arm64`)** | Native Linux host directly (primary environment). |
+| **Windows 11 / 10** | **WSL2** running a Linux distribution (e.g., Ubuntu) with Docker Desktop WSL2 integration, **or** a Linux Dev Container / Linux VM. |
+| **macOS (Apple Silicon / Intel)** | A **Linux Dev Container** (Docker / OrbStack / Lima / Colima running `linux/arm64` natively at full speed without emulation) **or** a Linux VM. |
+
+### 2.2 Toolchain, Workspace (`go.work`) & IDE Setup
+
+#### Prerequisites (Inside Your Linux Environment)
+
+| Tool | Required Version | Purpose |
+| :--- | :--- | :--- |
+| **Go** | **1.27+** (`toolchain go1.27.4` in [`go.work`](../go.work)) | Compiler, workspace manager, `gofmt`, `go vet`, `go test`, `go doc`, `pprof` |
+| **Git** | 2.38+ | Version control, branch workflow, scoped release tags |
+| **GNU `make` & Bash** | GNU Make 4+, Bash 5+ | Canonical multi-module automation ([`Makefile`](../Makefile)) |
+| **Go CLI tools (`make tools`)** | `golangci-lint` v2, `govulncheck`, `buf` | Linting (`.golangci.yml`), CVE reachability, Protobuf lint/breaking/codegen |
+| **Docker Engine + Compose** | Current stable *(Phase 1+)* | Local `postgres:18-alpine`, NATS JetStream, Testcontainers, Linux OCI builds |
+| **JetBrains Qodana CLI** | Optional *(recommended)* | Cross-file GoLand static analysis & doc checks ([`qodana.yaml`](../qodana.yaml)) |
+| **Trivy** | Optional *(Phase 1+)* | Container image vulnerability scanning (`HIGH`, `CRITICAL`) |
+| **`kubectl` / `kind` / `k3d`** | Optional *(Phase 5)* | Local Kubernetes manifest, `NetworkPolicy`, and KEDA validation |
+
+#### First-Time Bootstrap
+
+```bash
+# 1. Clone your fork and wire upstream (see CONTRIBUTING.md for fork details)
+git clone https://github.com/<your-username>/princesspink.git
+cd princesspink
+git remote add upstream https://github.com/ladrost/princesspink.git
+
+# 2. Discover all self-documented Makefile targets
+make help
+
+# 3. Install pinned Go developer tools (govulncheck, golangci-lint v2, buf)
+make tools
+export PATH="$(go env GOPATH)/bin:$PATH"
+
+# 4. Run the full baseline quality gate
+make check
+make doc
+```
+
+> **Phase 0 Note:** While PrincessPink is in Phase 0 (before Go modules exist under `libs/` and `services/`), workspace `Makefile` targets exit cleanly with an informational message. Once Phase 1 adds `libs/*` and `services/user-admin`, the exact same commands validate every module automatically.
+
+#### Multi-Module Workspace (`go.work`) Rules
+
+PrincessPink has **no root `go.mod`**. Every shared library (`libs/<name>/go.mod`) and every microservice (`services/<name>/go.mod`) is an independent Go module joined by root [`go.work`](../go.work):
+
+```bash
+# After creating or renaming any module under libs/ or services/:
+make work-use       # Runs `go work use` across all discovered libs/* and services/*
+make work-sync      # Synchronizes minimal version selection (MVS) across workspace go.mod files
+make tidy           # Tidies go.mod / go.sum across all modules (or SERVICE=<name>)
+make deps           # Downloads and verifies module checksums (`go mod verify`)
+```
+
+**Important Go Workspace Pitfall:** `go.work` lets you develop changes across `libs/` and `services/` seamlessly without temporary `replace` directives—**never** commit local filesystem `replace` directives inside `services/*/go.mod`. Always verify that each module still builds cleanly against its declared module dependencies and keep `go.work` committed and clean.
+
+#### Recommended IDE Configuration
+
+- **JetBrains GoLand (Primary Recommended IDE):**
+  - Open the repository root; GoLand detects `go.work` automatically and configures multi-module indexing.
+  - Enable **Actions on Save**: `Reformat code` + `gofmt -s` (`Tools | Actions on Save`).
+  - Point **Qodana** (`Tools | Qodana`) to root [`qodana.yaml`](../qodana.yaml) to catch cross-file dataflow, nil-dereference, concurrency, and `ADR-0014` Go doc issues before pushing.
+  - On Windows/macOS hosts, use GoLand's **WSL2** or **Dev Containers / Docker** Go SDK & Run Target so builds and tests execute strictly inside Linux (`ADR-0023`).
+- **VS Code (`gopls`):**
+  - Use the **Dev Containers** or **Remote - WSL** extension on macOS/Windows.
+  - Configure `gopls` with `"go.lintTool": "golangci-lint-v2"`, `"go.lintFlags": ["--config=${workspaceFolder}/.golangci.yml"]`, `"go.formatTool": "gofmt"`, and `"go.formatFlags": ["-s"]`.
+
+### 2.3 Local Stack & Idempotent Setup (`Makefile` + Docker Compose)
+
+PrincessPink uses **Root `Makefile` + Docker Compose (`compose.yaml`)** as its primary local orchestration standard ([`docs/architecture/system-context.md` §5](architecture/system-context.md#5-local-linux-development--orchestration-strategy-makefile--docker-compose), [`docs/SETUP.md` §3](SETUP.md#3-quick-start-local-linux-developer-setup)) rather than mandating heavy local Kubernetes clusters for everyday Go coding:
+
+```bash
+# Fast inner-loop workflow (Phase 1+):
+make dev-up                                # Start postgres:18-alpine, NATS JetStream & core profile
+make setup-local                           # Generate untracked .local/secrets/ (0600) + run migrate & bootstrap
+make setup-verify                          # Run Stage 8 health, PG 18+, 6-page allow-list & login-wall assertions
+
+# Run & test only the microservice you are actively working on:
+make build SERVICE=user-admin              # Static Linux binary -> bin/user-admin (with VERSION -ldflags)
+make test-race SERVICE=user-admin          # Linux race-detector unit & Example* tests
+make check SERVICE=user-admin              # fmt-check, vet, lint, test-race, vuln scoped to one service
+
+# Reset local state cleanly (ENVIRONMENT=local only) or stop containers:
+make setup-reset-local                     # Wipe volumes to verify clean greenfield bootstrap
+make dev-down                              # Stop containers while preserving volumes
+```
+
+**Fast Inner-Loop Debugging Tip:** Start only infrastructure (`postgres:18-alpine` and NATS JetStream) via Docker Compose, and execute the single microservice you are modifying directly on Linux (`go run ./cmd/<svc> serve` or GoLand debugger with Delve) pointing at Compose loopback ports and `.local/secrets/*` via `*_FILE`. Never commit `.local/` or `.env` (both are gitignored in [`.gitignore`](../.gitignore)).
+
+### 2.4 Regular Go Toolchain Upgrade Policy (`#75`)
+
+Go releases two major versions per year (February and August) and supports the two most recent releases under the [Go Security Policy](https://go.dev/security/policy). PrincessPink stays current with Go 1.27+ rather than accumulating multi-year runtime debt.
+
+> **Upcoming Phase 1 Deliverable ([Issue `#75`](https://github.com/ladrost/princesspink/issues/75)):** Once Phase 1 introduces real `libs/*/go.mod`, `services/*/go.mod`, multi-stage `Dockerfile`s, and `.github/workflows/*.yml`, the repository will publish and validate the dedicated **Semi-Annual Go Version Upgrade Checklist** covering atomic updates to `go.work`, all module `go.mod` directives, Docker builder base images (`golang:1.27-*`), `.github/workflows/` Go/`golangci-lint`/Qodana pins, `.golangci.yml`, `qodana.yaml`, `make check`, `make qodana`, `make test-sim`, `make test-integration`, and documentation.
+
+---
+
+## 3. Architecture & Multi-Module Workspace Anatomy
+
+### 3.1 Repository Layout & Module Boundaries (`libs/` vs. `services/`)
+
+```text
+princesspink/                                  # Multi-module Go 1.27+ workspace (NO root go.mod)
+├── go.work                                    # toolchain go1.27.4; synced via `make work-use && make work-sync`
+├── Makefile                                   # Linux-only (GOOS=linux, CGO_ENABLED=0) build/test/lint/Compose CLI
+├── .golangci.yml                              # golangci-lint v2 (ADR-0014 docs, gosec, sloglint, spancheck, protogetter)
+├── qodana.yaml                                # JetBrains Qodana Go static analysis & doc inspection profile
+├── .github/                                   # Linux-only CI/CD workflows (Phase 1+) & PR/Issue templates
+├── docs/                                      # Authoritative architecture, domain, API, setup, roadmap & dev docs
+├── libs/                                      # 5 mandatory shared platform modules (ZERO service business logic)
+│   ├── logging/                               # ADR-0003: log/slog JSON ContextHandler, PII ReplaceAttr, middleware
+│   ├── telemetry/                             # ADR-0004: OTel Init/Shutdown, W3C NATS carrier, :9090 probes/metrics
+│   ├── proto/                                 # ADR-0005: buf-governed .proto contracts, gen/go/, mTLS grpcutil
+│   ├── config/                                # ADR-0006: generic Load[T], *_FILE secrets, Secret redaction, TLS fail-fast
+│   └── uuid/                                  # ADR-0007: RFC 9562 UUIDv7 NewV7/ParseNonNil & safe SQLite filenames
+└── services/                                  # 35+ independently versioned microservices (strict internal/ boundary)
+    └── <service-name>/
+```
+
+**The Golden Rule of `libs/`:** Shared libraries exist strictly for **horizontal platform plumbing** (logging, telemetry, transport contracts, config, UUIDs). Never place domain entities (`Character`, `Group`, `Pregnancy`), SQL queries, biological formulas, or service-specific business logic inside `libs/`. Remember the Go proverb: *"A little copying is better than a little dependency."*
+
+### 3.2 Monorepo Anti-Coupling Laws
+
+Using a single Git repository with `go.work` must **never** turn PrincessPink into a distributed monolith. Enforce these five hard boundaries (detailed in [`docs/domain/data-models.md` §2.3](domain/data-models.md#23-monorepo-anti-coupling-rules)):
+
+1. **Compiler-Enforced `internal/` Encapsulation:** Put all service domain models, repositories, handlers, and migrations under `services/<service-name>/internal/`. The Go compiler physically prevents any other module from importing another service's `internal/` packages.
+2. **Zero Cross-Schema Foreign Keys or SQL Joins:** Each of the **8 PostgreSQL 18+ schemas** (`user_admin.*`, `website.*`, `chat.*`, `character_registry.*`, `sim_clock.*`, `gamification.*`, `stats.*`, `sysadmin.*`) belongs to a single Bounded Context. Cross-context IDs (`owner_user_id`, `group_id`, `character_id`) are opaque `UUID` values validated over mTLS gRPC (`libs/proto`) or reconciled via NATS JetStream events.
+3. **Single-Writer Principle per Schema:** Exactly one microservice mutates each schema (for example, only `character-registry` writes `character_registry.*`; `sheet-aggregator` and `attr-*` hold **zero** PostgreSQL credentials; `frontend-*` pods hold **zero** PostgreSQL credentials and have zero network route to `snet-postgresql`).
+4. **Least-Privilege Migrator vs. App Roles (`ADR-0017`):** Runtime serving pods connect as `<schema>_app` (DML only; `REVOKE UPDATE, DELETE` on append-only ledgers). Schema migrations execute strictly in ephemeral `<service> migrate` Jobs connecting as `<schema>_migrator` (DDL only).
+5. **Independent Service Semantic Versioning:** Every microservice owns its own `services/<service-name>/VERSION` file and release tag `<service-name>/v<MAJOR.MINOR.PATCH>`. Services must remain wire-compatible across staggered releases via `buf breaking` (`ADR-0005`).
+
+### 3.3 Canonical Microservice Layout & Scaffolding Walkthrough
+
+Every microservice under `services/<service-name>/` follows a uniform hexagonal/layered layout ([`docs/architecture/c4-model.md` §4.1](architecture/c4-model.md#41-canonical-go-127-microservice-anatomy)) so any contributor can jump between `user-admin`, `frontend-sheets`, `attr-desire-points`, `sim-gamete-surface`, and `stats-demographics` immediately:
+
+```text
+services/<service-name>/
+├── go.mod                          # Standalone Go 1.27 module: github.com/ladrost/princesspink/services/<service-name>
+├── go.sum
+├── VERSION                         # Independent SemVer (e.g., 0.1.0) read automatically by root Makefile
+├── README.md                       # Compulsory ADR-0014 service doc (purpose, schema, RPC/HTTP/WS/NATS, config, ADRs)
+├── CHANGELOG.md                    # Keep a Changelog per-service history (#16)
+├── Dockerfile                      # Multi-stage Linux CGO_ENABLED=0 -> gcr.io/distroless/static-debian12:nonroot
+├── cmd/
+│   └── <service-name>/
+│       └── main.go                 # Thin wiring entrypoint: serve | migrate | bootstrap + -ldflags Version/Commit/BuildDate
+└── internal/                       # Service-private packages (multi-file packages MUST include doc.go)
+    ├── config/                     # Service Config struct embedding libs/config shared blocks + validation
+    ├── domain/                     # Pure domain types, biological/RPG invariants, sentinel errors (ZERO I/O or frameworks)
+    ├── service/                    # Use-case orchestration + small consumer-side repository/client interfaces
+    ├── transport/                  # Thin adapters: gRPC handlers / Gin HTTP+HTMX / USER_FACING wss:// / NATS consumers
+    ├── repository/                 # pgx/v5 parameterized SQL, embed.FS migrations/, modernc.org/sqlite & Blob adapters
+    └── outbox/                     # Transactional outbox relay -> TLS 1.3 / mTLS NATS JetStream (for stateful writers)
+```
+
+**Dependency Direction Rule (Hexagonal / Clean Layering):**
+- `transport/` → `service/` → `domain/`
+- `repository/` → `domain/` (implements small interfaces declared in `service/`)
+- `cmd/<service-name>/main.go` composes concrete implementations and wires them together.
+- `domain/` **never** imports `pgx`, `gin`, `grpc`, `nats`, or `repository/`. Keep pure domain logic fast to test in milliseconds with zero mocks or containers.
+
+#### Scaffolding Checklist for a New Microservice
+
+1. Create `services/<service-name>/` following the layout above (`go mod init github.com/ladrost/princesspink/services/<service-name>`).
+2. Add `VERSION` (`0.1.0`), `README.md` (`ADR-0014`), `CHANGELOG.md` (Keep a Changelog), and Linux-only `Dockerfile` (`ADR-0023`).
+3. Register the module in the workspace: `make work-use && make work-sync`.
+4. Confirm discovery automatically: `make versions` lists `<service-name> 0.1.0`, and `make check SERVICE=<service-name>` passes cleanly.
+
+### 3.4 Canonical Entry Point (`main.go`) & Eco Modus Graceful Lifecycle (`SIGTERM`)
+
+Every microservice binary must embed build metadata populated by `Makefile` `-ldflags`, support clean operational subcommands (`serve`, plus idempotent `migrate` and `bootstrap` for stateful services per [`ADR-0017`](architecture/ADR-0017-system-setup-and-bootstrap-process.md)), initialize `libs/config`, `libs/logging`, and `libs/telemetry` once at startup, and obey the **Eco Modus Scale-to-Zero Contract** ([`ADR-0018`](architecture/ADR-0018-eco-modus-on-demand-microservice-activation.md)):
+
+- **Fast Cold Start (`< 200 ms` binary init):** Never run heavy schema migrations, bulk seeding, or synchronous cross-service scraping during `serve` startup. Expose `/readyz` on internal admin port `:9090` for `startupProbe` (`periodSeconds: 1`).
+- **Low Baseline DB Footprint:** Configure low `pgxpool` `MinConns` (e.g., `0` or `1`) paired with PgBouncer so simultaneous Eco Modus `0 → N` wake-ups never exhaust PostgreSQL connection slots.
+- **Deterministic `SIGTERM` Graceful Drain (`terminationGracePeriodSeconds: 60`):** On `SIGTERM`/`SIGINT`:
+  1. Immediately mark `/readyz` as `503 Service Unavailable` and gRPC `Health` as `NOT_SERVING` so kube-proxy stops sending new requests.
+  2. Drain active HTTP/Gin requests, graceful-stop the gRPC server, send RFC 6455 `CloseGoingAway (1001)` on open WebSockets (`ADR-0022`), and drain NATS JetStream pull consumers (`Drain()`).
+  3. For writable SQLite stores (e.g., per-female Egg-Reserve DBs), finish in-flight transactions, execute `PRAGMA wal_checkpoint(TRUNCATE);`, close handles checking close errors, upload to Blob Storage, and release leases.
+  4. Flush OpenTelemetry spans/metrics via bounded `telemetry.Shutdown(shutdownCtx)` and close `pgxpool`.
+
+```go
+// SPDX-License-Identifier: BSD-3-Clause
+
+// Command example-service demonstrates the canonical PrincessPink microservice
+// entry point, wiring libs/config, libs/logging, libs/telemetry, build-time
+// version metadata, and Eco Modus SIGTERM graceful drain (ADR-0003, ADR-0004,
+// ADR-0006, ADR-0008, ADR-0017, ADR-0018).
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+)
+
+// Build metadata injected at link time by root Makefile (`make build`).
+var (
+	Version   = "0.0.0-dev"
+	Commit    = "unknown"
+	BuildDate = "unknown"
+)
+
+func main() {
+	if err := run(os.Args[1:]); err != nil {
+		// Fall back to stderr only if structured logging failed to initialize.
+		fmt.Fprintf(os.Stderr, "example-service: %v\n", err)
+		os.Exit(1)
+	}
+}
+
+func run(args []string) error {
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
+	defer stop()
+
+	subcommand := "serve"
+	if len(args) > 0 {
+		subcommand = args[0]
+	}
+
+	switch subcommand {
+	case "serve":
+		return runServe(ctx)
+	case "migrate":
+		return runMigrate(ctx)
+	case "bootstrap":
+		return runBootstrap(ctx)
+	default:
+		return fmt.Errorf("unknown subcommand %q (expected serve, migrate, or bootstrap)", subcommand)
+	}
+}
+
+func runServe(ctx context.Context) error {
+	// 1. Load & fail-fast validate typed config (`libs/config`), rejecting
+	//    plaintext transports in dev/staging/prod (ADR-0006, ADR-0012).
+	// 2. Construct structured JSON logger (`libs/logging`) with Version/Commit.
+	// 3. Initialize OpenTelemetry & :9090 /healthz, /readyz, /metrics (`libs/telemetry`).
+	// 4. Construct repository, domain service, gRPC/HTTP servers, and outbox relay.
+	// 5. Block on <-ctx.Done(), flip /readyz to 503, and drain within bounded timeout.
+	shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 45*time.Second)
+	defer cancel()
+	_ = shutdownCtx
+	_ = slog.Default // Replaced by injected libs/logging *slog.Logger in real services.
+	return nil
+}
+
+func runMigrate(ctx context.Context) error {
+	// Stateful services embed versioned SQL migrations and execute idempotently
+	// as a short-lived Job using <schema>_migrator credentials (ADR-0017).
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("migrate cancelled: %w", err)
+	}
+	return nil
+}
+
+func runBootstrap(ctx context.Context) error {
+	// Idempotent first-run domain seeding / sealed bootstrap (ADR-0017).
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("bootstrap cancelled: %w", err)
+	}
+	return errors.New("not implemented in template")
+}
+```
+
+> **Note:** Never call `os.Exit` inside helper functions—calling `os.Exit` skips deferred cleanup (`telemetry.Shutdown`, `pool.Close`, SQLite WAL checkpoints). Always return `error` up to a minimal `main()` wrapper.
+
+### 3.5 Static Linux Container Packaging (`Dockerfile` & `distroless/static`)
+
+Every microservice ships a reproducible, multi-stage **Linux-only** `Dockerfile` targeting `gcr.io/distroless/static-debian12:nonroot` (`linux/amd64` and `linux/arm64` per [`ADR-0023`](architecture/ADR-0023-linux-binaries-only-for-dev-test-and-prod.md)). Root `Makefile` (`make docker-build` / `make docker-buildx`) invokes `docker build` from the **repository root** so `go.work` and `libs/*` are available in the build context:
+
+```dockerfile
+# SPDX-License-Identifier: BSD-3-Clause
+# Multi-stage static Linux container build (ADR-0008, ADR-0011, ADR-0023).
+# Invoked from the repository root via `make docker-build SERVICE=<name>`.
+
+FROM --platform=$BUILDPLATFORM golang:1.27.4-bookworm AS builder
+
+ARG TARGETARCH
+ARG SERVICE_NAME
+ARG SERVICE_VERSION=0.0.0-dev
+ARG GIT_COMMIT=unknown
+ARG BUILD_DATE=unknown
+
+WORKDIR /src
+
+# Copy workspace metadata and module manifests first for maximal layer caching.
+COPY go.work ./
+COPY libs/ ./libs/
+COPY services/${SERVICE_NAME}/go.mod services/${SERVICE_NAME}/go.sum ./services/${SERVICE_NAME}/
+RUN cd "services/${SERVICE_NAME}" && go mod download
+
+# Copy full service source and compile a stripped, reproducible static Linux ELF binary.
+COPY services/${SERVICE_NAME}/ ./services/${SERVICE_NAME}/
+RUN cd "services/${SERVICE_NAME}" && \
+    CGO_ENABLED=0 GOOS=linux GOARCH="${TARGETARCH}" \
+    go build -trimpath \
+      -ldflags="-s -w -X 'main.Version=${SERVICE_VERSION}' -X 'main.Commit=${GIT_COMMIT}' -X 'main.BuildDate=${BUILD_DATE}'" \
+      -o /out/service "./cmd/${SERVICE_NAME}"
+
+# Minimal non-root runtime image with zero shell, zero package manager, and CA roots.
+FROM gcr.io/distroless/static-debian12:nonroot
+
+LABEL org.opencontainers.image.source="https://github.com/ladrost/princesspink" \
+      org.opencontainers.image.licenses="BSD-3-Clause"
+
+COPY --from=builder /out/service /usr/local/bin/service
+
+USER nonroot:nonroot
+ENTRYPOINT ["/usr/local/bin/service"]
+CMD ["serve"]
+```
+
+Pair every container with Kubernetes security hardening: `runAsNonRoot: true`, `readOnlyRootFilesystem: true`, `allowPrivilegeEscalation: false`, `capabilities: { drop: ["ALL"] }`, and `seccompProfile: { type: RuntimeDefault }`.
+
+---
+
+## 4. Idiomatic Go 1.27+ Software Engineering Standards
+
+### 4.1 Pure-Go Discipline & Package Design
+
+Follow [Effective Go](https://go.dev/doc/effective_go) and [Go Code Review Comments](https://go.dev/wiki/CodeReviewComments):
+
+- **Formatting (`gofmt -s`):** Run `make fmt` before every commit. Group imports cleanly into three blocks separated by blank lines: (1) standard library, (2) third-party packages, (3) `github.com/ladrost/princesspink/...` workspace packages.
+- **Cohesive, Clear Packages:** Name packages after what they *provide*, never generic junk drawers (`util`, `helpers`, `common`, `models`, `misc`). Keep package names short, singular, lowercase nouns (`fertility`, `lineage`, `transfer`, `clock`). Avoid stutter: write `lineage.Tree`, not `lineage.LineageTree`.
+- **Flat, Readable Control Flow:** Return early on errors and guard clauses; keep the happy path aligned to the left margin. Prefer clarity over cleverness or unnecessary generics/reflection.
+- **Zero Mutable Package Globals:** Never rely on package-level mutable state (`var globalDB`, `slog.Default()`). Inject every dependency explicitly through constructors (`NewService(...)`) so tests run cleanly with `t.Parallel()`.
+- **Make the Zero Value Useful:** Design pure value structs (`SimDate`, `DesireState`, `ModifierBreakdown`) so zero values are safe or fail explicitly during validation.
+- **Use Modern Go Standard Library First:** Prefer `log/slog`, `math/rand/v2`, `slices`, `maps`, `errors.Join`, `context.WithTimeoutCause`, `net/http` method+path patterns, and `crypto/subtle` over third-party replacements.
+
+### 4.2 Consumer-Side Interfaces & Explicit Dependency Injection
+
+Follow Go's classic rule: **"Accept interfaces, return structs."**
+
+- Define small (1–3 method) interfaces **in the consuming package** (`internal/service`), never preemptively alongside the concrete implementation (`internal/repository`).
+- Return concrete struct pointers (`*PostgresStore`, `*Service`) from constructors (`NewPostgresStore`, `NewService`).
+- Validate required constructor dependencies up front and return an error (or panic only in unrecoverable wiring helpers documented clearly).
+
+```go
+// SPDX-License-Identifier: BSD-3-Clause
+
+package transfer
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"time"
+)
+
+// CharacterOwnershipStore persists atomic character ownership transitions.
+// Defined at the consumer (service) boundary rather than in repository/.
+type CharacterOwnershipStore interface {
+	AcceptTransfer(ctx context.Context, transferID, actorID string, now time.Time) error
+}
+
+// Clock supplies deterministic UTC wall-clock timestamps for expiration checks.
+type Clock interface {
+	NowUTC() time.Time
+}
+
+// Service coordinates asynchronous Player-to-Player character transfers.
+type Service struct {
+	store  CharacterOwnershipStore
+	clock  Clock
+	logger *slog.Logger
+}
+
+// NewService constructs a transfer [Service] with validated dependencies.
+func NewService(store CharacterOwnershipStore, clock Clock, logger *slog.Logger) (*Service, error) {
+	if store == nil {
+		return nil, fmt.Errorf("new transfer service: store is required")
+	}
+	if clock == nil {
+		return nil, fmt.Errorf("new transfer service: clock is required")
+	}
+	if logger == nil {
+		return nil, fmt.Errorf("new transfer service: logger is required")
+	}
+	return &Service{store: store, clock: clock, logger: logger}, nil
+}
+```
+
+### 4.3 Error Handling, Sentinel/Typed Errors & Boundary Status Mapping
+
+PrincessPink enforces `errcheck`, `errname`, and `errorlint` in root [`.golangci.yml`](../.golangci.yml):
+
+1. **Never Discard Errors:** `_ = fn()` is rejected by `errcheck` (`check-blank: true`, `check-type-assertions: true`). Always handle or propagate errors, including `Close()` errors on write paths (SQLite WAL flush, file writes, HTTP response writes).
+2. **Naming Conventions (`errname`):**
+   - Prefix sentinel error variables with **`Err`**: `ErrDesirePointsSatisfied`, `ErrReplayImmutable`, `ErrBiologicalWindowClosed`, `ErrForbiddenRole`.
+   - Suffix custom error struct types with **`Error`**: `ValidationError`, `RateLimitError`.
+3. **Wrap With `%w` & Inspect With `errors.Is`/`errors.As` (`errorlint`):**
+   - Wrap errors with concise operation context: `fmt.Errorf("validate female biological window: %w", err)`. Never use `==` or bare type assertions on potentially wrapped errors.
+   - **Log OR Return—Never Both at Every Layer:** Return wrapped errors from `domain/` and `repository/`; log once with full context at the transport boundary (`transport/`) where the error maps to a gRPC status code or RFC 9457 HTTP Problem Detail.
+4. **Never Leak Internals Externally:** Translate PostgreSQL/SQLite/driver errors into domain sentinel errors inside `repository/` so raw SQL, DSNs, stack traces, or other users' UUIDs never cross gRPC or HTTP responses.
+
+```go
+// SPDX-License-Identifier: BSD-3-Clause
+
+package domain
+
+import "errors"
+
+// Domain sentinel errors mapped cleanly to gRPC status codes and RFC 9457
+// Problem Details at service transport boundaries.
+var (
+	// ErrDesirePointsSatisfied is returned when either participant currently has
+	// 0 Desire Points and is unwilling to start intercourse (ADR-0020).
+	ErrDesirePointsSatisfied = errors.New("character is satisfied with 0 desire points")
+
+	// ErrMaleRefractoryLockout is returned when a male character is inside his
+	// post-ejaculation physiological refractory period (ADR-0020).
+	ErrMaleRefractoryLockout = errors.New("male character is in refractory lockout")
+
+	// ErrReplayImmutable is returned when a caller attempts to mutate canonical
+	// history or non-pregnancy attributes of an already-simulated character.
+	ErrReplayImmutable = errors.New("character history is replay immutable")
+)
+```
+
+### 4.4 Context, Concurrency, Bounded Fan-Out (`errgroup`) & Resource Safety
+
+Root [`.golangci.yml`](../.golangci.yml) enforces `containedctx`, `noctx`, `bodyclose`, `rowserrcheck`, and `sqlclosecheck`:
+
+- **Context First, Never in Structs:** Pass `ctx context.Context` as the first parameter of every function performing I/O, RPC, DB access, messaging, or logging. Never store `context.Context` inside a struct (`containedctx`).
+- **Explicit Deadlines Everywhere:** Attach bounded timeouts to all outbound gRPC, HTTP, DB, and NATS calls (for example, `200 ms–2 s` for sheet/auth reads; `5 s–15 s` for heavy simulation/export RPCs).
+- **Bounded Concurrency & Graceful Degradation (`errgroup`):**
+  - High-fan-out aggregators (`sheet-aggregator` calling 15+ `attr-*` services; `stats-aggregator` calling 5 `stats-*` calculators; `website-service` refreshing snapshots) must use `golang.org/x/sync/errgroup` with `SetLimit(n)` and explicit per-call timeouts.
+  - Distinguish **critical** calls (e.g., `character-registry` identity/ownership — error aborts the request) from **non-critical** attribute fan-out calls (catch the error, increment degraded metric, return a graceful degradation marker rather than aborting the whole sheet!).
+- **CPU/Memory Semaphores:** Bound expensive operations—especially `Argon2id` password verification (≥64 MiB per hash, `ADR-0010`) and batch gamete generation—using an explicit weighted semaphore (`golang.org/x/sync/semaphore`) or buffered channel so traffic spikes cannot trigger Kubernetes OOMKills.
+- **Goroutine & Channel Discipline:** Never start a goroutine without knowing exactly when and how it stops (`ctx.Done()` + `sync.WaitGroup` or `errgroup.Wait()`). Close channels strictly from the sender side.
+- **Resource Closure Discipline:** Always `defer rows.Close()` and inspect `rows.Err()` (`rowserrcheck`); always close `resp.Body` (`bodyclose`); always close SQLite statements and connections cleanly.
+
+```go
+// SPDX-License-Identifier: BSD-3-Clause
+
+package aggregator
+
+import (
+	"context"
+	"log/slog"
+	"sync"
+	"time"
+
+	"golang.org/x/sync/errgroup"
+)
+
+// AttributeResult holds either a calculated sheet attribute payload or a
+// graceful-degradation flag when an individual attr-* service timed out.
+type AttributeResult struct {
+	Key      string
+	Value    string
+	Degraded bool
+}
+
+// AttributeClient invokes a single stateless attr-* microservice over mTLS gRPC.
+type AttributeClient interface {
+	Calculate(ctx context.Context, key, characterID string) (string, error)
+}
+
+// FanOutAttributes queries attribute microservices concurrently with bounded
+// parallelism and per-call deadlines, degrading individual failures cleanly.
+func FanOutAttributes(
+	ctx context.Context,
+	client AttributeClient,
+	logger *slog.Logger,
+	characterID string,
+	keys []string,
+	perCallTimeout time.Duration,
+) []AttributeResult {
+	results := make([]AttributeResult, len(keys))
+	var mu sync.Mutex
+
+	// Use errgroup without cancelling siblings so one slow attr-* service
+	// degrades gracefully instead of failing the entire character sheet.
+	var g errgroup.Group
+	g.SetLimit(8)
+
+	for i, key := range keys {
+		g.Go(func() error {
+			callCtx, cancel := context.WithTimeout(ctx, perCallTimeout)
+			defer cancel()
+
+			val, err := client.Calculate(callCtx, key, characterID)
+			mu.Lock()
+			defer mu.Unlock()
+			if err != nil {
+				logger.WarnContext(callCtx, "attribute calculation degraded",
+					slog.String("attribute_key", key),
+					slog.String("error", err.Error()),
+				)
+				results[i] = AttributeResult{Key: key, Degraded: true}
+				return nil
+			}
+			results[i] = AttributeResult{Key: key, Value: val}
+			return nil
+		})
+	}
+
+	_ = g.Wait() // All goroutines return nil by design after recording degradation.
+	return results
+}
+```
+
+### 4.5 Memory, Allocation & GC Discipline in Gamete/Simulation Loops
+
+Because Go is garbage-collected ([`ADR-0011`](architecture/ADR-0011-go-as-sole-programming-language.md) Trade-offs), high-volume scientific loops (`sim-egg-reserve`, `sim-ejaculation`, `sim-sperm-race`, `sim-gamete-surface`, `sim-dna`, `stats-*`) must treat heap allocations deliberately:
+
+- **Pre-allocate slices and maps** when cohort size is known: `make([]SpermCell, 0, cohortSize)`.
+- **Compact binary representations:** Store haploid chromosomes and receptor/ligand surface profiles as compact fixed-width byte slices or bit-packed structs (`BLOB` in SQLite) rather than nested maps of strings.
+- **Batched SQLite writes:** Insert gamete cohorts inside a **single SQLite transaction** with a prepared `sql.Stmt` (`defer stmt.Close()`), avoiding one fsync per cell.
+- **Lazy analytic evaluation over tick polling:** Follow [`ADR-0020`](architecture/ADR-0020-character-desire-points-and-biological-recovery.md)'s pattern—compute continuous physiological curves (such as Desire Point recovery) lazily from `(last_updated_sim, T_sim)` rather than writing thousands of per-tick rows.
+- **Measure before optimizing:** Write `Benchmark*` functions (`make bench SERVICE=<svc>`) and inspect profiles with `pprof` and `benchstat` before introducing pooling (`sync.Pool`) or micro-optimizations.
+
+### 4.6 Dependency & Open-Source Supply-Chain Governance
+
+Every third-party Go dependency increases compile time, binary size, and CVE exposure across 35+ microservices:
+
+1. **Prefer the Go Standard Library First:** Do not add dependencies for trivial helpers (string utilities, logging frameworks like Zap/Zerolog, config frameworks like Viper, assertion DSLs that hide failures).
+2. **Approved Core Ecosystem Stack:**
+   - Edge HTTP/HTMX: `github.com/gin-gonic/gin`
+   - WebSockets: `github.com/coder/websocket` (pure-Go, `context.Context`-native, `CGO_ENABLED=0`)
+   - Internal RPC & Protobuf: `google.golang.org/grpc`, `google.golang.org/protobuf`
+   - PostgreSQL 18+: `github.com/jackc/pgx/v5`
+   - SQLite (pure-Go): `modernc.org/sqlite` (preserves `CGO_ENABLED=0`)
+   - Messaging: `github.com/nats-io/nats.go`
+   - Observability: `go.opentelemetry.io/otel` (`otelgin`, `otelgrpc`, Prometheus exporter)
+   - Cryptography & Sync: `golang.org/x/crypto/argon2`, `golang.org/x/sync/errgroup`, `golang.org/x/sync/semaphore`
+   - UUID backing library: `github.com/google/uuid` *(wrapped strictly inside `libs/uuid`; never imported directly by services)*
+   - Integration Tests: `github.com/testcontainers/testcontainers-go` *(guarded by `//go:build integration`)*
+3. **New Dependency Gate:** Before adding any new dependency to a `go.mod`:
+   - Confirm license compatibility with PrincessPink's **BSD-3-Clause** [`LICENSE`](../LICENSE) (reject GPL/AGPL/non-OSI licenses).
+   - Confirm pure-Go **`CGO_ENABLED=0`** Linux compatibility (`ADR-0011`, `ADR-0023`).
+   - Verify active maintenance and zero reachable vulnerabilities via `make vuln` (`govulncheck ./...`).
+   - Run `make tidy && make deps && make work-sync`.
+
+---
+
+## 5. Compulsory Source Code Documentation (`ADR-0014`)
+
+Source code documentation is **mandatory** for every human contributor and AI coding assistant under [`ADR-0014`](architecture/ADR-0014-compulsory-go-and-open-source-source-code-documentation.md) and is machine-enforced on every `make check`, `make doc`, `make qodana`, and `make proto-lint`.
+
+### 5.1 SPDX License Headers, `doc.go` & Go 1.19+ Doc Comment Syntax
+
+1. **SPDX Header on Line 1 (Enforced by `goheader`):** Every hand-authored Go file starts on line 1 with `// SPDX-License-Identifier: BSD-3-Clause`, separated by a **blank line** from any `//go:build` tag and from the `// Package <name>` comment so license headers never appear in `go doc` / `pkg.go.dev`.
+2. **Generated File Marker:** Generated files (such as `libs/proto/gen/go/**`) must carry Go's canonical `^// Code generated .* DO NOT EDIT\.$` header. Never hand-edit generated files.
+3. **Package Documentation (`doc.go`, Enforced by `godoclint`, `revive`, `staticcheck` `ST1000`):** Every Go package (`libs/*` and `services/*/internal/*`) must have **exactly one** package doc comment starting with `// Package <name> ...`. Place it in a dedicated `doc.go` for every multi-file package. Every `cmd/<service>/main.go` carries a concise `// Command <service> ...` overview comment.
+4. **Go 1.19+ `go/doc/comment` Formatting (`gofmt -s`, `godoclint`):** Use `# Headings`, indented code blocks, bullet lists, doc links (`[Type]`, `[pkg.Symbol]`, `[Type.Method]`), and reference URL links (`[Label]: https://...`) with zero unused links. Never put raw HTML or Markdown fences (` ``` `) or `**bold**` inside Go doc comments.
+
+```go
+// SPDX-License-Identifier: BSD-3-Clause
+
+// Package desire evaluates character Desire Points (DP) pools and lazy
+// piecewise-analytic recovery across simulated time (ADR-0020).
+//
+// # Scientific Data Provenance
+//
+// All recovery rates, refractory floors, and biological modifiers are loaded
+// from versioned read-only SQLite reference datasets rather than hardcoded
+// magic numbers (see [ADR-0020]).
+//
+// [ADR-0020]: https://github.com/ladrost/princesspink/blob/main/docs/architecture/ADR-0020-character-desire-points-and-biological-recovery.md
+package desire
+```
+
+### 5.2 Documenting Exported APIs, Units, Concurrency, Errors & Deprecations
+
+Every exported `type`, `func`, method, `const`, and `var` must have a complete-sentence doc comment placed directly above it (no blank line between comment and declaration), **starting with the exact exported identifier** and **ending with a period (`.`)** (enforced by `godoclint`, `godot`, `revive`, `staticcheck` `ST1020`–`ST1022`, and Qodana `GoExportedElementShouldHaveComment`/`GoCommentStart`/`GoCommentLeadingSpace`):
+
+- Document physical/clinical **units and bounds** (`height_cm`, `weight_kg`, `waking_heart_rate_bpm`, `breast_volume_ml`, `refractory_period_minutes`, `[0, 60]` DP).
+- Document **concurrency safety** (safe for concurrent use vs. caller-synchronized), **nil/zero-value behavior**, and **sentinel/typed errors** callers can match with `errors.Is` / `errors.As`.
+- Mark deprecated APIs with a dedicated paragraph: `// Deprecated: Use [ParseNonNil] instead.`
+
+```go
+// SPDX-License-Identifier: BSD-3-Clause
+
+package desire
+
+import "time"
+
+// Pool represents a post-pubertal character's AD&D-style Desire Points state.
+// Pre-pubertal characters always have Max == 0 and Current == 0 (ADR-0020).
+type Pool struct {
+	// Current is the remaining Desire Points in the inclusive range [0, Max].
+	// A value of 0 indicates SATISFIED and unconditionally blocks intercourse starts.
+	Current int
+
+	// Max is the biological ceiling in [0, 60] (0 for pre-pubertal characters).
+	Max int
+
+	// UpdatedAtSim is the simulated timestamp of the last checkpoint mutation.
+	UpdatedAtSim time.Time
+}
+
+// CanStartIntercourse reports whether the character is post-pubertal and holds
+// at least 1 Desire Point. It never mutates the receiver and is safe for
+// concurrent reads.
+func (p Pool) CanStartIntercourse() bool {
+	return p.Max > 0 && p.Current > 0
+}
+```
+
+### 5.3 Runnable `Example*` Tests, Module `README.md` & `CHANGELOG.md`
+
+- **Runnable `Example*` Functions (Enforced by `testableexamples` & `make test-race`):** Every shared package under `libs/` (and any reusable exported Go API) **must** include runnable `Example*` functions in `example_test.go` with verified `// Output:` (or `// Unordered output:`) comments so documentation is continuously compiled, executed, and rendered via `make doc` (`go doc -all -ex`).
+- **Per-Module & Per-Service `README.md`:** Every `libs/<module>/` and `services/<service>/` must include a concise `README.md` covering:
+  1. Bounded responsibility and links to [`docs/Concept.md`](Concept.md) and governing ADRs.
+  2. Owned PostgreSQL 18+ schema/tables or SQLite reference/gamete artifacts.
+  3. Exposed gRPC/Protobuf, HTTP, WebSocket (explicitly stating `USER_FACING` paired routes vs. `INTERNAL_DATA_TRANSFER` direct ownership per `ADR-0022`), and NATS JetStream subjects.
+  4. Operational `libs/config` environment variables & `*_FILE` secret paths.
+  5. Local commands (`make check SERVICE=<name>`, `make doc SERVICE=<name>`, `make test-integration SERVICE=<name>`).
+- **Per-Service `CHANGELOG.md` (Phase 1+ DoD / Issue `#16`):** Maintain a [Keep a Changelog](https://keepachangelog.com/) `CHANGELOG.md` alongside `services/<service>/VERSION` documenting user-visible, scientific, contract, and security changes per independent SemVer release.
+
+### 5.4 High-Signal "Why" Comments, Tracked `TODO`s & Non-Go Contracts
+
+- **Explain *Why*, Never *What*:** Use inline comments on non-trivial code to record scientific equation provenance and SQLite table keys, PRNG seed derivation formulas, `SELECT ... FOR UPDATE` canonical UUID locking order (deadlock prevention), `REPLAY_IMMUTABLE` guards, and security/RBAC invariants.
+- **Zero Comment Bloat & Zero Dead Code:** Never write syntax-narrating noise (`// loop over users`, `// increment i`), and never commit commented-out code (Git history preserves removed code).
+- **Tracked `TODO` / `FIXME` Only:** Every TODO must reference a GitHub issue: `// TODO(#142): Partition character_attribute_history by effective_at_sim.` Never defer security, privacy, or zero-violence/zero-nudity enforcement in a TODO.
+- **Non-Go Contracts:**
+  - `.proto` files: leading comments on every service, RPC, message, field, enum, enum value, and oneof (`buf` `COMMENTS` category, `ADR-0005`).
+  - OpenAPI YAML (`docs/api/openapi/`): `# SPDX-License-Identifier: BSD-3-Clause`, `operationId`, `summary`, `description`, roles, headers, RFC 9457 error responses.
+  - SQL migrations: file header comment + PostgreSQL `COMMENT ON TABLE` / `COMMENT ON COLUMN` on domain tables and append-only invariants.
+  - `Makefile`: `##` target descriptions so `make help` stays accurate.
+- **Zero-Bypass Policy (`nolintlint` + `revive`):** Bare `//nolint`, `//revive:disable`, or `//noinspection` directives fail CI. Only suppress a documented, unavoidable false positive by naming the exact linter and rationale: `//nolint:gosec // G115: value is clamped to [0, 60] above.`
+
+---
+
+## 6. Mandatory Shared Platform Libraries (`libs/*`)
+
+Every microservice must use PrincessPink's five shared libraries under `libs/` rather than introducing competing third-party frameworks.
+
+| Shared Module | Governing ADR | Replaces / Forbids | Mandatory Responsibility |
+| :--- | :--- | :--- | :--- |
+| **`libs/logging`** | [`ADR-0003`](architecture/ADR-0003-shared-logging-library.md) | Zap, Zerolog, `fmt.Println`, global `slog.*` | Stdlib `log/slog` JSON stdout logger, `ContextHandler`, PII/secret `ReplaceAttr`, `NewTestLogger(t)`, Gin/gRPC/NATS hooks. |
+| **`libs/telemetry`** | [`ADR-0004`](architecture/ADR-0004-shared-opentelemetry-observability.md) | Ad-hoc Jaeger/Prom setup, `WithInsecure()` in cloud | OTel `Init`/`Shutdown`, W3C Trace Context + `NATSHeaderCarrier`, Prometheus `/metrics`, `/healthz`, `/readyz`. |
+| **`libs/proto`** | [`ADR-0005`](architecture/ADR-0005-shared-grpc-protobuf-contracts.md) | Raw `protoc` scripts, `insecure.NewCredentials()` in cloud | `buf`-governed `.proto` schemas, committed `gen/go/`, `grpcutil` mTLS factories, interceptors & `grpc.health.v1`. |
+| **`libs/config`** | [`ADR-0006`](architecture/ADR-0006-shared-configuration-library.md) | Viper, scattered `os.Getenv`, implicit `.env`, magic bio constants | Typed `config.Load[T](ctx)`, `*_FILE` secret indirection, `config.Secret` redaction, cloud TLS fail-fast. |
+| **`libs/uuid`** | [`ADR-0007`](architecture/ADR-0007-shared-uuid-utilities.md) | Direct `google/uuid` imports, UUIDv4 for entities, UUID as secrets | RFC 9562 UUIDv7 `NewV7`/`ParseNonNil`, typed IDs, safe canonical SQLite artifact filename builders. |
+
+### 6.1 Structured Non-PII Logging (`libs/logging`, `ADR-0003`)
+
+- Always inject `*slog.Logger` constructed by `libs/logging` (with immutable `service_name`, `service_version`, `git_commit`, `environment`) and call **context-aware methods** (`InfoContext`, `WarnContext`, `ErrorContext`)—enforced by `sloglint` (`no-global: all`, `context: all`).
+- `ContextHandler` automatically attaches `trace_id`, `span_id`, `correlation_id`, `user_uuid`, `group_id`, `character_uuid`, and `world_server_id` when present on `ctx`.
+- **Zero PII & Zero Secrets:** Never log emails, passwords, MFA secrets, raw JWTs, session cookies, DSNs, or raw chat message bodies. Log non-PII `user_uuid` only; `ReplaceAttr` provides defense-in-depth redaction (`[REDACTED]`).
+- Use `logging.NewTestLogger(t)` in unit and simulation tests so assertions inspect structured records cleanly without polluting test stdout.
+
+### 6.2 OpenTelemetry Tracing, Metrics & Probes (`libs/telemetry`, `ADR-0004`)
+
+- Initialize telemetry **once** in `main()` via `telemetry.Init(ctx, cfg)` and invoke bounded `Shutdown(shutdownCtx)` on `SIGTERM`/`SIGINT`.
+- Always end created spans (`defer span.End()`) and record errors on span failure (enforced by `spancheck`).
+- Propagate W3C Trace Context (`traceparent`, `tracestate`) and Baggage across Gin (`otelgin`), gRPC (`otelgrpc`), NATS (`NATSHeaderCarrier`), and WebSocket handshakes.
+- **Prometheus Naming & Strict Cardinality Rule (`promlinter`):**
+  - Name metrics `princesspink_<domain>_<metric>_<unit>` (for example, `princesspink_sheet_fanout_duration_seconds`, `princesspink_chat_ws_active_connections`).
+  - **NEVER** use unbounded identifiers (`character_uuid`, `user_uuid`, `group_id`, `ejaculation_id`, `connection_id`, raw URL paths) as Prometheus labels—attach those strictly to OpenTelemetry span attributes and `slog` records.
+- Serve `/healthz`, `/readyz`, and `/metrics` on internal admin port `:9090` (**never** exposed on public ingress); use TLS 1.3 / mTLS for OTLP export and `/metrics` in `dev`, `staging`, and `prod` (never `otlptracegrpc.WithInsecure()` in cloud).
+
+### 6.3 gRPC, Protocol Buffers & `buf` Workflow (`libs/proto`, `ADR-0005`)
+
+- **Phase 0 → Phase 1 Promotion Rule ([`docs/api/README.md` §1.1](api/README.md#11-phase-0--phase-1-single-source-of-truth-promotion-rule)):** Phase 0 blueprints live in `docs/api/proto/`. When Phase 1 initializes `libs/proto/`, **move** (never duplicate) those `.proto` files and `buf.yaml` into `libs/proto/`.
+- **Contract Evolution Rules:**
+  - Package `princesspink.<domain>.v1` evolves **additively only**—never renumber, retype, or remove fields; reserve retired numbers and names (`reserved 7; reserved "old_field";`); create `v2` for breaking changes.
+  - Every RPC `Foo` takes dedicated `FooRequest` and returns `FooResponse` (never `google.protobuf.Empty`).
+  - Prefix enum values with the enum name and start with `<ENUM>_UNSPECIFIED = 0`.
+  - Use proto3 `optional` for nullable scalars/fields and always read fields via generated getters (`req.GetGroupId()`, enforced by `protogetter`).
+- **Required Commands After Editing Any `.proto` File:**
+
+```bash
+make proto-lint      # Enforces buf STANDARD + COMMENTS (ADR-0014)
+make proto-breaking  # Verifies wire & Go compatibility against main
+make proto-gen       # Regenerates libs/proto/gen/go/ (MUST be committed!)
+```
+
+- Always build gRPC servers and clients through `libs/proto/grpcutil` so mandatory cloud **mTLS (TLS 1.3)**, `otelgrpc`, `slog` interceptors, panic recovery, default deadlines, and `grpc.health.v1.Health` apply uniformly.
+
+### 6.4 Typed 12-Factor Configuration & Secrets (`libs/config`, `ADR-0006`)
+
+- Define a service-local `internal/config.Config` struct embedding shared `libs/config` blocks (`ServiceInfo`, `ServerConfig`, `WebSocketConfig`, `PostgresConfig`, `NATSConfig`, `TelemetryConfig`, `LogConfig`, `SQLiteConfig`, `EcoModeConfig`, `SysAdminAzureConfig`) and load it once at startup with `config.Load[Config](ctx)`.
+- **Secret Handling:** Wrap every secret in `config.Secret` (whose `String()`, `MarshalJSON()`, and `LogValue()` always emit `"[REDACTED]"`) and read secrets via `*_FILE` indirection (Azure Key Vault Secrets Store CSI in AKS; `.local/secrets/*` mode `0600` locally).
+- **Cloud Encryption Fail-Fast (`ADR-0012`):** In `dev`, `staging`, and `prod`, `config.Load` must fail immediately before opening any listener if TLS 1.3 / mTLS is disabled, `sslmode != verify-full`, plaintext `ws://` or wildcard `*` `AllowedOrigins` is passed, or `local_mock` SysAdmin auth is selected.
+- **No Scientific Magic Constants in Env Vars:** Operational config (`libs/config`) controls ports, timeouts, pool sizes, and endpoints only—never biological rates, probabilities, or progression curves.
+
+### 6.5 RFC 9562 UUIDv7 & Safe SQLite Filenames (`libs/uuid`, `ADR-0007`)
+
+- Generate all entity, event, outbox, and correlation IDs as time-ordered **RFC 9562 UUIDv7** via `libs/uuid` (`NewV7()`), matching PostgreSQL 18+ native `uuidv7()`. Do not import `github.com/google/uuid` directly or generate UUIDv4 for domain entities.
+- Validate all incoming IDs at HTTP/gRPC/NATS boundaries with `uuid.ParseNonNil(...)`, rejecting nil (`00000000-0000-0000-0000-000000000000`) and malformed UUIDs with `400 Bad Request` / `codes.InvalidArgument`.
+- **SQLite Path-Traversal Prevention:** Construct per-female and per-ejaculation SQLite artifact filenames **strictly** through `libs/uuid` canonical lowercase helpers (`egg_reserve_<uuid>.sqlite`, `ejaculation_<uuid>.sqlite`), never concatenating untrusted raw strings into filesystem or Azure Blob paths.
+- **Cryptographic Secret Boundary:** Because UUIDv7 embeds a millisecond timestamp, **never** use UUIDs for session IDs, refresh tokens, CSRF tokens, password-reset codes, email-verification tokens, or invite secrets. Generate security tokens strictly with `crypto/rand` (≥ 256 bits) and store only their SHA-256 hashes in PostgreSQL.
+
+---
+
+## 7. Persistence, Events & Scientific Simulation Engineering
+
+### 7.1 PostgreSQL 18+ Engineering (`pgx/v5`, ≥3NF Acyclic Schemas, `RETURNING OLD, NEW`)
+
+PrincessPink mandates **PostgreSQL 18+** ([`ADR-0001`](architecture/ADR-0001-minimum-postgresql-version.md)) accessed exclusively via **`pgx/v5`** with parameterized queries (zero SQL string concatenation):
+
+1. **Authoritative Schema Reference:** Implement migrations strictly matching the ≥3NF, **zero-cycle** DDL in [`docs/domain/data-models.md`](domain/data-models.md) (zero mutual FK cycles and zero self-referential FK loops—e.g., `website.page_publications` breaks `pages ⇄ page_revisions`, and `character_registry.character_parents` avoids a `characters` self-FK).
+2. **Leverage PostgreSQL 18 Native Features:**
+   - Use native `DEFAULT uuidv7()` on primary keys (no third-party UUID extensions needed).
+   - Use **`RETURNING OLD, NEW`** inside `UPDATE` statements for single-round-trip atomic audit capture (`user_admin.audit_logs`), race-free `NPC_OWNERSHIP_CLAIM` (`UPDATE ... WHERE owner_user_id IS NULL RETURNING OLD, NEW`), and atomic `CHARACTER_TRANSFER` acceptance/reversal.
+   - Use bounded **`WITH RECURSIVE ... CYCLE`** queries (`max_depth = 10`, `max_nodes = 250`) for pedigree-collapse-safe lineage DAG traversal (`LineageService`).
+   - **Never enable `io_uring`:** Azure Database for PostgreSQL Flexible Server uses `io_method = worker`; pre-flight setup checks fail fast if `io_uring` is enabled.
+3. **Locking & Concurrency Safety:**
+   - Prevent deadlocks on multi-character operations (`ValidateSimulationPairAndTimelines` for 2-character simulation pairs) by locking character rows via `SELECT ... FOR UPDATE` in **canonical ascending UUID order** (`min(id1, id2)` then `max(id1, id2)`).
+   - Respect PostgreSQL `EXCLUDE USING gist` temporal non-overlap constraints on `character_registry.pregnancies` and partial unique indexes (`UNIQUE (character_id) WHERE status = 'PENDING'` on `character_transfers`, single active `LIVE_PRIMARY` Group per character).
+4. **Migration Discipline:**
+   - Embed numbered, idempotent SQL migrations inside `services/<svc>/internal/repository/migrations/` via `//go:embed`.
+   - Execute migrations exclusively through `<service> migrate` Jobs using `<schema>_migrator` credentials—never inside `serve` startup.
+   - Include `COMMENT ON TABLE` / `COMMENT ON COLUMN` and explicit `REVOKE UPDATE, DELETE` on append-only ledgers (`user_admin.audit_logs`, `character_registry.character_attribute_history`, `gamification.xp_ledger`, `stats.export_audits`, `chat.moderation_logs`).
+
+### 7.2 Transactional Outbox & Idempotent NATS JetStream Consumers
+
+Never call NATS `Publish` inside a business handler after `tx.Commit()` without a durable outbox—a crash between DB commit and NATS publish causes silent state divergence across microservices.
+
+```mermaid
+sequenceDiagram
+    participant Svc as Stateful Service (e.g., user-admin)
+    participant PG as PostgreSQL 18+ (<schema>.*)
+    participant Relay as Outbox Relay Goroutine
+    participant NATS as NATS JetStream (TLS 1.3 / mTLS)
+    participant Cons as Idempotent Consumer (e.g., stats-ingestor)
+
+    Svc->>PG: BEGIN TX
+    Svc->>PG: Domain DML (RETURNING OLD, NEW -> audit_logs)
+    Svc->>PG: INSERT INTO <schema>.outbox_events (id=uuidv7(), payload=EventEnvelope)
+    Svc->>PG: COMMIT TX (atomic!)
+    Relay->>PG: Poll unpublished outbox_events (FOR UPDATE SKIP LOCKED)
+    Relay->>NATS: Publish Protobuf EventEnvelope + W3C traceparent + Nats-Msg-Id=event_id
+    Relay->>PG: Mark outbox_events.published_at = now()
+    NATS-->>Cons: Durable Pull Consumer (DeliverAll, AckExplicit)
+    Cons->>Cons: Deduplicate on event_id (UNIQUE constraint / ingested_events) -> Ack()
+```
+
+**Mandatory Event Rules:**
+- Wrap every domain event in `princesspink.common.v1.EventEnvelope` carrying `event_id` (UUIDv7), `correlation_id`, `service_version`, and zero PII.
+- Set `Nats-Msg-Id` to `event_id` for JetStream deduplication AND enforce consumer-side DB idempotency (`ON CONFLICT (event_id) DO NOTHING`) because delivery is **at-least-once**.
+- Pre-register durable pull consumers (`DeliverAll`, `AckExplicit`, stream `MaxAge >= 14 days`) during Stage 6 Setup so Eco Modus sleeping tiers (`statistics`, `gameplay-sheets`, `simulation`) resume with zero lost facts ([`ADR-0018`](architecture/ADR-0018-eco-modus-on-demand-microservice-activation.md)).
+
+### 7.3 Pure-Go SQLite (`modernc.org/sqlite`): Reference Curves & Gamete Artifacts
+
+Use pure-Go **`modernc.org/sqlite`** exclusively to preserve `CGO_ENABLED=0` static Linux builds across all four SQLite persistence patterns ([`docs/domain/data-models.md` §6](domain/data-models.md#6-local--artifact-sqlite-data-models-simulation--reference-context)):
+
+| SQLite Pattern | Open Flags / Concurrency Mode | Mandatory Engineering Rules |
+| :--- | :--- | :--- |
+| **Read-Only Scientific Reference DBs** (`desire_reference_curves.sqlite`, `mammary_reference_curves.sqlite`, `genetics_reference.sqlite`, etc.) | `?mode=ro&immutable=1` | Verify `dataset_metadata.content_sha256` against the signed manifest at startup; unlimited horizontal `Deployment` scaling; **zero hardcoded biological constants in Go code**. |
+| **Per-Female Egg-Reserve DB** (`egg_reserve_<character_uuid>.sqlite`) | Per-UUID Blob lease + WAL + `PRAGMA busy_timeout=5000` | Validate filename strictly via `libs/uuid`; retain/archive permanently in Azure Blob `egg-reserves` (never auto-delete on menopause/death so `REPLAY_IMMUTABLE` females can hydrate oocytes); flush `PRAGMA wal_checkpoint(TRUNCATE)` + upload + release lease on `SIGTERM`. |
+| **Per-Ejaculation Sperm-Cohort DB** (`ejaculation_<event_uuid>.sqlite`) | Single-transaction batch on tmpfs → sealed `?mode=ro&immutable=1` | Validate filename via `libs/uuid`; build once in a single transaction inside `sim-ejaculation`, seal read-only, upload to Blob `ejaculation-cohorts` for `sim-sperm-race` / `sim-gamete-surface` / `sim-conception`. |
+| **Optional Ephemeral Calculation Cache** | Single-writer `StatefulSet` PVC + WAL | Must remain 100% rebuildable; canonical biological outcomes always persist to PostgreSQL (`character_registry.*`). |
+
+### 7.4 Deterministic Stochasticity (`math/rand/v2`) & Scientific Traceability
+
+Every probabilistic biological, genetic, founder-generation, or AD&D tabletop roll in PrincessPink **must** be 100% reproducible given identical inputs:
+
+- **Never use global `math/rand` or unseeded randomness** in simulation code. (Use `crypto/rand` strictly for security secrets, passwords, salts, keys, and tokens—never for simulation PRNGs!)
+- **Canonical Seed Derivation (`math/rand/v2`):** Derive a 32-byte ChaCha8 seed via SHA-256 over canonical domain keys:
+  - `GROUP` runs: `(group_id, sim_tick, event_id, subsystem_tag)`
+  - `PLAYER_STANDALONE` runs: `("standalone", simulation_run_id, simulated_at_sim, subsystem_tag)`
+  - `SYSTEM_SEED` bootstrap: `("system_seed", manifest_version, cohort_index, subsystem_tag)`
+- **Always stamp `service_version`** (from `-ldflags` / `VERSION`) and the reference dataset `semantic_version` onto persisted outcomes and emitted events so historical cohorts remain scientifically auditable across upgrades.
+
+```go
+// SPDX-License-Identifier: BSD-3-Clause
+
+package prng
+
+import (
+	"crypto/sha256"
+	"math/rand/v2"
+)
+
+// NewDeterministic constructs a reproducible [rand.Rand] backed by ChaCha8
+// seeded strictly from canonical simulation coordinates (Concept §4.4).
+//
+// Pass non-empty components such as (groupID, simTick, eventID, subsystem) for
+// GROUP runs or ("standalone", runID, simTick, subsystem) for PLAYER_STANDALONE
+// runs. Do NOT use this generator for cryptographic tokens or secrets.
+func NewDeterministic(parts ...string) *rand.Rand {
+	h := sha256.New()
+	for _, p := range parts {
+		// Null-byte framing prevents ambiguous concatenation such as ("ab","c") vs ("a","bc").
+		_, _ = h.Write([]byte(p))
+		_, _ = h.Write([]byte{0})
+	}
+	var seed [32]byte
+	h.Sum(seed[:0])
+	return rand.New(rand.NewChaCha8(seed))
+}
+```
+
+### 7.5 Critical Domain Invariants Every Developer Must Preserve
+
+Before modifying any character, lineage, transfer, simulation, gamification, or statistics service, verify these non-negotiable domain invariants:
+
+| Domain Area | Hard Engineering Invariant | Authoritative Spec |
+| :--- | :--- | :--- |
+| **Immutable Life History (`REPLAY_IMMUTABLE`)** | Append-only `character_attribute_history` (`REVOKE UPDATE, DELETE`). Once `life_simulation_status == COMPLETED`, reject all manual/Player/GM edits, male edits, non-pregnancy edits, and `date_of_death` edits. Only validated reappearance pregnancies (`ValidateFemaleBiologicalWindow`, 6 gates) may append allow-listed pregnancy-mutable maternal keys across `[started_at_sim, recovery_end_sim]` (+ persistent `rh_sensitized`). | [`Concept.md` §2.8](Concept.md), [`data-models.md` §5.4](domain/data-models.md) |
+| **Strict 2-Character Simulation Initiation** | **Always strictly 1 `MALE` + 1 `FEMALE`** via two scalar UUID fields (never an array; never 1 or >2). Inside Groups: managing `GAME_MASTER` only. `PLAYER_STANDALONE`: mutual owner of BOTH characters, BOTH outside all active Groups, `T_sim` strictly outside ALL `[entry_sim_date, exit_sim_date]` Group timelines of both characters. Both simultaneously alive and biologically fertile (`fertility_score > 0`). | [`Concept.md` §2.10](Concept.md#210-simulation-initiation-group-timeline-isolation--two-character-pair-rules), [`group.proto`](api/proto/princesspink/useradmin/v1/group.proto) |
+| **Desire Points (`DP`) & Zero-Erection Lock** | Post-pubertal pool `Current / Max DP` (`0 / 0` `PRE_PUBERTAL` child-safety lock). At `0 DP` (`SATISFIED`), unconditionally block ALL intercourse/simulation starts (`codes.FailedPrecondition`). At `0 DP` or male refractory lockout, `effective_erection_quality = 0` (`erection_achievable = false`), **never bypassed even by `VIAGRA`**. Isolate `REPLAY_IMMUTABLE` depletion in `group_desire_checkpoints`. | [`ADR-0020`](architecture/ADR-0020-character-desire-points-and-biological-recovery.md) |
+| **Clinical Female Breast Size & Portrait Isolation** | Neutral clinical text/metrics only; hard `PRE_PUBERTAL` (`0 mL`) child-safety lock. **`portrait-renderer` and `attr-portrait-traits` must NEVER receive breast fields.** Gestational mastalgia feeds `ADR-0020` `comfort_factor`; male visual affinity never bypasses `0 DP` / refractory lockout; `breast_cancer_genetic_risk` hidden in `REALISTIC_FOG`. | [`ADR-0021`](architecture/ADR-0021-female-breast-size-clinical-appearance-pregnancy-desire-and-mortality.md) |
+| **Lineage Cross-Owner Redaction** | Project every lineage node server-side inside `character-registry` via compile-time Protobuf `oneof`: clickable `OwnedLineageNode` vs. non-clickable **`RedactedLineageNode` containing ONLY `(uuid, name, date_of_birth)`**—zero portraits, death date, gender, blood type, owner ID, or stats. Partition caches strictly by `viewer_user_id`. | [`Concept.md` §2.12](Concept.md#212-player-character-lineage-interactive-family-tree-cross-owner-redaction--uiux) |
+| **Async Character Transfers** | Both `GIFT` and `REQUEST` require explicit dual Player acceptance (`CHECK`), 1-week UTC lazy expiry (`expires_at > NOW()`), max 3× prolongation strictly by `initiator_user_id`. `IN_GROUP` reversible **only** by managing GM while `G.status != ARCHIVED`; `OUTSIDE_GROUP` permanently irreversible immediately upon dual acceptance. | [`Concept.md` §2.11](Concept.md#211-player-to-player-character-transfers-requestgift-async-expiration-reversibility--uiux) |
+| **Zero-Distortion Player AD&D Progression** | XP & Levels `1–20` live strictly in `gamification.*` keyed by `user_id`—**never** mutating `character_registry.*`, biological probabilities, `d20` rolls, Desire Points, or RBAC roles. Enforce `UNIQUE (idempotency_key)`, `xp_daily_caps`, zero-XP anti-farming firewall, `REALISTIC_FOG` deferral, and `SCIENTIST`/`SYSTEM_ADMIN` exclusion. | [`ADR-0019`](architecture/ADR-0019-player-experience-and-add-class-level-system.md) |
+| **Scientific Disclosure Control (`stats-*`)** | De-identified `stats.*` CQRS schema only (keyed HMAC subject hashes, zero PII), mandatory **k-anonymity (`k >= 10`)** + complementary secondary suppression, strictly aggregate-only audited exports, and zero network route back to OLTP subnets. | [`ADR-0015`](architecture/ADR-0015-scientific-access-role-and-biology-statistics-microservices.md) |
+
+---
+
+## 8. Edge Web, Authentication, Security & WebSocket Engineering
+
+### 8.1 Strict 6-Page Public Allow-List, Default-Deny Login Wall & RFC 9457 Errors
+
+Per [`ADR-0013`](architecture/ADR-0013-static-website-service-and-public-results-presentation.md), [`ADR-0016`](architecture/ADR-0016-technical-system-administration.md), and [`ADR-0017`](architecture/ADR-0017-system-setup-and-bootstrap-process.md):
+
+- **Exactly Six (6) Public Webpages Only:** `/` (Landing Page), `/imprint`, `/privacy`, `/auth/sign-in`, `/auth/sign-up`, and `/auth/password-reset` (plus their auth submission handlers and immutable `/static/*` theme assets). Never add a 7th public webpage, never expose `/setup`/`/install`/`/public/*`/`/metrics`, and unconditionally return **`404 Not Found`** on public-edge requests to `/admin/system/*`.
+- **Default-Deny Login Wall Everywhere Else:** Every other route (`/pages/:slug`, `/portal/*`, `/sheets/*`, `/gm/*`, `/chat/*`, `/science/*`, `/portraits/*`, `/admin/website/*`, `/admin/users/*`, `wss://`) requires an authenticated session and explicit RBAC authorization (`303 See Other` → `/auth/sign-in?next=<validated-same-origin-path>` for HTML; `401 Unauthorized` for API/HTMX/WebSockets; `403 Forbidden` for wrong role—**before** querying Eco Modus).
+- **Mandatory Edge Security Headers:**
+  - `Cache-Control: private, no-store` and `Vary: Cookie, Authorization` on `/auth/*` and **all** authenticated responses.
+  - Strict `Content-Security-Policy` with **zero `unsafe-inline` scripts** and zero external third-party CDNs.
+  - Pure-Go HTML escaping (`html/template` / `templ`) and server-side allow-list HTML sanitization for Markdown-authored static pages.
+  - CSRF synchronizer token (`X-CSRF-Token`) on all state-changing cookie-authenticated requests.
+- **Standardized JSON Errors:** Return **RFC 9457 Problem Details** (`application/problem+json`) carrying `type`, `title`, `status`, `code`, `detail`, `correlation_id`, and `service_version` ([`docs/api/README.md` §3.3](api/README.md#33-standardized-error-responses-rfc-9457-problem-details)).
+
+### 8.2 Authentication, 4-Role RBAC & Defense-in-Depth Authorization
+
+Enforce authorization **twice**—at `frontend-gateway` (coarse route + role + revocation cache) **and** synchronously in backend services via `user-admin.AuthorizationService` (`ADR-0010`):
+
+- **Cryptography:** Hash passwords with `golang.org/x/crypto/argon2` (Argon2id: ≥ 64 MiB memory, time 3, parallelism ≥ 2, 16-byte `crypto/rand` salt, 32-byte key), guarded by a bounded concurrency semaphore and constant-time dummy hashing on unknown emails to prevent timing/enumeration leaks. Issue short-lived (`10–15 min`) non-PII **Ed25519 (`EdDSA`)** access JWTs paired with rotating `HttpOnly; Secure; SameSite=Strict` refresh cookies with reuse detection.
+- **4-Role Governance Invariants:**
+  - Public SignUp (`/auth/sign-up`) accepts strictly typed `RegistrationRole` (`PLAYER` | `SCIENTIST` only). Never permit registering `GAME_MASTER` or `SYSTEM_ADMIN`.
+  - `PLAYER` → `GAME_MASTER` occurs strictly via peer `GM_PROMOTION_REQUEST` (`requester != target_gm`), except the very first GM nominated by MFA-verified `SYSTEM_ADMIN` when `active_gm_count == 0`.
+  - `SYSTEM_ADMIN` is provisioned **strictly via sealed setup bootstrap** (`user_admin.system_state`) and obeys **hard single-role exclusivity** (cannot hold `PLAYER`, `GAME_MASTER`, or `SCIENTIST`, own characters, join Groups, chat, view `/science/*`, or start simulations).
+  - `SCIENTIST` is strictly read-only, non-PII, non-gameplay (`/science/*` + permitted `/portal/*` summaries only; denied sheets, Groups, chat, GM promotion, and simulation starts).
+  - Omit generic `UpdateUserRole` RPCs; route all role mutations and bans through `RoleGovernanceService` and propagate `user.session.revoked` / `user.banned` / `user.gm_role.revoked` immediately over NATS JetStream.
+
+### 8.3 WebSocket Engineering & Binary Classification (`ADR-0022`)
+
+Before implementing **any** WebSocket endpoint, classify it explicitly under [`ADR-0022`](architecture/ADR-0022-websocket-website-ui-counterparts-and-internal-data-transfer.md) and register it in [`docs/api/websockets/websocket-contracts-v1.md`](api/websockets/websocket-contracts-v1.md):
+
+| Rule | Class A: `USER_FACING` | Class B: `INTERNAL_DATA_TRANSFER` |
+| :--- | :--- | :--- |
+| **Paired Website / UI Service** | **Mandatory 1:1 Go + Gin `frontend-*` counterpart** (e.g., `frontend-chat` for `/chat/ws`) rendering full accessible browser HTML/HTMX UI/UX (`ARIA` live regions, reconnect banners). Zero headless user-facing sockets. | **Explicitly Exempt (Forbidden to add dummy UI).** Prefer mTLS gRPC streaming or NATS JetStream first; if a WS is needed, **the asking microservice handles the client lifecycle directly**. |
+| **Network & Auth** | Behind default-deny login wall (`zero public WebSockets on the 6 public pages`), `HttpOnly; Secure; SameSite=Strict` cookie auth (**never `?token=` in URL**), exact `Origin` allow-list (anti-CSWSH), immediate revocation close (`1008`/`4401`). | Strictly private VNet subnets (`snet-*`) via NSG + default-deny `NetworkPolicy`; zero route from `snet-ingress` or `frontend-gateway`; mandatory **mTLS `wss://` (TLS 1.3)** + SPIFFE peer SAN check (`libs/config` fails fast on `ws://` in cloud). |
+| **Pure-Go Library & Resilience** | Pure-Go `github.com/coder/websocket` (`CGO_ENABLED=0`), `SetReadLimit`, bounded queues, ping/pong keepalives, content-policy & `REALISTIC_FOG` filtering, Eco Modus `503`/`1001` reconnect UX, low-cardinality metrics (`ws_class="user_facing"`). | Pure-Go `github.com/coder/websocket` (`CGO_ENABLED=0`), explicit `context.Context` deadlines, `SetReadLimit`, bounded buffers/backpressure, ping/pong, jittered backoff reconnect, UUIDv7 idempotency, `CloseGoingAway (1001)` on `SIGTERM`, metrics (`ws_class="internal_data_transfer"`). |
+
+### 8.4 Private Subnets, End-to-End Cloud Encryption & Private SysAdmin Rules
+
+- **1:1 Namespace-to-Private-Subnet Isolation (`ADR-0012`):** Every backend service and PostgreSQL 18+ runs in a private, non-public Azure VNet subnet (`14` subnets total; same namespace = same subnet; different namespaces = different subnets). Never expose backend services or `/metrics` on public load balancers.
+- **Zero Plaintext Cloud Hops:** In `dev`, `staging`, and `prod`, every hop—Azure Front Door → `snet-ingress` → `snet-frontend`, intra- and cross-subnet gRPC, NATS JetStream, PostgreSQL (`sslmode=verify-full`), OTLP/Prometheus, and Azure Private Endpoints—must use TLS 1.3 / mTLS.
+- **Private Technical System Administration (`ADR-0016`):** Any operational action added to `sysadmin-service` (`snet-sysadmin`, Private ILB only) must be a compile-time `PredefinedActionId` in `ActionRegistry`, prefer pure-Go `azure-sdk-for-go` / `client-go` / mTLS gRPC, use the dedicated RG-scoped Azure identity (`id-princesspink-sysadmin-<env>`), require fresh `<= 5 min` MFA step-up on `HIGH_IMPACT_PROTECTED` actions, and **never** invoke `/bin/sh` (ephemeral `sysadmin-azcli-runner` Jobs execute `/usr/bin/az` solely through `exec.CommandContext` with fixed `[]string` argv).
+
+---
+
+## 9. Testing Pyramid, Static Analysis, Debugging & Profiling
+
+### 9.1 Layered Testing Strategy & Build Tags
+
+All test and benchmark suites execute **strictly as Linux binaries** (`require-linux-host` in `Makefile`, `ubuntu-latest` in CI per [`ADR-0023`](architecture/ADR-0023-linux-binaries-only-for-dev-test-and-prod.md)):
+
+| Layer | Build Tag | `Makefile` Target | Scope & Purpose |
+| :--- | :--- | :--- | :--- |
+| **1. Unit & Example Tests** | *(none)* | `make test`, `make test-race`, `make test-cover` | Fast, deterministic, race-checked (`-race -count=1`) tests for `domain/`, `service/`, `transport/`, RBAC, validation, negative edge cases, and runnable `Example*` doc tests (`libs/`). |
+| **2. Deterministic Simulation Tests** | `//go:build simulation` | `make test-sim` | Fixed-seed (`math/rand/v2`) population cohort tests verifying Mendelian ABO/RhD & ~50/50 sex ratios, gamete surface-fit selection, fertility bounds, `0 DP` / refractory locks, mastalgia/breast-cancer hazards, prenatal-loss curves, `FEMALE_ORGASM` (`VAGINAL` vs. `CLITORAL`), `REPLAY_IMMUTABLE` consistency, and `k >= 10` disclosure control. |
+| **3. Contract Tests** | *(buf / YAML)* | `make proto-lint`, `make proto-breaking` | Verifies `.proto` `STANDARD` + `COMMENTS` hygiene, wire/source backward compatibility against `main`, clean committed `libs/proto/gen/go/`, and valid OpenAPI 3.1.0 specs. |
+| **4. Integration Tests** | `//go:build integration` | `make test-integration` | Containerized Testcontainers suites using **`postgres:18-alpine`** and **NATS JetStream** verifying SQL migrations, `uuidv7()`, `RETURNING OLD, NEW`, transactional outbox, double-run setup idempotency (`ADR-0017`), RBAC/cross-owner isolation, and SQLite WAL flush. |
+| **5. Fuzzing & Benchmarks** | *(std `Fuzz*` / `Benchmark*`)* | `go test -fuzz=...`, `make bench` | Fuzz parsers (UUIDv7, `dd/MM/YYYY` `SimDate`, Markdown sanitizer, WebSocket frames); benchmark allocation-heavy gamete loops and `sheet-aggregator` fan-out (`-benchmem`). |
+
+**Test Integrity Law:** Never skip, delete, comment out, or weaken assertions on a failing test, and never introduce fake stubs to mask broken behavior. Fix the root cause.
+
+### 9.2 Writing Clean, Race-Free, Reproducible Go Tests
+
+Follow Go community testing idioms enforced by `thelper` and `usetesting` in [`.golangci.yml`](../.golangci.yml):
+
+- **Table-Driven Subtests (`t.Run`):** Cover happy paths, boundary limits, and negative/authorization/error cases cleanly using named test cases.
+- **Parallel & Deterministic:** Call `t.Parallel()` on independent tests; inject deterministic clocks and `prng.NewDeterministic(...)` rather than calling `time.Sleep` or unseeded `rand`.
+- **Standard Testing Helpers:** Mark helpers with `t.Helper()` (`thelper`), use `t.TempDir()` for temporary SQLite files, `t.Setenv()` for env-var tests, and `t.Cleanup()` for deterministic teardown (`usetesting`).
+- **Prefer Black-Box Tests (`package foo_test`)** for exported library APIs under `libs/` so tests verify the exact public contract callers experience.
+
+```go
+// SPDX-License-Identifier: BSD-3-Clause
+
+package desire_test
+
+import (
+	"testing"
+	"time"
+
+	"github.com/ladrost/princesspink/services/sim-roleplay/internal/domain/desire"
+)
+
+func TestPoolCanStartIntercourse(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(1925, 6, 15, 12, 0, 0, 0, time.UTC)
+
+	tests := []struct {
+		name string
+		pool desire.Pool
+		want bool
+	}{
+		{
+			name: "pre-pubertal child lock always blocks",
+			pool: desire.Pool{Current: 0, Max: 0, UpdatedAtSim: now},
+			want: false,
+		},
+		{
+			name: "post-pubertal satisfied at zero DP blocks unconditionally",
+			pool: desire.Pool{Current: 0, Max: 36, UpdatedAtSim: now},
+			want: false,
+		},
+		{
+			name: "post-pubertal positive DP allows readiness check to proceed",
+			pool: desire.Pool{Current: 12, Max: 36, UpdatedAtSim: now},
+			want: true,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			got := tc.pool.CanStartIntercourse()
+			if got != tc.want {
+				t.Fatalf("CanStartIntercourse() = %v, want %v (pool=%+v)", got, tc.want, tc.pool)
+			}
+		})
+	}
+}
+```
+
+For deterministic simulation cohort tests, place the file behind `//go:build simulation` (with a blank line after the SPDX header):
+
+```go
+// SPDX-License-Identifier: BSD-3-Clause
+
+//go:build simulation
+
+package genetics_test
+
+import "testing"
+
+func TestMendelianABOCohortDistribution(t *testing.T) {
+	t.Parallel()
+	// Run N >= 10_000 births with an explicit fixed seed and assert chi-square
+	// bounds deterministically so `make test-sim` never flakes in CI.
+}
+```
+
+### 9.3 Static Analysis, Linting & Security Gates (`.golangci.yml`, `qodana.yaml`)
+
+Run the complete local CI gate before every pull request:
+
+```bash
+make check                 # fmt-check -> vet -> lint -> test-race -> vuln
+make check SERVICE=<name>  # Fast scoped gate for a single microservice
+make doc                   # Verify rendered `go doc -all -ex` across modules
+make qodana                # JetBrains Qodana Go static analysis (failThreshold: 0)
+make docker-scan           # Trivy scan on built Linux images (HIGH, CRITICAL)
+```
+
+#### What Root [`.golangci.yml`](../.golangci.yml) Enforces
+
+| Category | Enabled Linters | What It Catches |
+| :--- | :--- | :--- |
+| **Compulsory Docs (`ADR-0014`)** | `godoclint`, `godot`, `goheader`, `testableexamples`, `revive`, `staticcheck` (`ST1000`, `ST1020`–`ST1022`), `misspell`, `dupword`, `nolintlint` | Missing SPDX headers, missing `doc.go`/exported comments, broken Go 1.19+ doc links, unverified `Example*` tests, typos, and bare `//nolint` directives. |
+| **Correctness & Idioms** | `errcheck`, `errname`, `errorlint`, `govet` (`enable-all` minus `fieldalignment`), `ineffassign`, `staticcheck` (`all`), `unused` | Discarded errors, improper `%w`/`errors.Is` usage, shadowed variables, lock copying, dead code. |
+| **Concurrency & Resources** | `bodyclose`, `containedctx`, `noctx`, `rowserrcheck`, `sqlclosecheck` | Leaked HTTP bodies, `context.Context` stored in structs, context-less HTTP calls, unclosed SQL rows/statements. |
+| **Security & Shared Libs** | `gosec`, `sloglint` (`no-global`, `context`), `spancheck`, `promlinter`, `protogetter` | Security anti-patterns, non-context/global `slog`, unended OTel spans, bad Prometheus metric names, unsafe direct Protobuf field reads. |
+| **Testing Hygiene** | `thelper`, `usetesting` | Missing `t.Helper()`, hand-rolled temp dirs/env overrides instead of `t.TempDir()` / `t.Setenv()`. |
+
+#### JetBrains Qodana ([`qodana.yaml`](../qodana.yaml))
+
+Qodana (`jetbrains/qodana-go`, `qodana.recommended`, `failThreshold: 0`) complements `golangci-lint` with deep cross-file IDE dataflow, nil-dereference, unused-symbol, concurrency, and explicit Go doc inspections (`GoExportedElementShouldHaveComment`, `GoCommentStart`, `GoCommentLeadingSpace`), excluding `libs/proto/gen`, `bin`, and `.coverage`. Fix reported warnings at the root cause—never silence them with bare `//noinspection`.
+
+### 9.4 Debugging & Performance Profiling (`pprof`, `trace`, Delve, `benchstat`)
+
+Go's built-in diagnostic tools eliminate guesswork during performance tuning and bug investigation:
+
+1. **Interactive Debugging (`Delve` / GoLand):** Run your target microservice directly on Linux against Docker Compose PostgreSQL 18+ and NATS with GoLand's debugger or `dlv debug ./cmd/<svc> -- serve`.
+2. **CPU, Heap, Goroutine & Mutex Profiling (`pprof`):**
+   - Benchmark-driven profiling (preferred during development):
+     ```bash
+     cd services/sim-sperm-race
+     go test -bench=BenchmarkEvaluateCohort -benchmem \
+       -cpuprofile=/tmp/cpu.prof -memprofile=/tmp/mem.prof ./...
+     go tool pprof -http=:6061 /tmp/cpu.prof
+     go tool pprof -alloc_space -http=:6062 /tmp/mem.prof
+     ```
+   - Compare before/after optimizations statistically with `benchstat` (`go install golang.org/x/perf/cmd/benchstat@latest`) using `-count=10`.
+   - **Security Rule:** If `net/http/pprof` is wired for diagnostics, bind it strictly to internal admin port `:9090` (disabled by default in `prod` via `libs/config`, **never** exposed through public ingress).
+3. **Concurrency & Scheduler Tracing (`go tool trace`):**
+   ```bash
+   go test -trace=/tmp/trace.out -run=TestFanOutConcurrency ./internal/aggregator/...
+   go tool trace /tmp/trace.out
+   ```
+   Use `go tool trace` to spot lock contention, goroutine scheduling delays, or GC pauses in `sheet-aggregator` fan-out and gamete batch builders.
+4. **Race & Deadlock Investigation:** Run `make test-race SERVICE=<svc>` (or `go test -race -count=10 ./...` to catch rare timing bugs). Never ignore a race detector warning—even a "benign" data race is undefined behavior in Go's memory model.
+
+---
+
+## 10. Open-Source Collaboration, CI/CD & Independent Releases
+
+### 10.1 Contract-First Development & Pull Request Workflow
+
+Every non-trivial feature or bug fix follows a predictable open-source lifecycle (detailed in [`CONTRIBUTING.md`](../CONTRIBUTING.md)):
+
+1. **Discuss Early:** Search open issues/PRs first. Open a GitHub Issue for new features, biological model changes, or breaking proposals; author an ADR under `docs/architecture/ADR-XXXX-<kebab-title>.md` for significant architectural changes.
+2. **Design Contracts & Schemas First:** Update OpenAPI (`docs/api/openapi/`), WebSocket registry (`docs/api/websockets/`), Protobuf (`libs/proto/`), or SQL schema specs (`docs/domain/data-models.md`) before writing handlers.
+3. **Implement Minimal, Focused Commits:** Create a focused branch (`<issue-number>-<short-description>`), write clean Go code + compulsory docs (`ADR-0014`) + proportional tests (reproducer first for bugs; fixed-seed `//go:build simulation` for biological models; Testcontainers for DB/NATS), and keep unrelated refactors in separate PRs.
+4. **Validate Locally With CI Parity:** Run `make check`, `make doc`, plus applicable `make test-sim`, `make test-integration`, `make proto-lint`, `make proto-breaking`, `make qodana`, and `make docker-scan`.
+5. **Review Constructively:** Follow [`CODE_OF_CONDUCT.md`](../CODE_OF_CONDUCT.md) (Contributor Covenant v2.0). Critique the code, explain *why*, distinguish blocking correctness/security/policy findings from optional `nit:` suggestions, and update docs atomically with code.
+
+### 10.2 Working Effectively With AI Coding Assistants
+
+AI coding tools (such as JetBrains Junie or GitHub Copilot) are welcome open-source productivity multipliers when used responsibly ([`CONTRIBUTING.md`](../CONTRIBUTING.md#ai-assisted-contributions), [`AGENTS.md`](../AGENTS.md)):
+
+- Always point the assistant to [`AGENTS.md`](../AGENTS.md), this Developer Guide, and the specific ADRs governing the task.
+- Review **every single line** of generated code, SQL, tests, and comments yourself—watch carefully for subtle violations such as hardcoded biological magic numbers, bare `//nolint` directives, syntax-narrating comment bloat, missing `REPLAY_IMMUTABLE` or `0 DP` guards, direct `google/uuid` usage, or cross-schema coupling.
+- Execute the real `Makefile` verification commands (`make check`, `make doc`, `make test-sim`, `make test-integration`) locally on Linux before opening a PR; the human author remains fully accountable for code quality, security, and BSD-3-Clause license compliance.
+
+### 10.3 GitHub Actions CI/CD Parity & Independent SemVer Releases
+
+GitHub Actions workflows under `.github/workflows/` ([`ADR-0009`](architecture/ADR-0009-github-actions-ci-cd.md), [`ADR-0023`](architecture/ADR-0023-linux-binaries-only-for-dev-test-and-prod.md)) run **strictly on Linux (`ubuntu-latest`)** and invoke the exact same root `Makefile` targets you run locally:
+
+- **`ci.yml` (PR & `main`):** Change-aware module matrix (`SERVICE=<svc>` for isolated service edits; full-workspace fan-out whenever `libs/**`, `go.work`, `Makefile`, `.golangci.yml`, `qodana.yaml`, or workflows change), running `make check`, `make doc`, JetBrains Qodana (`qodana.yaml`), `make test-sim`, `make test-integration` (`postgres:18-alpine` + NATS), and `make proto-lint` / `make proto-breaking` + clean-diff verification.
+- **`security.yml` (Weekly & On-Demand):** Full-workspace `govulncheck`, CodeQL for Go, and Trivy re-scans of active Linux ACR images.
+- **`release-service.yml` (Scoped Git Tag `<service>/v<MAJOR.MINOR.PATCH>`):**
+  - Each microservice maintains its own SemVer in `services/<service>/VERSION` and release notes in `services/<service>/CHANGELOG.md`.
+  - **Do NOT create Git tags in feature PRs.** After merge to `main`, maintainers bump `VERSION` / `CHANGELOG.md` and run:
+    ```bash
+    make versions                        # Inspect all service versions
+    make tag SERVICE=user-admin          # Creates annotated tag `user-admin/v0.1.0`
+    git push upstream user-admin/v0.1.0  # Triggers release-service.yml
+    ```
+  - `release-service.yml` verifies tag == `VERSION`, runs `make check SERVICE=<svc>`, builds and pushes a Linux multi-arch (`linux/amd64,linux/arm64`) `distroless/static` image to private ACR via **keyless Azure OIDC**, gates on **Trivy** (`HIGH,CRITICAL`), attaches an SBOM/attestation, and promotes via GitOps (`dev` → `staging` → `prod`). Zero Windows or macOS binaries are ever published.
+
+### 10.4 Pre-PR Developer Definition of Done Checklist
+
+Before marking any pull request ready for review, verify every applicable item:
+
+- [ ] **Content & Safety Policy:** Strictly zero violence, zero gore, zero nudity, zero explicit prose, head-and-shoulders-only portraits (zero breast attributes in `portrait-renderer`), and child-safety `PRE_PUBERTAL` locks intact.
+- [ ] **Go 1.27+ & Linux-Only Binaries (`ADR-0011`, `ADR-0023`):** Pure-Go `CGO_ENABLED=0` targeting `GOOS=linux` (`linux/amd64`, `linux/arm64`) only; zero Windows/macOS builds, CI runners, or `*_windows.go`/`*_darwin.go` shims; `go.work` synchronized (`make work-use && make work-sync`).
+- [ ] **Compulsory Documentation (`ADR-0014`):** `SPDX-License-Identifier: BSD-3-Clause` header on every authored Go file, `doc.go` for packages, complete-sentence Go doc comments on all exported symbols, runnable `Example*` tests for `libs/`, updated module/service `README.md` and `CHANGELOG.md`, `COMMENTS`-linted `.proto` / OpenAPI / SQL docs, high-signal "why" comments only, zero commented-out code or untracked `TODO`s.
+- [ ] **Shared Libraries & Bounded Contexts:** Uses `libs/logging`, `libs/telemetry`, `libs/proto`, `libs/config`, and `libs/uuid` exclusively; zero cross-schema FKs/JOINs or cross-service `internal/` imports; zero PII/secrets in logs, JWTs, metrics, or errors; low-cardinality Prometheus labels only.
+- [ ] **Security, Networking, WebSockets & Eco Modus:** Preserves strict 6-page public allow-list and login wall (`ADR-0013`), 4-role RBAC & `SYSTEM_ADMIN` exclusivity (`ADR-0010`), cloud TLS 1.3 / mTLS fail-fast (`ADR-0012`), `ADR-0022` WebSocket classification (`USER_FACING` paired UI vs. `INTERNAL_DATA_TRANSFER` direct asking-service ownership), and fast `/readyz` + clean `SIGTERM` graceful drain (`ADR-0018`).
+- [ ] **Quality & Verification Gates:** `make check` (or `make check SERVICE=<name>`) and `make doc` pass on Linux; applicable `make test-sim`, `make test-integration`, `make proto-lint`, `make proto-breaking`, `make proto-gen` (committed `libs/proto/gen/go/`), `make qodana`, and `make docker-scan` pass cleanly; zero skipped/weakened tests and zero bare `//nolint`/`//revive:disable`/`//noinspection` directives; no `.local/`, `.env`, `bin/`, or `.coverage/` artifacts committed.
