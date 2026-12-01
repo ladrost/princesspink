@@ -94,6 +94,7 @@ princesspink/
 │   └── workflows/          # CI/CD pipelines (lint, test, security scan, container build & deploy)
 ├── docs/
 │   ├── Concept.md          # Comprehensive technical concept & architecture specification
+│   ├── DEVELOPER_GUIDE.md  # Go 1.27+ software engineering playbook (workspace, libs/*, docs, testing & CI)
 │   ├── ROADMAP.md          # High-level project roadmap, Phase 0 exit gates & issue triage
 │   ├── SETUP.md            # End-to-end 9-stage Setup & Bootstrap guide (local Linux & Azure AKS)
 │   ├── api/                # OpenAPI 3.1.0, WebSocket (ADR-0022) & initial Protobuf API specs (`README.md`)
@@ -176,6 +177,7 @@ PrincessPink is currently in **Phase 0 / Architectural Foundation**. See [`docs/
 
 - **[Technical Concept (`docs/Concept.md`)](docs/Concept.md)** — Full domain model, ER & sequence diagrams, character lifecycle, gamete DNA & SQLite architecture, microservice catalog, chat design, Azure AKS topology, and glossary.
 - **[Domain Data Models & Bounded Contexts (`docs/domain/data-models.md`)](docs/domain/data-models.md)** — Authoritative ≥3NF PostgreSQL 18+ and SQLite physical schemas, anti-over-normalization ledger, strictly acyclic tree/DAG foreign-key graphs, and DDD Bounded Context boundaries per microservice.
+- **[Developer Guide (`docs/DEVELOPER_GUIDE.md`)](docs/DEVELOPER_GUIDE.md)** — Hands-on Go 1.27+ & open-source engineering playbook covering the Linux-only workflow ([ADR-0023](docs/architecture/ADR-0023-linux-binaries-only-for-dev-test-and-prod.md)), `go.work` & microservice scaffolding, compulsory documentation ([ADR-0014](docs/architecture/ADR-0014-compulsory-go-and-open-source-source-code-documentation.md)), mandatory `libs/*` libraries, PostgreSQL 18+/SQLite/deterministic simulation patterns, security & WebSocket contracts ([ADR-0022](docs/architecture/ADR-0022-websocket-website-ui-counterparts-and-internal-data-transfer.md)), testing/linting/profiling, and independent releases.
 - **[Project Roadmap (`docs/ROADMAP.md`)](docs/ROADMAP.md)** — High-level project roadmap (Phases 0–5), Phase 0 → Phase 1 transition criteria, phase exit gates, and GitHub issue triage.
 - **[System Setup & Bootstrap Guide (`docs/SETUP.md`)](docs/SETUP.md)** — End-to-end 9-stage (Stages 0–8) idempotent setup blueprint for local Linux dev/test (`make dev-up`, `make setup-local`, `make setup-verify`) and Azure AKS cloud deployments ([ADR-0017](docs/architecture/ADR-0017-system-setup-and-bootstrap-process.md)).
 - **[API Specifications (`docs/api/README.md`)](docs/api/README.md)** — Contract-first API governance, strict 6-page public vs. login-wall OpenAPI 3.1.0 (`edge-auth-groups-v1.yaml`), `ADR-0022` WebSocket classification & frame registry (`websocket-contracts-v1.md`), and Phase 1 Protobuf blueprints (`common/v1`, `useradmin/v1`).
