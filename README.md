@@ -70,6 +70,7 @@ PrincessPink enforces a strict, non-negotiable **zero-violence, zero-nudity** po
 | Layer | Technology / Approach |
 | :--- | :--- |
 | **Language & Workspace** | Go 1.27+ as sole programming language (`go.work` multi-module workspace, `toolchain go1.27.4`, independent semantic versioning per service; [ADR-0011](docs/architecture/ADR-0011-go-as-sole-programming-language.md)) |
+| **Target OS & Binaries (Dev, Test & Prod)** | **Linux binaries only** (`GOOS=linux`, `CGO_ENABLED=0`, `linux/amd64` and `linux/arm64` static ELF binaries & Linux `distroless/static` containers; **Windows and macOS binaries are neither published, tested, nor used**; [ADR-0023](docs/architecture/ADR-0023-linux-binaries-only-for-dev-test-and-prod.md)). End-users enjoy PrincessPink purely in any modern web browser on any OS ([ADR-0022](docs/architecture/ADR-0022-websocket-website-ui-counterparts-and-internal-data-transfer.md)). |
 | **Frontend Microservices** | Go + **Gin** HTTP framework (`frontend-gateway`, `frontend-website`, `frontend-science`, `frontend-sheets`, `frontend-gm`, `frontend-chat`, `portrait-renderer`, plus strictly private `frontend-sysadmin` in `snet-sysadmin`) with server-rendered HTML/HTMX, pure-Go SVG charts/portraits, and authenticated browser-facing WebSockets (`wss://`) strictly paired 1:1 with a website/UI counterpart so every user enjoys PrincessPink purely in their browser ([ADR-0022](docs/architecture/ADR-0022-websocket-website-ui-counterparts-and-internal-data-transfer.md)) |
 | **Static Website & 6-Page Public Surface** | Built-in pure-Go `frontend-gateway` + `frontend-website` + `website-service` (`website.*` in PostgreSQL 18+, [ADR-0013](docs/architecture/ADR-0013-static-website-service-and-public-results-presentation.md)) exposing **strictly 6 public webpages** (Landing Page, Imprint, Privacy Policy, Sign In, SignUp, Password Reset — zero public WebSockets), locking every other microservice webpage (including `/science/*`) behind a default-deny login wall + RBAC roles, enabling MFA-verified `SYSTEM_ADMIN` editing/versioning, and natively rendering authenticated role-gated service results with zero third-party CMS (no Ghost, WordPress, or Drupal) |
 | **Internal Communication** | **gRPC / Protocol Buffers** (`libs/proto`, [ADR-0005](docs/architecture/ADR-0005-shared-grpc-protobuf-contracts.md)) over mandatory **mTLS (TLS 1.3)** for synchronous RPC & parallel attribute fan-out; encrypted **NATS JetStream** (TLS 1.3 / mTLS) or Azure Service Bus (Private Endpoint) for simulation ticks, lifecycle events, and chat pub/sub; any non-user-facing internal data-transfer WebSockets require **no** website counterpart and are handled directly by the asking microservice over private-subnet mTLS ([ADR-0022](docs/architecture/ADR-0022-websocket-website-ui-counterparts-and-internal-data-transfer.md)) — **all cloud communication happens encrypted** ([ADR-0012](docs/architecture/ADR-0012-private-subnet-isolation-and-encrypted-cloud-communication.md)) |
@@ -118,9 +119,12 @@ princesspink/
 
 ### Prerequisites
 
+> **Linux Binaries Only (Dev, Test & Prod — [ADR-0023](docs/architecture/ADR-0023-linux-binaries-only-for-dev-test-and-prod.md)):** PrincessPink builds, tests, publishes, and runs **Linux binaries (`linux/amd64` and `linux/arm64`) exclusively** across Development, Testing, and Production. **Windows and macOS binaries are neither published, tested, nor used.** Contributors on Windows or macOS workstations must work inside a **Linux execution environment** (Linux Dev Container / Docker Linux container, Linux VM, or Windows **WSL2** running Linux). End-users do not install binaries and access PrincessPink purely via any modern web browser.
+
+- **Linux execution environment** (`linux/amd64` or `linux/arm64` — native Linux, Linux Dev Container / Docker container, Linux VM, or Windows WSL2 running Linux; [ADR-0023](docs/architecture/ADR-0023-linux-binaries-only-for-dev-test-and-prod.md))
 - [Go](https://go.dev/) 1.27+ (`toolchain go1.27.4` in `go.work`)
 - [Git](https://git-scm.com/)
-- GNU `make`
+- GNU `make` & Bash
 - *(Optional / for upcoming service builds and local stacks)* [Docker](https://www.docker.com/) (with Compose), [PostgreSQL](https://www.postgresql.org/) 18+ (see [ADR-0001](docs/architecture/ADR-0001-minimum-postgresql-version.md)), `kubectl`, and [Trivy](https://trivy.dev/)
 
 ### Clone the Repository
@@ -196,6 +200,7 @@ PrincessPink is currently in **Phase 0 / Architectural Foundation**. See [`docs/
   - [ADR-0020: Character Desire Points (AD&D-Style Pool, Satiety & Scientifically Grounded Recovery)](docs/architecture/ADR-0020-character-desire-points-and-biological-recovery.md)
   - [ADR-0021: Female Breast Size (Visible Appearance Attribute, Lifespan & Pregnancy Dynamics, Mastalgia, Male Desire Coupling & Breast-Cancer Mortality)](docs/architecture/ADR-0021-female-breast-size-clinical-appearance-pregnancy-desire-and-mortality.md)
   - [ADR-0022: WebSocket Classification — Mandatory Website/UI Counterparts for User-Facing WebSockets & Direct Microservice Handling for Internal Data-Transfer WebSockets](docs/architecture/ADR-0022-websocket-website-ui-counterparts-and-internal-data-transfer.md)
+  - [ADR-0023: Linux-Only Binaries Policy for Development, Testing, and Production](docs/architecture/ADR-0023-linux-binaries-only-for-dev-test-and-prod.md)
 - **[Operational Runbooks (`docs/runbooks/`)](docs/runbooks/)** — Deployment, backup, and incident response runbooks (planned).
 
 ---

@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Date:** 2026-11-22
 - **Deciders:** PrincessPink Architecture
-- **Related Documents:** [`docs/Concept.md`](../Concept.md), [`docs/SETUP.md`](../SETUP.md), [`README.md`](../../README.md), [`Makefile`](../../Makefile), [`go.work`](../../go.work), [`.golangci.yml`](../../.golangci.yml), [`qodana.yaml`](../../qodana.yaml), [`ADR-0005`](ADR-0005-shared-grpc-protobuf-contracts.md), [`ADR-0006`](ADR-0006-shared-configuration-library.md), [`ADR-0009`](ADR-0009-github-actions-ci-cd.md), [`ADR-0014`](ADR-0014-compulsory-go-and-open-source-source-code-documentation.md), [`ADR-0017`](ADR-0017-system-setup-and-bootstrap-process.md)
+- **Related Documents:** [`docs/Concept.md`](../Concept.md), [`docs/SETUP.md`](../SETUP.md), [`README.md`](../../README.md), [`Makefile`](../../Makefile), [`go.work`](../../go.work), [`.golangci.yml`](../../.golangci.yml), [`qodana.yaml`](../../qodana.yaml), [`ADR-0005`](ADR-0005-shared-grpc-protobuf-contracts.md), [`ADR-0006`](ADR-0006-shared-configuration-library.md), [`ADR-0009`](ADR-0009-github-actions-ci-cd.md), [`ADR-0014`](ADR-0014-compulsory-go-and-open-source-source-code-documentation.md), [`ADR-0017`](ADR-0017-system-setup-and-bootstrap-process.md), [`ADR-0023`](ADR-0023-linux-binaries-only-for-dev-test-and-prod.md)
 
 ---
 
@@ -27,6 +27,7 @@ PrincessPink adopts a single root **GNU `Makefile`** as the canonical developer 
 
 - **Automatic Module Discovery:** The `Makefile` dynamically discovers all Go modules under `libs/*/go.mod` (`LIBS_MODULES`) and `services/*/go.mod` (`SERVICE_MODULES`), gracefully handling the Phase 0 state when no modules exist yet.
 - **Optional Scoping via `SERVICE=<name>`:** Every build, test, lint, version, and container target runs across the full workspace by default, or narrows to a single microservice when `SERVICE=<service-name>` is supplied (e.g., `make test-race SERVICE=user-admin`, `make build SERVICE=sim-gamete-surface`).
+- **Strict Linux-Binaries-Only Enforcement ([ADR-0023](ADR-0023-linux-binaries-only-for-dev-test-and-prod.md)):** Pins `GOOS := linux` (never auto-detecting Windows or macOS from the host) with parse-time guards failing fast if `GOOS != linux` or if `PLATFORMS` includes any non-`linux/*` entry, and enforces a `require-linux-host` check (`uname -s == Linux`) on all test and benchmark targets so Windows and macOS binaries are never built, tested, published, or used in Dev, Test, or Prod.
 - **Strict Shell Execution:** Uses `SHELL := /usr/bin/env bash` with `.SHELLFLAGS := -euo pipefail -c` so subshell errors and unset variables fail immediately rather than silently continuing.
 - **Self-Documenting CLI:** Defaults to `make help`, parsing `##@` section headers and `##` target descriptions to display usage and concrete examples.
 
@@ -35,8 +36,8 @@ PrincessPink adopts a single root **GNU `Makefile`** as the canonical developer 
 | Category | Targets | Purpose |
 | :--- | :--- | :--- |
 | **Workspace & Dependencies** | `work-use`, `work-sync`, `deps`, `tidy` | Synchronize `go.work`, download/verify module checksums, and tidy `go.mod` files. |
-| **Build** | `build`, `build-linux` | Compile binaries into `bin/` with `-trimpath`, `CGO_ENABLED=0`, and `-ldflags` embedding `Version` (from `services/<svc>/VERSION`), `Commit`, and `BuildDate`. |
-| **Testing** | `test`, `test-race`, `test-cover`, `test-sim`, `test-integration`, `bench` | Execute unit tests, race detection (`-race -count=1`), atomic coverage HTML reports, fixed-seed simulation cohorts (`-tags=simulation`), Testcontainers integration suites (`-tags=integration`), and benchmarks. |
+| **Build** | `build`, `build-linux` | Compile static **Linux** binaries (`GOOS := linux`, `CGO_ENABLED=0`, `-trimpath`, rejecting non-Linux `GOOS` per [ADR-0023](ADR-0023-linux-binaries-only-for-dev-test-and-prod.md)) into `bin/` with `-ldflags` embedding `Version` (from `services/<svc>/VERSION`), `Commit`, and `BuildDate`. |
+| **Testing** | `test`, `test-race`, `test-cover`, `test-sim`, `test-integration`, `bench` | Execute **Linux** unit tests, race detection (`-race -count=1`), atomic coverage HTML reports, fixed-seed simulation cohorts (`-tags=simulation`), Testcontainers integration suites (`-tags=integration`), and benchmarks (guarded by `require-linux-host` per [ADR-0023](ADR-0023-linux-binaries-only-for-dev-test-and-prod.md)). |
 | **Code Quality & Security** | `fmt`, `fmt-check`, `vet`, `lint`, `doc`, `qodana`, `vuln`, `check` | Format with `gofmt -s`, run `go vet`, `golangci-lint` (using root [`.golangci.yml`](../../.golangci.yml) enforcing [ADR-0014](ADR-0014-compulsory-go-and-open-source-source-code-documentation.md)), render `go doc -all -ex`, run JetBrains Qodana ([`qodana.yaml`](../../qodana.yaml)), run `govulncheck`, and aggregate core gates into `make check`. |
 | **Contracts & Generation** | `generate`, `proto-lint`, `proto-breaking`, `proto-gen` | Run `go generate` and `buf` Protobuf lint, breaking-change detection against `main`, and Go code generation ([ADR-0005](ADR-0005-shared-grpc-protobuf-contracts.md)). |
 | **Independent Versioning** | `versions`, `tag` | Display all services and their `VERSION` files; create annotated scoped Git tags (`<service>/v<VERSION>`) per Concept §3.5. |
@@ -53,7 +54,7 @@ GitHub Actions workflows ([ADR-0009](ADR-0009-github-actions-ci-cd.md)) invoke t
 
 | Option | Description | Evaluation |
 | :--- | :--- | :--- |
-| **1. Root GNU `Makefile`** | Standard, pre-installed POSIX/GNU `make` coordinating all `libs/` and `services/` modules with `SERVICE=` scoping. | **Selected.** Ubiquitous on Linux, macOS, and GitHub Actions runners with zero extra bootstrap tool required; simple, transparent, and already established in the repository. |
+| **1. Root GNU `Makefile`** | Standard, pre-installed POSIX/GNU `make` coordinating all `libs/` and `services/` modules with `SERVICE=` scoping. | **Selected.** Ubiquitous on Linux workstations, Linux Dev Containers / WSL2, and Linux GitHub Actions runners (`ubuntu-latest`) with zero extra bootstrap tool required; simple, transparent, and already established in the repository. |
 | **2. `Taskfile` (`go-task`) or `just`** | Modern YAML or custom-DSL task runners. | **Rejected.** Requires every contributor and CI image to install an additional non-standard task runner before running basic repository commands. |
 | **3. Bazel / Buck2** | Hermetic polyglot build system with remote caching. | **Rejected.** Heavy configuration overhead (`BUILD.bazel` maintenance) disproportionate for a pure-Go workspace where `go.work` and Go's built-in build cache are already fast. |
 | **4. Per-Service Independent Makefiles / Shell Scripts** | Maintain separate scripts inside each `services/<svc>/` directory. | **Rejected.** Leads to drift across 25+ microservices whenever compiler flags (`-trimpath`, `-ldflags`), linters, or security scans are updated. |
@@ -79,6 +80,6 @@ GitHub Actions workflows ([ADR-0009](ADR-0009-github-actions-ci-cd.md)) invoke t
 - Fast inner-loop development via `SERVICE=<name>` scoping.
 
 ### Trade-offs & Operational Notes
-- **GNU `make` & Bash Requirement:** Targets rely on Bash (`-euo pipefail`) and standard GNU utilities; Windows contributors should use WSL2 or Dev Containers.
+- **Linux Execution Environment, GNU `make` & Bash Requirement ([ADR-0023](ADR-0023-linux-binaries-only-for-dev-test-and-prod.md)):** Targets enforce Linux binaries only (`GOOS := linux`, `require-linux-host`) and rely on Bash (`-euo pipefail`) and standard GNU utilities; Windows and macOS binaries are neither built, tested, published, nor used. Contributors on Windows or macOS workstations must work inside a Linux environment (Linux Dev Container / Docker Linux container, Linux VM, or Windows WSL2 running Linux).
 - **Sequential Loop Performance at Scale:** Iterating sequentially over `ALL_MODULES` is simple and clear for Phase 1–3; if workspace size grows significantly, GitHub Actions CI ([ADR-0009](ADR-0009-github-actions-ci-cd.md)) parallelizes per-module jobs using `SERVICE=<name>` while local `Makefile` remains simple and predictable.
 - **SQLite Pure-Go Driver Alignment:** Because `build-linux` defaults to `CGO_ENABLED=0` for `distroless/static` images, simulation microservices using SQLite should prefer pure-Go SQLite drivers (e.g., `modernc.org/sqlite`) or explicitly override `CGO_ENABLED=1` only if a service genuinely requires CGo.

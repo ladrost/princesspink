@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Date:** 2026-11-22
 - **Deciders:** PrincessPink Architecture
-- **Related Documents:** [`docs/Concept.md`](../Concept.md), [`README.md`](../../README.md), [`Makefile`](../../Makefile), [`.golangci.yml`](../../.golangci.yml), [`qodana.yaml`](../../qodana.yaml), [`ADR-0001`](ADR-0001-minimum-postgresql-version.md), [`ADR-0005`](ADR-0005-shared-grpc-protobuf-contracts.md), [`ADR-0008`](ADR-0008-multi-module-makefile-build-automation.md), [`ADR-0014`](ADR-0014-compulsory-go-and-open-source-source-code-documentation.md)
+- **Related Documents:** [`docs/Concept.md`](../Concept.md), [`README.md`](../../README.md), [`Makefile`](../../Makefile), [`.golangci.yml`](../../.golangci.yml), [`qodana.yaml`](../../qodana.yaml), [`ADR-0001`](ADR-0001-minimum-postgresql-version.md), [`ADR-0005`](ADR-0005-shared-grpc-protobuf-contracts.md), [`ADR-0008`](ADR-0008-multi-module-makefile-build-automation.md), [`ADR-0014`](ADR-0014-compulsory-go-and-open-source-source-code-documentation.md), [`ADR-0023`](ADR-0023-linux-binaries-only-for-dev-test-and-prod.md)
 
 ---
 
@@ -17,7 +17,7 @@ We need a clear, secure, and maintainable **GitHub Actions CI/CD architecture** 
 
 1. Enforces PrincessPink's full quality and security gates (`fmt-check`, `vet`, `golangci-lint`, `-race` tests, fixed-seed simulation tests, `buf` contract checks, `govulncheck`, PostgreSQL 18+ integration tests, and Trivy image scans).
 2. Runs fast, change-aware pipelines on pull requests while validating the entire workspace whenever shared `libs/` contracts or workspace tooling change.
-3. Publishes independently versioned multi-arch (`linux/amd64,linux/arm64`) `distroless/static` container images to ACR using keyless OIDC authentication and drives GitOps/Helm promotion to AKS (`dev` → `staging` → `prod`).
+3. Runs exclusively on **Linux GitHub Actions runners (`ubuntu-latest`)** and publishes **Linux-only** independently versioned multi-arch (`linux/amd64,linux/arm64`) `distroless/static` container images to ACR using keyless OIDC authentication—never building, testing, or publishing Windows or macOS binaries ([ADR-0023](ADR-0023-linux-binaries-only-for-dev-test-and-prod.md))—and drives GitOps/Helm promotion to Linux AKS (`dev` → `staging` → `prod`).
 
 ---
 
@@ -29,9 +29,9 @@ PrincessPink implements a modular **GitHub Actions** pipeline suite under `.gith
 
 | Workflow File | Trigger | Responsibilities |
 | :--- | :--- | :--- |
-| **`ci.yml`** | `pull_request`, `push` to `main` | Change detection (`libs/` vs. affected `services/`), Go quality gate (`fmt-check`, `vet`, `lint`, `test-race`, `vuln`), deterministic simulation tests (`test-sim`), Protobuf `buf lint` + `buf breaking` + clean-diff verification, and Testcontainers integration tests (`test-integration` with **PostgreSQL 18+** & NATS). |
-| **`release-service.yml`** | Scoped Git tags `<service>/v*.*.*` | Validates that the tag matches `services/<service>/VERSION`, runs full `make check SERVICE=<service>`, builds and pushes a multi-arch (`linux/amd64,linux/arm64`) hardened `distroless/static` image to ACR (`princesspink.azurecr.io/<service>:<version>`), scans with **Trivy** (`--severity HIGH,CRITICAL --exit-code 1`), generates an SBOM/attestation, and triggers GitOps/Helm deployment (`dev` → `staging` → `prod`). |
-| **`security.yml`** | Weekly schedule (`cron`) + `workflow_dispatch` | Full-workspace `govulncheck` across all `libs/` and `services/` modules, CodeQL static analysis for Go, and container vulnerability re-scans of active ACR images so newly disclosed CVEs are caught even between code changes. |
+| **`ci.yml`** | `pull_request`, `push` to `main` | Runs strictly on **Linux (`ubuntu-latest`)** ([ADR-0023](ADR-0023-linux-binaries-only-for-dev-test-and-prod.md)): change detection (`libs/` vs. affected `services/`), Go quality gate (`fmt-check`, `vet`, `lint`, `test-race`, `vuln`), JetBrains Qodana (`qodana.yaml`), deterministic simulation tests (`test-sim`), Protobuf `buf lint` + `buf breaking` + clean-diff verification, and Testcontainers integration tests (`test-integration` with **PostgreSQL 18+** & NATS). Zero `windows-latest` or `macos-latest` jobs. |
+| **`release-service.yml`** | Scoped Git tags `<service>/v*.*.*` | Runs strictly on **Linux (`ubuntu-latest`)**: validates that the tag matches `services/<service>/VERSION`, runs full `make check SERVICE=<service>`, builds and pushes a **Linux-only** multi-arch (`linux/amd64,linux/arm64`) hardened `distroless/static` image to ACR (`princesspink.azurecr.io/<service>:<version>` — **zero Windows or macOS binaries or GitHub Release archives published**, per [ADR-0023](ADR-0023-linux-binaries-only-for-dev-test-and-prod.md)), scans with **Trivy** (`--severity HIGH,CRITICAL --exit-code 1`), generates an SBOM/attestation, and triggers GitOps/Helm deployment (`dev` → `staging` → `prod`). |
+| **`security.yml`** | Weekly schedule (`cron`) + `workflow_dispatch` | Runs strictly on **Linux (`ubuntu-latest`)**: full-workspace `govulncheck` across all `libs/` and `services/` modules, CodeQL static analysis for Go, and container vulnerability re-scans of active Linux ACR images so newly disclosed CVEs are caught even between code changes. |
 
 ### 2. Change-Aware Matrix Execution in `ci.yml`
 
@@ -54,6 +54,7 @@ flowchart LR
     Push --> Deploy["GitOps / Helm Promotion\ndev -> staging -> prod (AKS)"]
 ```
 
+- **Strict Linux-Only Runners & Release Artifacts ([ADR-0023](ADR-0023-linux-binaries-only-for-dev-test-and-prod.md)):** Every workflow job executes strictly on `ubuntu-latest` (Linux) with `GOOS=linux`; `windows-latest` and `macos-latest` runners, Windows/macOS test matrices, and Windows/macOS binary release downloads are strictly omitted across Test and Prod.
 - **Keyless Azure Authentication (OIDC):** Release and deployment workflows authenticate to Microsoft Azure (ACR & AKS) exclusively via **GitHub OIDC + Azure Workload Identity Federation**—zero long-lived Azure service principal secrets stored in GitHub Secrets.
 - **Least-Privilege Permissions & Supply-Chain Hardening:**
   - Every workflow declares explicit top-level `permissions: contents: read` and elevates permissions (`id-token: write`, `security-events: write`, `packages: write`) only on the specific job that needs them.

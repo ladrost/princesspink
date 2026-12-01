@@ -62,7 +62,7 @@ PrincessPink is currently in **Phase 0 (Architectural Foundation)**, transitioni
 - **[`docs/ROADMAP.md`](docs/ROADMAP.md)** — High-level project roadmap, Phase 0 → Phase 1 transition criteria, and GitHub issue triage.
 - **[`docs/SETUP.md`](docs/SETUP.md)** — End-to-end 9-stage Setup & Bootstrap guide for local Linux dev/test and Azure AKS clouds ([ADR-0017](docs/architecture/ADR-0017-system-setup-and-bootstrap-process.md)).
 - **[`docs/Concept.md`](docs/Concept.md)** — Domain model, character lifecycle, genetics/simulation rules, microservice catalog, persistence strategy, and AKS deployment design.
-- **[`docs/architecture/`](docs/architecture/)** — Architecture Decision Records ([ADR-0001](docs/architecture/ADR-0001-minimum-postgresql-version.md) through [ADR-0022](docs/architecture/ADR-0022-websocket-website-ui-counterparts-and-internal-data-transfer.md), including [ADR-0016](docs/architecture/ADR-0016-technical-system-administration.md) Private Technical System Administration, [ADR-0019](docs/architecture/ADR-0019-player-experience-and-add-class-level-system.md) Player Experience & AD&D-Inspired Class Level System, [ADR-0020](docs/architecture/ADR-0020-character-desire-points-and-biological-recovery.md) Character Desire Points & Biological Recovery, [ADR-0021](docs/architecture/ADR-0021-female-breast-size-clinical-appearance-pregnancy-desire-and-mortality.md) Female Breast Size Clinical Visible Appearance, Pregnancy/Mastalgia, Male Desire Coupling & Breast-Cancer Mortality, and [ADR-0022](docs/architecture/ADR-0022-websocket-website-ui-counterparts-and-internal-data-transfer.md) WebSocket Classification — Website/UI Counterparts for User-Facing WebSockets & Direct Microservice Handling for Internal Data-Transfer WebSockets).
+- **[`docs/architecture/`](docs/architecture/)** — Architecture Decision Records ([ADR-0001](docs/architecture/ADR-0001-minimum-postgresql-version.md) through [ADR-0023](docs/architecture/ADR-0023-linux-binaries-only-for-dev-test-and-prod.md), including [ADR-0016](docs/architecture/ADR-0016-technical-system-administration.md) Private Technical System Administration, [ADR-0019](docs/architecture/ADR-0019-player-experience-and-add-class-level-system.md) Player Experience & AD&D-Inspired Class Level System, [ADR-0020](docs/architecture/ADR-0020-character-desire-points-and-biological-recovery.md) Character Desire Points & Biological Recovery, [ADR-0021](docs/architecture/ADR-0021-female-breast-size-clinical-appearance-pregnancy-desire-and-mortality.md) Female Breast Size Clinical Visible Appearance, Pregnancy/Mastalgia, Male Desire Coupling & Breast-Cancer Mortality, [ADR-0022](docs/architecture/ADR-0022-websocket-website-ui-counterparts-and-internal-data-transfer.md) WebSocket Classification — Website/UI Counterparts for User-Facing WebSockets & Direct Microservice Handling for Internal Data-Transfer WebSockets, and [ADR-0023](docs/architecture/ADR-0023-linux-binaries-only-for-dev-test-and-prod.md) Linux-Only Binaries Policy for Development, Testing, and Production).
 - **[`AGENTS.md`](AGENTS.md)** — Coding standards, domain invariants, linter policies, and shared library rules (applies to both human contributors and AI coding agents).
 
 ---
@@ -78,7 +78,7 @@ Open a GitHub issue with:
 - A clear, concise title and description of the problem.
 - Minimal steps to reproduce, including expected vs. actual behavior.
 - Affected module/service name and its `VERSION` (or Git commit SHA).
-- Environment details (`go version`, OS/architecture, Docker/PostgreSQL versions if applicable).
+- Environment details (`go version`, Linux distribution/runtime & architecture [`linux/amd64` or `linux/arm64` — native Linux, Linux container, or Windows WSL2; native Windows and macOS binaries are unsupported per [ADR-0023](docs/architecture/ADR-0023-linux-binaries-only-for-dev-test-and-prod.md)], Docker/PostgreSQL versions if applicable).
 - Relevant logs, stack traces, or failing test output—**redacted of any secrets, tokens, or PII**.
 
 ### Reporting Security Vulnerabilities
@@ -110,9 +110,10 @@ Significant architectural decisions—such as introducing a new shared library, 
 
 #### Required
 
+- **Linux Execution Environment (`linux/amd64` or `linux/arm64`) — [ADR-0023](docs/architecture/ADR-0023-linux-binaries-only-for-dev-test-and-prod.md):** PrincessPink builds, tests, publishes, and uses **Linux binaries only** across Development (`Dev`), Testing (`Test`), and Production (`Prod`). **Windows and macOS binaries are neither published, tested, nor used.** Native Linux is the primary contributor environment; contributors on Windows or macOS workstations **must** run builds, tests, and local stacks inside a Linux environment (a **Linux Dev Container / Docker Linux container**, a **Linux VM**, or Windows **WSL2** running Linux).
 - **[Go](https://go.dev/) 1.27+** — Root [`go.work`](go.work) targets `go 1.27` with `toolchain go1.27.4`. Go's toolchain management will automatically honor the declared toolchain version. Per [ADR-0011](docs/architecture/ADR-0011-go-as-sole-programming-language.md), Go is the **sole programming language** for PrincessPink.
 - **[Git](https://git-scm.com/)**
-- **GNU `make` & Bash** — The root [`Makefile`](Makefile) uses `bash` (`-euo pipefail`). Windows contributors should use **WSL2** or a Linux Dev Container ([ADR-0008](docs/architecture/ADR-0008-multi-module-makefile-build-automation.md)).
+- **GNU `make` & Bash** — The root [`Makefile`](Makefile) uses `bash` (`-euo pipefail`), pins `GOOS := linux`, rejects non-Linux `GOOS` and container `PLATFORMS` overrides, and requires a Linux host for tests/benchmarks ([ADR-0008](docs/architecture/ADR-0008-multi-module-makefile-build-automation.md), [ADR-0023](docs/architecture/ADR-0023-linux-binaries-only-for-dev-test-and-prod.md)).
 
 #### Optional (Needed for Phase 1+ Integration, Containers & Extended Static Analysis)
 
@@ -231,7 +232,7 @@ Always use the root [`Makefile`](Makefile) targets so your local validation matc
 | `make test-sim` | Run deterministic fixed-seed simulation cohort tests (`-race -count=1 -tags=simulation`). |
 | `make test-integration` | Run containerized Testcontainers integration tests (`-race -count=1 -tags=integration`). |
 | `make bench` | Run Go benchmarks with allocation metrics (`-bench=. -benchmem`). |
-| `make build` / `make build-linux` | Build binaries into `bin/` (`CGO_ENABLED=0`, `-trimpath`, embedded `-ldflags` version metadata). |
+| `make build` / `make build-linux` | Build static **Linux** binaries into `bin/` (`GOOS := linux`, `CGO_ENABLED=0`, `-trimpath`, embedded `-ldflags` version metadata; rejects Windows/macOS `GOOS` per [ADR-0023](docs/architecture/ADR-0023-linux-binaries-only-for-dev-test-and-prod.md)). |
 | `make proto-lint` / `make proto-breaking` / `make proto-gen` | Validate and generate gRPC/Protobuf code under `libs/proto/` using `buf`. |
 | `make docker-build` / `make docker-scan` | Build versioned service images and scan for `HIGH`/`CRITICAL` CVEs with Trivy. |
 | `make clean` | Remove build binaries (`bin/`) and coverage artifacts (`.coverage/`). |
@@ -240,7 +241,7 @@ Always use the root [`Makefile`](Makefile) targets so your local validation matc
 
 ### Layered Testing Strategy
 
-PrincessPink uses a layered testing model ([`docs/Concept.md`](docs/Concept.md#72-testing-strategy)):
+PrincessPink uses a layered testing model ([`docs/Concept.md`](docs/Concept.md#72-testing-strategy)) executing **strictly Linux binaries** on Linux developer environments and Linux-only GitHub Actions runners (`ubuntu-latest`; Windows and macOS binaries are never built or tested per [ADR-0023](docs/architecture/ADR-0023-linux-binaries-only-for-dev-test-and-prod.md)):
 
 1. **Unit Tests (`make test`, `make test-race`):**
    - Write idiomatic, table-driven Go tests (`t.Run`) covering core logic, biological formulas, validation, RBAC authorization, and negative/edge cases.
@@ -302,7 +303,7 @@ Fix warnings reported by `golangci-lint` (configured in root [`.golangci.yml`](.
 - Define small, focused interfaces **at the consumer side** rather than preemptively in implementation packages.
 - Avoid package-level mutable globals; inject dependencies explicitly through `New...` constructors.
 - Keep `internal/` packages private to their owning module.
-- **Pure-Go Builds (`CGO_ENABLED=0`):** Per [ADR-0011](docs/architecture/ADR-0011-go-as-sole-programming-language.md), avoid dependencies that require CGo (for SQLite, prefer pure-Go `modernc.org/sqlite`) so every service cross-compiles cleanly to static `linux/amd64` and `linux/arm64` binaries for `distroless/static` containers.
+- **Pure-Go & Linux-Only Builds (`GOOS=linux`, `CGO_ENABLED=0`):** Per [ADR-0011](docs/architecture/ADR-0011-go-as-sole-programming-language.md) and [ADR-0023](docs/architecture/ADR-0023-linux-binaries-only-for-dev-test-and-prod.md), avoid dependencies that require CGo (for SQLite, prefer pure-Go `modernc.org/sqlite`) and target **Linux binaries exclusively** (`linux/amd64` and `linux/arm64`) for `distroless/static` containers across Dev, Test, and Prod—never add Windows/macOS build targets, CI runners, release archives, or `*_windows.go`/`*_darwin.go` OS-compatibility code.
 
 ### Source Code Documentation (Compulsory — ADR-0014)
 
@@ -385,7 +386,7 @@ Before marking a PR ready for review, confirm that:
 
 - [ ] The PR links to the relevant GitHub issue(s) or ADR(s) and clearly explains the motivation, approach, and verification performed.
 - [ ] All changes strictly uphold the **zero-violence, zero-nudity** Content & Safety Policy.
-- [ ] `make check` passes cleanly (formatting, `go vet`, `golangci-lint` with root `.golangci.yml`, `-race` unit tests including `Example*` tests, and `govulncheck`).
+- [ ] `make check` passes cleanly on Linux (formatting, `go vet`, `golangci-lint` with root `.golangci.yml`, Linux `-race` unit tests including `Example*` tests, and `govulncheck`) and no Windows/macOS binary builds, runners, or OS-specific shims were introduced ([ADR-0023](docs/architecture/ADR-0023-linux-binaries-only-for-dev-test-and-prod.md)).
 - [ ] Compulsory Go & Open-Source source code documentation ([ADR-0014](docs/architecture/ADR-0014-compulsory-go-and-open-source-source-code-documentation.md)) is complete and accurate (SPDX `BSD-3-Clause` headers, `doc.go` / package comments, Go doc comments on exported symbols, runnable `Example*` tests for `libs/`, module/service `README.md`, `.proto` `COMMENTS`, high-signal "why" comments, and zero commented-out code or untracked `TODO`s).
 - [ ] Additional applicable checks pass (`make doc`, `make test-sim`, `make test-integration`, `make proto-lint`, `make proto-breaking`, `make qodana`, `make docker-scan`).
 - [ ] Regenerated files under `libs/proto/gen/go/` are committed if `.proto` definitions changed.
@@ -400,7 +401,7 @@ Pull requests are reviewed against the following criteria:
 1. **Domain & Policy Alignment:** Adherence to [`docs/Concept.md`](docs/Concept.md), ADRs, biological/RPG domain invariants, and the Content & Safety Policy.
 2. **Go Quality & Maintainability:** Idiomatic Go style, clean API boundaries, proper error wrapping, race-free concurrency, context propagation, and bounded resource usage.
 3. **Compulsory Source Code Documentation ([ADR-0014](docs/architecture/ADR-0014-compulsory-go-and-open-source-source-code-documentation.md)):** Valid SPDX `BSD-3-Clause` file headers, canonical `doc.go` / package docs, complete-sentence Go doc comments on all exported declarations (and non-obvious units/bounds/errors), runnable `Example*` tests for `libs/`, up-to-date module/service `README.md`, `.proto` `COMMENTS` / SQL / OpenAPI descriptions, high-signal "why" comments (free of stale text, commented-out code, untracked `TODO`s, or noisy syntax narration), and zero unjustified `//nolint` / `//noinspection` bypasses.
-4. **Security, Cloud Networking, WebSocket Classification & Privacy:** Parameterized SQL, defense-in-depth RBAC/group ownership enforcement, safe UUID validation (especially for SQLite artifact paths), zero PII/secret leakage in logs/errors/metrics, private per-namespace subnet placement with zero public backend exposure, mandatory end-to-end TLS 1.3 / mTLS for all cloud communication ([ADR-0012](docs/architecture/ADR-0012-private-subnet-isolation-and-encrypted-cloud-communication.md)), strict WebSocket classification ([ADR-0022](docs/architecture/ADR-0022-websocket-website-ui-counterparts-and-internal-data-transfer.md): mandatory paired Go + Gin website/UI counterpart behind the login wall with anti-CSWSH `Origin` validation and zero query-string tokens for all `USER_FACING` WebSockets; zero website wrapper and direct asking-microservice mTLS lifecycle handling for `INTERNAL_DATA_TRANSFER` WebSockets), and pure-Go static container compatibility.
+4. **Security, Cloud Networking, WebSocket Classification & Privacy:** Parameterized SQL, defense-in-depth RBAC/group ownership enforcement, safe UUID validation (especially for SQLite artifact paths), zero PII/secret leakage in logs/errors/metrics, private per-namespace subnet placement with zero public backend exposure, mandatory end-to-end TLS 1.3 / mTLS for all cloud communication ([ADR-0012](docs/architecture/ADR-0012-private-subnet-isolation-and-encrypted-cloud-communication.md)), strict WebSocket classification ([ADR-0022](docs/architecture/ADR-0022-websocket-website-ui-counterparts-and-internal-data-transfer.md): mandatory paired Go + Gin website/UI counterpart behind the login wall with anti-CSWSH `Origin` validation and zero query-string tokens for all `USER_FACING` WebSockets; zero website wrapper and direct asking-microservice mTLS lifecycle handling for `INTERNAL_DATA_TRANSFER` WebSockets), and pure-Go Linux-only static container compatibility ([ADR-0023](docs/architecture/ADR-0023-linux-binaries-only-for-dev-test-and-prod.md)).
 5. **Contract & Observability Hygiene:** Backward-compatible Protobuf evolution, structured `slog` context logging, OpenTelemetry trace propagation, and low-cardinality Prometheus metric labels.
 6. **Testing & Reproducibility:** Meaningful table-driven tests covering negative/edge cases, deterministic fixed-seed simulation tests where applicable, and zero flaky tests.
 

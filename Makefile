@@ -1,5 +1,6 @@
 # PrincessPink — Multi-Module Go Microservices Makefile
-# Aligned with docs/Concept.md, Go workspace (go.work) layout, and independent per-service versioning.
+# Aligned with docs/Concept.md, Go workspace (go.work) layout, independent per-service versioning,
+# and the strict Linux-binaries-only policy for Dev, Test, and Prod (ADR-0023).
 
 SHELL        := /usr/bin/env bash
 .SHELLFLAGS  := -euo pipefail -c
@@ -20,15 +21,25 @@ TRIVY         ?= trivy
 BIN_DIR       ?= bin
 COVERAGE_DIR  ?= .coverage
 
-# Build settings (override on CLI, e.g. make build GOOS=linux GOARCH=arm64 CGO_ENABLED=0)
+# Build settings — Linux binaries only across Dev, Test, and Prod (ADR-0023).
+# Windows and macOS binaries are neither built, tested, published, nor used.
+# Override GOARCH on CLI if needed, e.g. make build GOARCH=arm64
 CGO_ENABLED   ?= 0
-GOOS          ?= $(shell $(GO) env GOOS 2>/dev/null || uname -s | tr '[:upper:]' '[:lower:]')
+GOOS          := linux
 GOARCH        ?= $(shell $(GO) env GOARCH 2>/dev/null || echo amd64)
 VERSION_LIBS   ?= main
 
-# Container / Azure Container Registry (ACR) settings
+ifneq ($(GOOS),linux)
+$(error Unsupported GOOS='$(GOOS)': PrincessPink builds and uses Linux binaries only (GOOS=linux) in Dev, Test, and Prod; Windows and macOS binaries are not supported (see docs/architecture/ADR-0023-linux-binaries-only-for-dev-test-and-prod.md))
+endif
+
+# Container / Azure Container Registry (ACR) settings (Linux multi-arch only; ADR-0023)
 REGISTRY      ?= princesspink.azurecr.io
 PLATFORMS     ?= linux/amd64,linux/arm64
+comma         := ,
+ifneq ($(filter-out linux/%,$(subst $(comma), ,$(PLATFORMS))),)
+$(error Unsupported PLATFORMS='$(PLATFORMS)': PrincessPink publishes Linux container images only (e.g. linux/amd64,linux/arm64); Windows and macOS platforms are not supported (see docs/architecture/ADR-0023-linux-binaries-only-for-dev-test-and-prod.md))
+endif
 
 # Git & Build Metadata
 GIT_COMMIT    := $(shell git rev-parse --short HEAD 2>/dev/null || echo unknown)
@@ -113,7 +124,7 @@ tidy: ## Run 'go mod tidy' across all modules (or SERVICE=<name>)
 ##@ Build
 
 .PHONY: build
-build: ## Build all microservices (or SERVICE=<name>) into bin/ with embedded service versions
+build: ## Build all microservices (or SERVICE=<name>) into bin/ as static Linux binaries with embedded service versions
 	@if [ -z "$(TARGET_SERVICES)" ]; then \
 		echo "No microservice modules found under services/."; \
 		exit 0; \
@@ -143,16 +154,24 @@ build: ## Build all microservices (or SERVICE=<name>) into bin/ with embedded se
 	done
 
 .PHONY: build-linux
-build-linux: ## Cross-compile static Linux amd64 binaries for container images
+build-linux: ## Build static Linux amd64 binaries into bin/ (alias for 'make build GOARCH=amd64')
 	@$(MAKE) build GOOS=linux GOARCH=amd64 CGO_ENABLED=0
 
 # ------------------------------------------------------------------------------
-# Testing
+# Testing (Linux binaries only — ADR-0023)
 # ------------------------------------------------------------------------------
 ##@ Testing
 
+.PHONY: require-linux-host
+require-linux-host:
+	@host_os="$$(uname -s)"; \
+	if [ "$$host_os" != "Linux" ]; then \
+		echo "Error: PrincessPink tests and benchmarks execute Linux binaries only (detected host OS: $$host_os). Run inside native Linux, a Linux container/Dev Container, a Linux VM, or Windows WSL2 (see ADR-0023)." >&2; \
+		exit 1; \
+	fi
+
 .PHONY: test
-test: ## Run unit tests across all modules (or SERVICE=<name>)
+test: require-linux-host ## Run Linux unit tests across all modules (or SERVICE=<name>)
 	@if [ -z "$(TARGET_MODULES)" ]; then \
 		echo "No Go modules found under libs/ or services/."; \
 		exit 0; \
@@ -163,7 +182,7 @@ test: ## Run unit tests across all modules (or SERVICE=<name>)
 	done
 
 .PHONY: test-race
-test-race: ## Run tests with race detector enabled (-race -count=1)
+test-race: require-linux-host ## Run Linux tests with race detector enabled (-race -count=1)
 	@if [ -z "$(TARGET_MODULES)" ]; then \
 		echo "No Go modules found under libs/ or services/."; \
 		exit 0; \
@@ -174,7 +193,7 @@ test-race: ## Run tests with race detector enabled (-race -count=1)
 	done
 
 .PHONY: test-cover
-test-cover: ## Run tests with coverage profiles and HTML reports in .coverage/
+test-cover: require-linux-host ## Run Linux tests with coverage profiles and HTML reports in .coverage/
 	@if [ -z "$(TARGET_MODULES)" ]; then \
 		echo "No Go modules found under libs/ or services/."; \
 		exit 0; \
@@ -191,7 +210,7 @@ test-cover: ## Run tests with coverage profiles and HTML reports in .coverage/
 	done
 
 .PHONY: test-sim
-test-sim: ## Run deterministic fixed-seed simulation cohort tests (-tags=simulation)
+test-sim: require-linux-host ## Run Linux deterministic fixed-seed simulation cohort tests (-tags=simulation)
 	@if [ -z "$(TARGET_MODULES)" ]; then \
 		echo "No Go modules found under libs/ or services/."; \
 		exit 0; \
@@ -202,7 +221,7 @@ test-sim: ## Run deterministic fixed-seed simulation cohort tests (-tags=simulat
 	done
 
 .PHONY: test-integration
-test-integration: ## Run containerized integration tests (-tags=integration)
+test-integration: require-linux-host ## Run Linux containerized integration tests (-tags=integration)
 	@if [ -z "$(TARGET_MODULES)" ]; then \
 		echo "No Go modules found under libs/ or services/."; \
 		exit 0; \
@@ -213,7 +232,7 @@ test-integration: ## Run containerized integration tests (-tags=integration)
 	done
 
 .PHONY: bench
-bench: ## Run Go benchmarks across all modules (or SERVICE=<name>)
+bench: require-linux-host ## Run Linux Go benchmarks across all modules (or SERVICE=<name>)
 	@if [ -z "$(TARGET_MODULES)" ]; then \
 		echo "No Go modules found under libs/ or services/."; \
 		exit 0; \
@@ -390,7 +409,7 @@ tag: ## Create an annotated scoped Git tag '<SERVICE>/v<VERSION>' (requires SERV
 ##@ Containers & Local Development
 
 .PHONY: docker-build
-docker-build: ## Build container image(s) tagged with each service's own version (or SERVICE=<name>)
+docker-build: ## Build Linux container image(s) tagged with each service's own version (or SERVICE=<name>)
 	@if [ -z "$(TARGET_SERVICES)" ]; then \
 		echo "No microservices found under services/."; \
 		exit 0; \
@@ -420,7 +439,7 @@ docker-build: ## Build container image(s) tagged with each service's own version
 	done
 
 .PHONY: docker-buildx
-docker-buildx: ## Build & push multi-arch container image(s) (linux/amd64,linux/arm64) to ACR
+docker-buildx: ## Build & push multi-arch Linux container image(s) (linux/amd64,linux/arm64) to ACR
 	@if [ -z "$(TARGET_SERVICES)" ]; then \
 		echo "No microservices found under services/."; \
 		exit 0; \
@@ -493,7 +512,7 @@ docker-scan: ## Scan built service container image(s) for vulnerabilities using 
 	done
 
 .PHONY: dev-up
-dev-up: ## Start local development stack (PostgreSQL, NATS, core services) via Docker Compose
+dev-up: ## Start local Linux development stack (PostgreSQL, NATS, core services) via Docker Compose
 	@if [ -f "compose.yaml" ] || [ -f "docker-compose.yml" ]; then \
 		$(DOCKER) compose up -d; \
 	else \
@@ -502,7 +521,7 @@ dev-up: ## Start local development stack (PostgreSQL, NATS, core services) via D
 	fi
 
 .PHONY: dev-down
-dev-down: ## Stop local development stack via Docker Compose
+dev-down: ## Stop local Linux development stack via Docker Compose
 	@if [ -f "compose.yaml" ] || [ -f "docker-compose.yml" ]; then \
 		$(DOCKER) compose down; \
 	else \
