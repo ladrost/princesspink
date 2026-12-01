@@ -3,7 +3,7 @@
 - **Status:** Authoritative Design & Operational Blueprint *(Phase 0 — Architecture; implemented incrementally across Phases 1–5 per [`docs/ROADMAP.md`](ROADMAP.md))*
 - **Last Updated:** 2026-12-01
 - **Architectural Specification:** [`ADR-0017: System Setup & Idempotent First-Run Bootstrap Process`](architecture/ADR-0017-system-setup-and-bootstrap-process.md)
-- **Related References:** [`docs/Concept.md`](Concept.md), [`docs/ROADMAP.md`](ROADMAP.md), [`AGENTS.md`](../AGENTS.md), [`CONTRIBUTING.md`](../CONTRIBUTING.md), [`SECURITY.md`](../SECURITY.md), [`ADR-0001`](architecture/ADR-0001-minimum-postgresql-version.md), [`ADR-0002`](architecture/ADR-0002-world-chat-microservices-and-server-selection.md), [`ADR-0006`](architecture/ADR-0006-shared-configuration-library.md), [`ADR-0008`](architecture/ADR-0008-multi-module-makefile-build-automation.md), [`ADR-0010`](architecture/ADR-0010-user-admin-auth-rbac-and-group-management.md), [`ADR-0012`](architecture/ADR-0012-private-subnet-isolation-and-encrypted-cloud-communication.md), [`ADR-0013`](architecture/ADR-0013-static-website-service-and-public-results-presentation.md), [`ADR-0015`](architecture/ADR-0015-scientific-access-role-and-biology-statistics-microservices.md)
+- **Related References:** [`docs/Concept.md`](Concept.md), [`docs/ROADMAP.md`](ROADMAP.md), [`AGENTS.md`](../AGENTS.md), [`CONTRIBUTING.md`](../CONTRIBUTING.md), [`SECURITY.md`](../SECURITY.md), [`ADR-0001`](architecture/ADR-0001-minimum-postgresql-version.md), [`ADR-0002`](architecture/ADR-0002-world-chat-microservices-and-server-selection.md), [`ADR-0006`](architecture/ADR-0006-shared-configuration-library.md), [`ADR-0008`](architecture/ADR-0008-multi-module-makefile-build-automation.md), [`ADR-0010`](architecture/ADR-0010-user-admin-auth-rbac-and-group-management.md), [`ADR-0012`](architecture/ADR-0012-private-subnet-isolation-and-encrypted-cloud-communication.md), [`ADR-0013`](architecture/ADR-0013-static-website-service-and-public-results-presentation.md), [`ADR-0015`](architecture/ADR-0015-scientific-access-role-and-biology-statistics-microservices.md), [`ADR-0018`](architecture/ADR-0018-eco-modus-on-demand-microservice-activation.md)
 
 ---
 
@@ -60,7 +60,7 @@ Because PrincessPink is developed incrementally across six milestones ([`docs/RO
 | **Phase 2 — Character Sheet, Chat, Static Website & Frontend MVP** | Adds `website-service migrate`/`bootstrap` (protected `landing`, `imprint`, `privacy` safe placeholders), `chat-world-registry` & `chat-service` `migrate`/`bootstrap` (starter World Chat Servers), `character-registry migrate`, and Stage 8 6-page allow-list & login-wall edge verification against `frontend-gateway`. |
 | **Phase 3 — Core Reproduction Simulation Pipeline** | Adds Stage 4 read-only scientific reference SQLite SHA-256 manifest verification, `egg-reserves` & `ejaculation-cohorts` artifact storage initialization, `sim-clock migrate`, and opt-in `sim-character-generator bootstrap` (`SYSTEM_SEED` deterministic founder cohorts). |
 | **Phase 4 — Full Lifecycle, Gamification & Biology Statistics** | Adds `gamification-service migrate` and `stats-ingestor migrate`/`bootstrap` (`stats.*` schema, `STATS_HMAC_PEPPER_FILE` key fingerprint validation, `STATS_MIN_COHORT_K >= 10` fail-fast guard, and durable NATS JetStream consumer registration). |
-| **Phase 5 — Production Hardening on Azure AKS** | Delivers full Terraform/Bicep IaC + Helm/GitOps zero-to-production cloud setup automation across all 13 private subnets (`ADR-0012`), Eco Modus scale-to-zero compatibility (`#83`), Technical System Administration integration (`#13`), SysAdmin Guide (`#38`), and `docs/runbooks/` break-glass & PITR runbooks. |
+| **Phase 5 — Production Hardening on Azure AKS** | Delivers full Terraform/Bicep IaC + Helm/GitOps zero-to-production cloud setup automation across all 13 private subnets (`ADR-0012`), Eco Modus scale-to-zero compatibility ([`ADR-0018`](architecture/ADR-0018-eco-modus-on-demand-microservice-activation.md)), Technical System Administration integration (`#13`), SysAdmin Guide (`#38`), and `docs/runbooks/` break-glass & PITR runbooks. |
 
 ---
 
@@ -228,7 +228,7 @@ Execute an idempotent PostgreSQL bootstrap step over TLS 1.3 (`sslmode=verify-fu
 
 | JetStream Stream | Subjects | Primary Producers / Consumers |
 | :--- | :--- | :--- |
-| **`USERS_GOVERNANCE`** | `user.>`, `group.>`, `system.bootstrap.>` | `user-admin` → `frontend-gateway`, `frontend-chat`, `sim-clock`, `character-registry`, `stats-ingestor` |
+| **`USERS_GOVERNANCE`** | `user.>`, `group.>`, `eco.>`, `system.bootstrap.>` | `user-admin` → `frontend-gateway`, `frontend-chat`, `eco-orchestrator`, `sim-clock`, `character-registry`, `stats-ingestor` |
 | **`WEBSITE_EVENTS`** | `website.>` | `website-service` → `frontend-website` (cache/ETag invalidation) |
 | **`CHAT_WORLD`** | `chat.world.*` | `chat-service`, `chat-world-registry` → `chat-service`, `website-service` |
 | **`CHAT_GROUP`** | `chat.group.*` | `chat-service` |
@@ -278,7 +278,7 @@ Run each implemented domain service's `bootstrap` Job inside its own namespace/p
 4. **Biology Statistics Read-Model Readiness (`stats-ingestor bootstrap` in `snet-statistics`, Phase 4+):**
    - Verifies `STATS_HMAC_PEPPER_FILE` presence (≥ 256 bits) and consistency with `stats.bootstrap_metadata`.
    - Verifies `STATS_MIN_COHORT_K >= 10` in `staging`/`prod`.
-   - Registers durable NATS JetStream consumers on `SIMULATION_LIFECYCLE` (`DeliverAll` / explicit ack) so historical simulation events are ingested cleanly with zero loss even when `stats-*` starts later or wakes from `0` replicas under planned Eco Modus (`#83`).
+   - Registers durable NATS JetStream consumers on `SIMULATION_LIFECYCLE` (`DeliverAll` / explicit ack) so historical simulation events are ingested cleanly with zero loss even when `stats-*` starts later or wakes from `0` replicas under Eco Modus ([`ADR-0018`](architecture/ADR-0018-eco-modus-on-demand-microservice-activation.md)).
 
 ### Stage 7 — Operator First-Login Ceremony, Legal Publishing & First `GAME_MASTER` Nomination
 

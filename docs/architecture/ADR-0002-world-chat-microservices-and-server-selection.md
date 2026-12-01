@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Date:** 2026-11-21
 - **Deciders:** PrincessPink Architecture
-- **Related Documents:** [`docs/Concept.md`](../Concept.md), [`docs/SETUP.md`](../SETUP.md), [`README.md`](../../README.md), [`ADR-0001`](ADR-0001-minimum-postgresql-version.md), [`ADR-0012`](ADR-0012-private-subnet-isolation-and-encrypted-cloud-communication.md), [`ADR-0017`](ADR-0017-system-setup-and-bootstrap-process.md)
+- **Related Documents:** [`docs/Concept.md`](../Concept.md), [`docs/SETUP.md`](../SETUP.md), [`README.md`](../../README.md), [`ADR-0001`](ADR-0001-minimum-postgresql-version.md), [`ADR-0012`](ADR-0012-private-subnet-isolation-and-encrypted-cloud-communication.md), [`ADR-0017`](ADR-0017-system-setup-and-bootstrap-process.md), [`ADR-0018`](ADR-0018-eco-modus-on-demand-microservice-activation.md)
 
 ---
 
@@ -126,8 +126,8 @@ sequenceDiagram
    Players can browse servers by language, region, category, and live population band, join a community that fits their tabletop style, and switch servers live via UI or slash commands (`/servers`, `/world join <slug>`).
 3. **PostgreSQL 18+ Synergy ([ADR-0001](ADR-0001-minimum-postgresql-version.md)):**
    Time-ordered `uuidv7()` primary keys and PostgreSQL 18 B-tree skip scans on `(channel_id, id)` make per-server cursor pagination and append-heavy multi-world message storage efficient without extra extensions.
-4. **Resilience & Zero-Downtime Operations:**
-   Pod restarts in `frontend-chat` or `chat-service` automatically reconnect and restore the player's saved `world_server_id` from `chat.user_world_preferences`. If a single World Chat Server grows disproportionately large, its NATS subject (`chat.world.<world_server_id>`) can be assigned dedicated consumer/pod pools without changing any client or API contract.
+4. **Resilience, Zero-Downtime Operations & Eco Modus ([ADR-0018](ADR-0018-eco-modus-on-demand-microservice-activation.md)):**
+   Pod restarts or Eco Modus scale-to-zero wake-ups in `frontend-chat`, `chat-service`, or `chat-world-registry` automatically reconnect and restore the player's saved `world_server_id` from `chat.user_world_preferences`. Under Eco Modus (`Tier 3: chat`), chat services scale to `0` replicas (and optional `0` VMs on `np-chat` in `DEEP_ECO`) strictly when zero active `wss://` WebSocket connections remain past the idle cooldown, wake rapidly when an authenticated `PLAYER` or `GAME_MASTER` opens `/chat/*`, and send `CloseGoingAway (1001)` on graceful `SIGTERM` drain while `website-service` serves `/portal/worlds` from cached `website.service_result_snapshots` without waking idle chat pods. If a single World Chat Server grows disproportionately large, its NATS subject (`chat.world.<world_server_id>`) can be assigned dedicated consumer/pod pools without changing any client or API contract.
 
 ---
 
