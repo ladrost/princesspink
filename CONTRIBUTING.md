@@ -62,7 +62,7 @@ PrincessPink is currently in **Phase 0 (Architectural Foundation)**, transitioni
 - **[`docs/ROADMAP.md`](docs/ROADMAP.md)** — High-level project roadmap, Phase 0 → Phase 1 transition criteria, and GitHub issue triage.
 - **[`docs/SETUP.md`](docs/SETUP.md)** — End-to-end 9-stage Setup & Bootstrap guide for local Linux dev/test and Azure AKS clouds ([ADR-0017](docs/architecture/ADR-0017-system-setup-and-bootstrap-process.md)).
 - **[`docs/Concept.md`](docs/Concept.md)** — Domain model, character lifecycle, genetics/simulation rules, microservice catalog, persistence strategy, and AKS deployment design.
-- **[`docs/architecture/`](docs/architecture/)** — Architecture Decision Records ([ADR-0001](docs/architecture/ADR-0001-minimum-postgresql-version.md) through [ADR-0018](docs/architecture/ADR-0018-eco-modus-on-demand-microservice-activation.md), including [ADR-0016](docs/architecture/ADR-0016-technical-system-administration.md) Private Technical System Administration).
+- **[`docs/architecture/`](docs/architecture/)** — Architecture Decision Records ([ADR-0001](docs/architecture/ADR-0001-minimum-postgresql-version.md) through [ADR-0019](docs/architecture/ADR-0019-player-experience-and-add-class-level-system.md), including [ADR-0016](docs/architecture/ADR-0016-technical-system-administration.md) Private Technical System Administration and [ADR-0019](docs/architecture/ADR-0019-player-experience-and-add-class-level-system.md) Player Experience & AD&D-Inspired Class Level System).
 - **[`AGENTS.md`](AGENTS.md)** — Coding standards, domain invariants, linter policies, and shared library rules (applies to both human contributors and AI coding agents).
 
 ---
