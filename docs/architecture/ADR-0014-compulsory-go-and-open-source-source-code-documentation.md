@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Date:** 2026-11-28
 - **Deciders:** PrincessPink Architecture
-- **Related Documents:** [`docs/Concept.md`](../Concept.md), [`README.md`](../../README.md), [`AGENTS.md`](../../AGENTS.md), [`CONTRIBUTING.md`](../../CONTRIBUTING.md), [`LICENSE`](../../LICENSE), [`Makefile`](../../Makefile), [`.golangci.yml`](../../.golangci.yml), [`qodana.yaml`](../../qodana.yaml), [`.github/PULL_REQUEST_TEMPLATE.md`](../../.github/PULL_REQUEST_TEMPLATE.md), [`ADR-0003`](ADR-0003-shared-logging-library.md), [`ADR-0005`](ADR-0005-shared-grpc-protobuf-contracts.md), [`ADR-0008`](ADR-0008-multi-module-makefile-build-automation.md), [`ADR-0009`](ADR-0009-github-actions-ci-cd.md), [`ADR-0011`](ADR-0011-go-as-sole-programming-language.md)
+- **Related Documents:** [`docs/Concept.md`](../Concept.md), [`README.md`](../../README.md), [`AGENTS.md`](../../AGENTS.md), [`CONTRIBUTING.md`](../../CONTRIBUTING.md), [`LICENSE`](../../LICENSE), [`Makefile`](../../Makefile), [`.golangci.yml`](../../.golangci.yml), [`qodana.yaml`](../../qodana.yaml), [`.github/PULL_REQUEST_TEMPLATE.md`](../../.github/PULL_REQUEST_TEMPLATE.md), [`ADR-0003`](ADR-0003-shared-logging-library.md), [`ADR-0005`](ADR-0005-shared-grpc-protobuf-contracts.md), [`ADR-0008`](ADR-0008-multi-module-makefile-build-automation.md), [`ADR-0009`](ADR-0009-github-actions-ci-cd.md), [`ADR-0011`](ADR-0011-go-as-sole-programming-language.md), [`ADR-0022`](ADR-0022-websocket-website-ui-counterparts-and-internal-data-transfer.md)
 
 ---
 
@@ -59,7 +59,7 @@ Every Go module under `libs/` and `services/` must adhere strictly to official [
    - Every shared library (`libs/<module>/README.md`) and every microservice (`services/<service>/README.md`) must maintain a concise `README.md` documenting:
      - Purpose and bounded responsibility (referencing [`docs/Concept.md`](../Concept.md) and relevant ADRs).
      - Owned PostgreSQL schemas/tables or SQLite reference/gamete artifacts (if any).
-     - Exposed gRPC/Protobuf, HTTP/WebSocket, or NATS JetStream interfaces.
+     - Exposed gRPC/Protobuf, HTTP/WebSocket (explicitly declaring `USER_FACING` with paired website/UI routes vs. `INTERNAL_DATA_TRANSFER` handled directly by the asking microservice per [ADR-0022](ADR-0022-websocket-website-ui-counterparts-and-internal-data-transfer.md)), or NATS JetStream interfaces.
      - Operational configuration keys (`libs/config`) and security/RBAC expectations.
      - Local build, test, and doc commands (`make check SERVICE=<name>`, `make doc SERVICE=<name>`).
 4. **High-Signal "Why" Comments (Anti-Bloat Policy for Devs & AI):**
@@ -76,7 +76,7 @@ Every Go module under `libs/` and `services/` must adhere strictly to official [
 Because PrincessPink's architecture spans declarative contracts, schemas, and build automation alongside Go ([ADR-0011](ADR-0011-go-as-sole-programming-language.md) §3):
 
 - **Protobuf Contracts (`libs/proto`, [ADR-0005](ADR-0005-shared-grpc-protobuf-contracts.md)):** `buf.yaml` enables Buf's **`COMMENTS`** lint category (`COMMENT_SERVICE`, `COMMENT_RPC`, `COMMENT_MESSAGE`, `COMMENT_FIELD`, `COMMENT_ENUM`, `COMMENT_ENUM_VALUE`, `COMMENT_ONEOF`) alongside `STANDARD`. Leading comments on `.proto` declarations automatically flow into generated Go doc comments under `libs/proto/gen/go/`.
-- **OpenAPI Specifications (`docs/api/`):** Every external HTTP/WebSocket endpoint, parameter, status code, and schema must provide clear `summary` and `description` documentation.
+- **OpenAPI & WebSocket Specifications (`docs/api/`):** Every external HTTP and WebSocket endpoint, parameter, status code, and schema must provide clear `summary` and `description` documentation, explicitly recording each WebSocket's classification (`USER_FACING` paired website/UI routes & RBAC vs. `INTERNAL_DATA_TRANSFER` asking/serving service pair & framing schema per [ADR-0022](ADR-0022-websocket-website-ui-counterparts-and-internal-data-transfer.md)).
 - **SQL Migrations & Reference Schemas (PostgreSQL 18+ & SQLite):** Every versioned SQL migration starts with a header comment describing intent and idempotency/rollback notes; domain tables and non-obvious columns (especially append-only / `REVOKE UPDATE, DELETE` invariants) should include PostgreSQL `COMMENT ON TABLE` / `COMMENT ON COLUMN`.
 - **Makefile, Dockerfiles & IaC/Helm:** Every `Makefile` target must include a `##` description for `make help` ([ADR-0008](ADR-0008-multi-module-makefile-build-automation.md)); Dockerfiles and AKS/Helm/Terraform manifests must comment non-obvious hardening flags, build arguments, and configuration values.
 
