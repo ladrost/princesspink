@@ -102,11 +102,11 @@ enum AuthorizationAction {
 // Group represents a campaign Group stored in user_admin.groups.
 message Group {
   // group_id is the permanent UUIDv7 identifier of the Group.
-  princesspink.common.v1.UUID group_id = 1;
+  princesspink.common.v1.Uuid group_id = 1;
   // name is the campaign display name (subject to zero-violence/zero-nudity validation).
   string name = 2;
   // game_master_id is the UUIDv7 of the managing GAME_MASTER (never SYSTEM_ADMIN or SCIENTIST).
-  princesspink.common.v1.UUID game_master_id = 3;
+  princesspink.common.v1.Uuid game_master_id = 3;
   // status is the current Group lifecycle state.
   GroupStatus status = 4;
   // sim_start_date is the mandatory dd/MM/YYYY start date (00:00 h) once ACTIVE; previewable in LOBBY.
@@ -122,15 +122,15 @@ message Group {
 // GroupMember represents an active or removed membership in user_admin.group_memberships.
 message GroupMember {
   // membership_id is the UUIDv7 identifier of the membership row.
-  princesspink.common.v1.UUID membership_id = 1;
+  princesspink.common.v1.Uuid membership_id = 1;
   // group_id identifies the Group.
-  princesspink.common.v1.UUID group_id = 2;
+  princesspink.common.v1.Uuid group_id = 2;
   // user_id identifies the participating PLAYER or GAME_MASTER.
-  princesspink.common.v1.UUID user_id = 3;
+  princesspink.common.v1.Uuid user_id = 3;
   // member_role indicates whether the user is participating as PLAYER or GAME_MASTER.
   GroupMemberRole member_role = 4;
   // selected_character_id is the single owned era-alive character selected for this Group, if set.
-  optional princesspink.common.v1.UUID selected_character_id = 5;
+  optional princesspink.common.v1.Uuid selected_character_id = 5;
   // selection_locked_at records when the character selection locked upon Group start.
   optional google.protobuf.Timestamp selection_locked_at = 6;
   // joined_at is the UTC timestamp when the member joined the Group.
@@ -142,13 +142,13 @@ message GroupMember {
 // GroupInvitation represents an invitation issued by a managing Game Master.
 message GroupInvitation {
   // invitation_id is the UUIDv7 identifier of the invitation.
-  princesspink.common.v1.UUID invitation_id = 1;
+  princesspink.common.v1.Uuid invitation_id = 1;
   // group_id identifies the target Group.
-  princesspink.common.v1.UUID group_id = 2;
+  princesspink.common.v1.Uuid group_id = 2;
   // invited_by_user_id identifies the managing GAME_MASTER who created the invitation.
-  princesspink.common.v1.UUID invited_by_user_id = 3;
+  princesspink.common.v1.Uuid invited_by_user_id = 3;
   // invitee_user_id optionally targets a specific Player account.
-  optional princesspink.common.v1.UUID invitee_user_id = 4;
+  optional princesspink.common.v1.Uuid invitee_user_id = 4;
   // status is the current lifecycle state of the invitation.
   InvitationStatus status = 5;
   // expires_at is the UTC expiration timestamp of the invitation.
@@ -248,7 +248,7 @@ message GetGroupRequest {
   // actor identifies the authenticated caller.
   princesspink.common.v1.ActorContext actor = 1;
   // group_id is the UUIDv7 of the Group to retrieve.
-  princesspink.common.v1.UUID group_id = 2;
+  princesspink.common.v1.Uuid group_id = 2;
 }
 
 // GetGroupResponse returns the requested Group metadata.
@@ -284,7 +284,7 @@ message UpdateGroupConfigRequest {
   // actor identifies the managing GAME_MASTER of group_id.
   princesspink.common.v1.ActorContext actor = 1;
   // group_id identifies the Group to update.
-  princesspink.common.v1.UUID group_id = 2;
+  princesspink.common.v1.Uuid group_id = 2;
   // name optionally updates the Group display name.
   optional string name = 3;
   // sim_start_date optionally updates the start date preview while in LOBBY.
@@ -306,7 +306,7 @@ message StartGroupRequest {
   // actor identifies the managing GAME_MASTER of group_id.
   princesspink.common.v1.ActorContext actor = 1;
   // group_id identifies the LOBBY Group to start.
-  princesspink.common.v1.UUID group_id = 2;
+  princesspink.common.v1.Uuid group_id = 2;
   // sim_start_date is the mandatory start date (always starting at 00:00 h in sim-clock).
   princesspink.common.v1.SimDate sim_start_date = 3;
 }
@@ -324,7 +324,7 @@ message ArchiveGroupRequest {
   // actor identifies the managing GAME_MASTER of group_id.
   princesspink.common.v1.ActorContext actor = 1;
   // group_id identifies the Group to archive.
-  princesspink.common.v1.UUID group_id = 2;
+  princesspink.common.v1.Uuid group_id = 2;
   // reason is an optional archival note recorded in audit logs.
   string reason = 3;
 }
@@ -342,9 +342,9 @@ message CreateInvitationRequest {
   // actor identifies the managing GAME_MASTER of group_id.
   princesspink.common.v1.ActorContext actor = 1;
   // group_id identifies the target Group.
-  princesspink.common.v1.UUID group_id = 2;
+  princesspink.common.v1.Uuid group_id = 2;
   // invitee_user_id optionally binds the invitation to a specific PLAYER or GAME_MASTER.
-  optional princesspink.common.v1.UUID invitee_user_id = 3;
+  optional princesspink.common.v1.Uuid invitee_user_id = 3;
 }
 
 // CreateInvitationResponse returns the invitation metadata and one-time raw invite token.
@@ -378,9 +378,9 @@ message RemoveMemberRequest {
   // actor identifies either the managing GAME_MASTER or the member leaving voluntarily.
   princesspink.common.v1.ActorContext actor = 1;
   // group_id identifies the Group.
-  princesspink.common.v1.UUID group_id = 2;
+  princesspink.common.v1.Uuid group_id = 2;
   // target_user_id identifies the member being removed.
-  princesspink.common.v1.UUID target_user_id = 3;
+  princesspink.common.v1.Uuid target_user_id = 3;
   // reason is an optional audit rationale.
   string reason = 4;
 }
@@ -398,9 +398,9 @@ message SelectGroupCharacterRequest {
   // actor identifies the active Group member selecting their character.
   princesspink.common.v1.ActorContext actor = 1;
   // group_id identifies the Group.
-  princesspink.common.v1.UUID group_id = 2;
+  princesspink.common.v1.Uuid group_id = 2;
   // character_id identifies the owned, era-alive character to bind to this Group seat.
-  princesspink.common.v1.UUID character_id = 3;
+  princesspink.common.v1.Uuid character_id = 3;
 }
 
 // SelectGroupCharacterResponse returns the updated GroupMember with selected_character_id set.
@@ -415,19 +415,19 @@ message SelectGroupCharacterResponse {
 // with character-registry during an IN_GROUP CHARACTER_TRANSFER (Concept §2.11).
 message TransferGroupCharacterSeatRequest {
   // group_id identifies the active Group containing the transferred character.
-  princesspink.common.v1.UUID group_id = 1;
+  princesspink.common.v1.Uuid group_id = 1;
   // character_id identifies the character changing ownership inside group_id.
-  princesspink.common.v1.UUID character_id = 2;
+  princesspink.common.v1.Uuid character_id = 2;
   // from_user_id identifies the outgoing owner releasing the Group seat.
-  princesspink.common.v1.UUID from_user_id = 3;
+  princesspink.common.v1.Uuid from_user_id = 3;
   // to_user_id identifies the incoming owner receiving the Group seat (if also a member).
-  princesspink.common.v1.UUID to_user_id = 4;
+  princesspink.common.v1.Uuid to_user_id = 4;
   // transfer_id is the UUIDv7 of the CHARACTER_TRANSFER authorizing this seat hand-off.
-  princesspink.common.v1.UUID transfer_id = 5;
+  princesspink.common.v1.Uuid transfer_id = 5;
   // is_reversal indicates whether this call restores a prior seat during managing-GM reversal.
   bool is_reversal = 6;
   // correlation_id is the UUIDv7 request correlation identifier.
-  princesspink.common.v1.UUID correlation_id = 7;
+  princesspink.common.v1.Uuid correlation_id = 7;
 }
 
 // TransferGroupCharacterSeatResponse confirms atomic Group seat coordination.
@@ -443,17 +443,17 @@ message ActivateGroupNpcRequest {
   // actor identifies the managing GAME_MASTER of group_id.
   princesspink.common.v1.ActorContext actor = 1;
   // group_id identifies the Group in which the NPC is being activated.
-  princesspink.common.v1.UUID group_id = 2;
+  princesspink.common.v1.Uuid group_id = 2;
   // npc_character_id identifies an unowned (owner_user_id IS NULL) era-alive character.
-  princesspink.common.v1.UUID npc_character_id = 3;
+  princesspink.common.v1.Uuid npc_character_id = 3;
 }
 
 // ActivateGroupNpcResponse confirms Group NPC activation authorization.
 message ActivateGroupNpcResponse {
   // group_id is the Group UUIDv7.
-  princesspink.common.v1.UUID group_id = 1;
+  princesspink.common.v1.Uuid group_id = 1;
   // npc_character_id is the activated unowned character UUIDv7.
-  princesspink.common.v1.UUID npc_character_id = 2;
+  princesspink.common.v1.Uuid npc_character_id = 2;
   // service_version identifies the user-admin build that authorized NPC activation.
   string service_version = 3;
 }
@@ -463,13 +463,13 @@ message ApproveNpcOwnershipClaimRequest {
   // actor identifies the managing GAME_MASTER of group_id.
   princesspink.common.v1.ActorContext actor = 1;
   // group_id identifies the Group for which the Player is claiming an unowned NPC.
-  princesspink.common.v1.UUID group_id = 2;
+  princesspink.common.v1.Uuid group_id = 2;
   // claim_id identifies the NPC_OWNERSHIP_CLAIM pending approval in character-registry.
-  princesspink.common.v1.UUID claim_id = 3;
+  princesspink.common.v1.Uuid claim_id = 3;
   // claimant_user_id identifies the Group member claiming ownership.
-  princesspink.common.v1.UUID claimant_user_id = 4;
+  princesspink.common.v1.Uuid claimant_user_id = 4;
   // npc_character_id identifies the unowned NPC being claimed.
-  princesspink.common.v1.UUID npc_character_id = 5;
+  princesspink.common.v1.Uuid npc_character_id = 5;
 }
 
 // ApproveNpcOwnershipClaimResponse confirms GM sign-off for the NPC ownership claim.
@@ -485,7 +485,7 @@ message ListGroupMembersRequest {
   // actor identifies an authorized Group member, managing GM, or internal service caller.
   princesspink.common.v1.ActorContext actor = 1;
   // group_id identifies the Group whose members are listed.
-  princesspink.common.v1.UUID group_id = 2;
+  princesspink.common.v1.Uuid group_id = 2;
   // page specifies cursor pagination bounds.
   princesspink.common.v1.PageRequest page = 3;
 }
@@ -507,9 +507,9 @@ message AuthorizeActionRequest {
   // action identifies the domain operation being attempted.
   AuthorizationAction action = 2;
   // group_id optionally scopes the check to a specific Group (for GM or member checks).
-  optional princesspink.common.v1.UUID group_id = 3;
+  optional princesspink.common.v1.Uuid group_id = 3;
   // target_resource_id optionally identifies the resource UUID being accessed or mutated.
-  optional princesspink.common.v1.UUID target_resource_id = 4;
+  optional princesspink.common.v1.Uuid target_resource_id = 4;
   // require_mfa mandates that the session has verified MFA enabled and active.
   bool require_mfa = 5;
   // require_fresh_mfa_step_up_seconds mandates mfa_verified_at within this window (for example, 300s for Tier H).
@@ -539,11 +539,11 @@ message AuthorizeSimulationStartRequest {
   // scope selects GROUP (managing GM only) or PLAYER_STANDALONE (mutual owner outside all Groups).
   princesspink.common.v1.SimulationScope scope = 2;
   // group_id is mandatory when scope is SIMULATION_SCOPE_GROUP and must be omitted for PLAYER_STANDALONE.
-  optional princesspink.common.v1.UUID group_id = 3;
+  optional princesspink.common.v1.Uuid group_id = 3;
   // male_character_id is the unique UUIDv7 of the single MALE participant (must differ from female_character_id).
-  princesspink.common.v1.UUID male_character_id = 4;
+  princesspink.common.v1.Uuid male_character_id = 4;
   // female_character_id is the unique UUIDv7 of the single FEMALE participant (must differ from male_character_id).
-  princesspink.common.v1.UUID female_character_id = 5;
+  princesspink.common.v1.Uuid female_character_id = 5;
 }
 
 // AuthorizeSimulationStartResponse returns the simulation-initiation authorization result.

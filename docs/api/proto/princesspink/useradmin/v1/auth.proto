@@ -50,7 +50,7 @@ enum SessionScope {
 // Password hashes, MFA secrets, and recovery code hashes are never serialized.
 message UserProfile {
   // user_id is the permanent RFC 9562 UUIDv7 identifier of the user.
-  princesspink.common.v1.UUID user_id = 1;
+  princesspink.common.v1.Uuid user_id = 1;
   // email is the user's normalized email address (returned strictly to the owning user or admin governance view; never logged).
   string email = 2;
   // display_name is the user's public RPG or researcher display name (subject to zero-violence/zero-nudity validation).
@@ -83,7 +83,7 @@ message AuthTokens {
   // refresh_token_expires_at is the UTC expiration timestamp of refresh_token.
   google.protobuf.Timestamp refresh_token_expires_at = 4;
   // session_id is the UUIDv7 identifier of the persisted session in user_admin.sessions.
-  princesspink.common.v1.UUID session_id = 5;
+  princesspink.common.v1.Uuid session_id = 5;
   // session_scope indicates whether the session has full role access or bootstrap onboarding scope only.
   SessionScope session_scope = 6;
 }
@@ -190,7 +190,7 @@ message RegisterRequest {
   // registration_role selects strictly PLAYER or SCIENTIST.
   RegistrationRole registration_role = 4;
   // correlation_id is the UUIDv7 request correlation identifier.
-  princesspink.common.v1.UUID correlation_id = 5;
+  princesspink.common.v1.Uuid correlation_id = 5;
 }
 
 // RegisterResponse returns the created account metadata and verification requirement.
@@ -208,13 +208,13 @@ message VerifyEmailRequest {
   // verification_token is the raw 256-bit crypto/rand token presented by the user.
   string verification_token = 1;
   // correlation_id is the UUIDv7 request correlation identifier.
-  princesspink.common.v1.UUID correlation_id = 2;
+  princesspink.common.v1.Uuid correlation_id = 2;
 }
 
 // VerifyEmailResponse confirms activation of the verified user account.
 message VerifyEmailResponse {
   // user_id is the UUIDv7 of the verified user account.
-  princesspink.common.v1.UUID user_id = 1;
+  princesspink.common.v1.Uuid user_id = 1;
   // status is the resulting account status (ACTIVE upon verification).
   princesspink.common.v1.AccountStatus status = 2;
   // service_version identifies the user-admin build that handled verification.
@@ -232,7 +232,7 @@ message LoginRequest {
   // ip_prefix is the anonymized client IP prefix (/24 IPv4 or /48 IPv6) for session auditing.
   string ip_prefix = 4;
   // correlation_id is the UUIDv7 request correlation identifier.
-  princesspink.common.v1.UUID correlation_id = 5;
+  princesspink.common.v1.Uuid correlation_id = 5;
 }
 
 // LoginResponse returns either active session tokens or a pending MFA challenge.
@@ -272,7 +272,7 @@ message VerifyMfaRequest {
   // ip_prefix is the anonymized client IP prefix.
   string ip_prefix = 8;
   // correlation_id is the UUIDv7 request correlation identifier.
-  princesspink.common.v1.UUID correlation_id = 9;
+  princesspink.common.v1.Uuid correlation_id = 9;
 }
 
 // VerifyMfaResponse returns MFA-verified session tokens and step-up timestamp.
@@ -298,7 +298,7 @@ message RefreshSessionRequest {
   // ip_prefix is the anonymized client IP prefix.
   string ip_prefix = 3;
   // correlation_id is the UUIDv7 request correlation identifier.
-  princesspink.common.v1.UUID correlation_id = 4;
+  princesspink.common.v1.Uuid correlation_id = 4;
 }
 
 // RefreshSessionResponse returns rotated access and refresh tokens.
@@ -366,7 +366,7 @@ message RequestPasswordResetRequest {
   // email is the email address for which password recovery was requested.
   string email = 1;
   // correlation_id is the UUIDv7 request correlation identifier.
-  princesspink.common.v1.UUID correlation_id = 2;
+  princesspink.common.v1.Uuid correlation_id = 2;
 }
 
 // RequestPasswordResetResponse returns uniform acknowledgement without leaking account existence.
@@ -384,7 +384,7 @@ message CompletePasswordResetRequest {
   // new_password is the replacement candidate password.
   string new_password = 2;
   // correlation_id is the UUIDv7 request correlation identifier.
-  princesspink.common.v1.UUID correlation_id = 3;
+  princesspink.common.v1.Uuid correlation_id = 3;
 }
 
 // CompletePasswordResetResponse confirms password update and bulk session revocation.
@@ -398,7 +398,7 @@ message CompletePasswordResetResponse {
 // GetJwksRequest requests the active and overlapping Ed25519 signing public keys.
 message GetJwksRequest {
   // correlation_id is the optional UUIDv7 request correlation identifier.
-  optional princesspink.common.v1.UUID correlation_id = 1;
+  optional princesspink.common.v1.Uuid correlation_id = 1;
 }
 
 // GetJwksResponse returns the Ed25519 JSON Web Key Set for local JWT validation.
@@ -414,7 +414,7 @@ message GetUserRequest {
   // actor identifies the authenticated caller.
   princesspink.common.v1.ActorContext actor = 1;
   // target_user_id identifies the user to retrieve (defaults to actor.user_id when omitted).
-  optional princesspink.common.v1.UUID target_user_id = 2;
+  optional princesspink.common.v1.Uuid target_user_id = 2;
 }
 
 // GetUserResponse returns the requested sanitized UserProfile.
@@ -450,7 +450,7 @@ message EnrollTotpRequest {
 // EnrollTotpResponse returns the provisioning URI and credential ID awaiting confirmation.
 message EnrollTotpResponse {
   // credential_id is the UUIDv7 identifier of the pending mfa_credentials row.
-  princesspink.common.v1.UUID credential_id = 1;
+  princesspink.common.v1.Uuid credential_id = 1;
   // otpauth_uri is the RFC 6238 otpauth:// provisioning URI displayed once to the user.
   string otpauth_uri = 2;
   // service_version identifies the user-admin build that created the TOTP enrollment.
@@ -462,7 +462,7 @@ message ConfirmTotpRequest {
   // actor identifies the authenticated user confirming TOTP enrollment.
   princesspink.common.v1.ActorContext actor = 1;
   // credential_id is the UUIDv7 identifier returned by EnrollTotp.
-  princesspink.common.v1.UUID credential_id = 2;
+  princesspink.common.v1.Uuid credential_id = 2;
   // totp_code is the 6-digit RFC 6238 verification code from the authenticator app.
   string totp_code = 3;
 }
@@ -490,7 +490,7 @@ message RegisterWebAuthnCredentialRequest {
 // RegisterWebAuthnCredentialResponse confirms WebAuthn enrollment.
 message RegisterWebAuthnCredentialResponse {
   // credential_id is the UUIDv7 identifier of the persisted mfa_credentials row.
-  princesspink.common.v1.UUID credential_id = 1;
+  princesspink.common.v1.Uuid credential_id = 1;
   // recovery_codes lists single-use backup codes if this is the user's first MFA credential.
   repeated string recovery_codes = 2;
   // upgraded_tokens carries full-scope MFA-verified tokens when onboarding finishes.

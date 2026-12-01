@@ -1,9 +1,9 @@
 # PrincessPink — WebSocket Classification & Frame Contract Registry (`v1`)
 
-- **Status:** Authoritative Specification *(Phase 0 — Gate 4 / Issue `#50`; enforces [`ADR-0022`](../architecture/ADR-0022-websocket-website-ui-counterparts-and-internal-data-transfer.md))*
+- **Status:** Authoritative Specification *(Phase 0 — Gate 4 / Issue `#50`; enforces [`ADR-0022`](../../architecture/ADR-0022-websocket-website-ui-counterparts-and-internal-data-transfer.md))*
 - **Last Updated:** 2026-12-01
 - **License:** BSD-3-Clause
-- **Governing References:** [`docs/api/README.md`](../README.md), [`ADR-0002`](../architecture/ADR-0002-world-chat-microservices-and-server-selection.md), [`ADR-0004`](../architecture/ADR-0004-shared-opentelemetry-observability.md), [`ADR-0005`](../architecture/ADR-0005-shared-grpc-protobuf-contracts.md), [`ADR-0010`](../architecture/ADR-0010-user-admin-auth-rbac-and-group-management.md), [`ADR-0011`](../architecture/ADR-0011-go-as-sole-programming-language.md), [`ADR-0012`](../architecture/ADR-0012-private-subnet-isolation-and-encrypted-cloud-communication.md), [`ADR-0013`](../architecture/ADR-0013-static-website-service-and-public-results-presentation.md), [`ADR-0014`](../architecture/ADR-0014-compulsory-go-and-open-source-source-code-documentation.md), [`ADR-0018`](../architecture/ADR-0018-eco-modus-on-demand-microservice-activation.md), [`ADR-0022`](../architecture/ADR-0022-websocket-website-ui-counterparts-and-internal-data-transfer.md)
+- **Governing References:** [`docs/api/README.md`](../README.md), [`ADR-0002`](../../architecture/ADR-0002-world-chat-microservices-and-server-selection.md), [`ADR-0004`](../../architecture/ADR-0004-shared-opentelemetry-observability.md), [`ADR-0005`](../../architecture/ADR-0005-shared-grpc-protobuf-contracts.md), [`ADR-0010`](../../architecture/ADR-0010-user-admin-auth-rbac-and-group-management.md), [`ADR-0011`](../../architecture/ADR-0011-go-as-sole-programming-language.md), [`ADR-0012`](../../architecture/ADR-0012-private-subnet-isolation-and-encrypted-cloud-communication.md), [`ADR-0013`](../../architecture/ADR-0013-static-website-service-and-public-results-presentation.md), [`ADR-0014`](../../architecture/ADR-0014-compulsory-go-and-open-source-source-code-documentation.md), [`ADR-0018`](../../architecture/ADR-0018-eco-modus-on-demand-microservice-activation.md), [`ADR-0022`](../../architecture/ADR-0022-websocket-website-ui-counterparts-and-internal-data-transfer.md)
 
 ---
 
@@ -111,7 +111,7 @@ Every `USER_FACING` WebSocket upgrade **must** enforce all six controls:
 
 ## 3. Class B — `INTERNAL_DATA_TRANSFER` WebSocket Contract (Asking Microservice Ownership)
 
-Per [`ADR-0022`](../architecture/ADR-0022-websocket-website-ui-counterparts-and-internal-data-transfer.md) §4, **mTLS gRPC streaming (`libs/proto`)** and **TLS 1.3 / mTLS NATS JetStream (`snet-messaging`)** remain the preferred default internal transports. Currently, **zero** `INTERNAL_DATA_TRANSFER` WebSocket streams are required for Phase 1–2.
+Per [`ADR-0022`](../../architecture/ADR-0022-websocket-website-ui-counterparts-and-internal-data-transfer.md) §4, **mTLS gRPC streaming (`libs/proto`)** and **TLS 1.3 / mTLS NATS JetStream (`snet-messaging`)** remain the preferred default internal transports. Currently, **zero** `INTERNAL_DATA_TRANSFER` WebSocket streams are required for Phase 1–2.
 
 Whenever a future microservice legitimately introduces a non-user-facing `INTERNAL_DATA_TRANSFER` WebSocket (for example, framed internal bulk stream transfer or NATS-over-WebSocket internal adapter links):
 

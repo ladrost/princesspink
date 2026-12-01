@@ -34,11 +34,11 @@ enum GmPromotionStatus {
 // GmPromotionRequestRecord represents a persisted row from user_admin.gm_promotion_requests.
 message GmPromotionRequestRecord {
   // request_id is the UUIDv7 identifier of the promotion request.
-  princesspink.common.v1.UUID request_id = 1;
+  princesspink.common.v1.Uuid request_id = 1;
   // requester_user_id is the active PLAYER requesting promotion to GAME_MASTER.
-  princesspink.common.v1.UUID requester_user_id = 2;
+  princesspink.common.v1.Uuid requester_user_id = 2;
   // target_gm_user_id is the existing active GAME_MASTER asked to review the request.
-  princesspink.common.v1.UUID target_gm_user_id = 3;
+  princesspink.common.v1.Uuid target_gm_user_id = 3;
   // status is the current lifecycle state of the request.
   GmPromotionStatus status = 4;
   // request_note is the requester's non-explicit rationale note.
@@ -56,11 +56,11 @@ message GmPromotionRequestRecord {
 // UserBanRecord represents an immutable governance record from user_admin.user_bans.
 message UserBanRecord {
   // ban_id is the UUIDv7 identifier of the ban record.
-  princesspink.common.v1.UUID ban_id = 1;
+  princesspink.common.v1.Uuid ban_id = 1;
   // user_id is the banned user's UUIDv7 (PLAYER, GAME_MASTER, or SCIENTIST; never SYSTEM_ADMIN).
-  princesspink.common.v1.UUID user_id = 2;
+  princesspink.common.v1.Uuid user_id = 2;
   // banned_by_admin_id is the MFA-verified SYSTEM_ADMIN who enacted the ban.
-  princesspink.common.v1.UUID banned_by_admin_id = 3;
+  princesspink.common.v1.Uuid banned_by_admin_id = 3;
   // prior_role records the user's role immediately before banning (GM role is permanently stripped).
   princesspink.common.v1.Role prior_role = 4;
   // reason is the mandatory audit rationale for the ban.
@@ -70,7 +70,7 @@ message UserBanRecord {
   // lifted_at is the UTC timestamp when the ban was lifted, if unbanned.
   optional google.protobuf.Timestamp lifted_at = 7;
   // lifted_by_admin_id is the SYSTEM_ADMIN who lifted the ban, if unbanned.
-  optional princesspink.common.v1.UUID lifted_by_admin_id = 8;
+  optional princesspink.common.v1.Uuid lifted_by_admin_id = 8;
   // lift_reason is the audit rationale for lifting the ban, if unbanned.
   string lift_reason = 9;
 }
@@ -96,7 +96,7 @@ message EcoModePolicy {
   // tier_overrides lists bounded per-tier cooldowns and active auto-expiring wake pins.
   repeated EcoTierOverride tier_overrides = 2;
   // updated_by_admin_id is the SYSTEM_ADMIN who last modified the policy.
-  princesspink.common.v1.UUID updated_by_admin_id = 3;
+  princesspink.common.v1.Uuid updated_by_admin_id = 3;
   // updated_at is the UTC timestamp of the last policy update.
   google.protobuf.Timestamp updated_at = 4;
 }
@@ -201,13 +201,13 @@ message BootstrapSystemAdminRequest {
   // environment identifies the deployment environment ("local", "dev", "staging", or "prod").
   string environment = 5;
   // correlation_id is the UUIDv7 setup correlation identifier.
-  princesspink.common.v1.UUID correlation_id = 6;
+  princesspink.common.v1.Uuid correlation_id = 6;
 }
 
 // BootstrapSystemAdminResponse confirms sealed provisioning of the initial SYSTEM_ADMIN.
 message BootstrapSystemAdminResponse {
   // admin_user_id is the UUIDv7 of the provisioned SYSTEM_ADMIN account.
-  princesspink.common.v1.UUID admin_user_id = 1;
+  princesspink.common.v1.Uuid admin_user_id = 1;
   // bootstrap_completed_at is the UTC timestamp sealed in user_admin.system_state.
   google.protobuf.Timestamp bootstrap_completed_at = 2;
   // service_version identifies the user-admin build that sealed system_state.
@@ -219,7 +219,7 @@ message RequestGmPromotionRequest {
   // actor identifies the requesting active PLAYER.
   princesspink.common.v1.ActorContext actor = 1;
   // target_gm_user_id identifies the existing active GAME_MASTER being asked to promote.
-  princesspink.common.v1.UUID target_gm_user_id = 2;
+  princesspink.common.v1.Uuid target_gm_user_id = 2;
   // request_note is a short non-explicit introduction or campaign motivation note.
   string request_note = 3;
 }
@@ -237,7 +237,7 @@ message CancelGmPromotionRequestRequest {
   // actor identifies the requesting PLAYER who owns the pending request.
   princesspink.common.v1.ActorContext actor = 1;
   // request_id is the UUIDv7 identifier of the pending promotion request.
-  princesspink.common.v1.UUID request_id = 2;
+  princesspink.common.v1.Uuid request_id = 2;
 }
 
 // CancelGmPromotionRequestResponse returns the cancelled promotion request record.
@@ -273,7 +273,7 @@ message ApproveGmPromotionRequestRequest {
   // actor identifies the addressed active GAME_MASTER (MFA enforced when REQUIRE_GM_MFA=true).
   princesspink.common.v1.ActorContext actor = 1;
   // request_id is the UUIDv7 identifier of the PENDING promotion request.
-  princesspink.common.v1.UUID request_id = 2;
+  princesspink.common.v1.Uuid request_id = 2;
   // decision_reason is an optional note recorded in audit logs.
   string decision_reason = 3;
 }
@@ -293,7 +293,7 @@ message RejectGmPromotionRequestRequest {
   // actor identifies the addressed active GAME_MASTER.
   princesspink.common.v1.ActorContext actor = 1;
   // request_id is the UUIDv7 identifier of the PENDING promotion request.
-  princesspink.common.v1.UUID request_id = 2;
+  princesspink.common.v1.Uuid request_id = 2;
   // decision_reason explains why the request was declined.
   string decision_reason = 3;
 }
@@ -312,7 +312,7 @@ message NominateInitialGameMasterRequest {
   // actor identifies the MFA-verified SYSTEM_ADMIN.
   princesspink.common.v1.ActorContext actor = 1;
   // target_player_user_id identifies the active PLAYER nominated as the initial GAME_MASTER.
-  princesspink.common.v1.UUID target_player_user_id = 2;
+  princesspink.common.v1.Uuid target_player_user_id = 2;
   // rationale is the mandatory governance justification recorded in user_admin.audit_logs.
   string rationale = 3;
 }
@@ -332,7 +332,7 @@ message RevokeGameMasterRoleRequest {
   // actor identifies the MFA-verified SYSTEM_ADMIN.
   princesspink.common.v1.ActorContext actor = 1;
   // target_user_id identifies the GAME_MASTER whose GM role is being revoked.
-  princesspink.common.v1.UUID target_user_id = 2;
+  princesspink.common.v1.Uuid target_user_id = 2;
   // rationale is the mandatory governance justification recorded in user_admin.audit_logs.
   string rationale = 3;
 }
@@ -342,7 +342,7 @@ message RevokeGameMasterRoleResponse {
   // user is the reverted PLAYER profile.
   UserProfile user = 1;
   // paused_group_ids lists active Groups transitioned into PAUSED_NO_GM.
-  repeated princesspink.common.v1.UUID paused_group_ids = 2;
+  repeated princesspink.common.v1.Uuid paused_group_ids = 2;
   // cancelled_promotion_request_count is the count of pending incoming requests cancelled.
   int32 cancelled_promotion_request_count = 3;
   // service_version identifies the user-admin build that revoked the GM role.
@@ -354,7 +354,7 @@ message BanUserRequest {
   // actor identifies the MFA-verified SYSTEM_ADMIN.
   princesspink.common.v1.ActorContext actor = 1;
   // target_user_id identifies the user to ban (never self or sole SYSTEM_ADMIN).
-  princesspink.common.v1.UUID target_user_id = 2;
+  princesspink.common.v1.Uuid target_user_id = 2;
   // reason is the mandatory ban rationale stored immutably in user_admin.user_bans.
   string reason = 3;
 }
@@ -364,7 +364,7 @@ message BanUserResponse {
   // ban is the persisted user_admin.user_bans record.
   UserBanRecord ban = 1;
   // paused_group_ids lists active Groups transitioned into PAUSED_NO_GM if the user was a GM.
-  repeated princesspink.common.v1.UUID paused_group_ids = 2;
+  repeated princesspink.common.v1.Uuid paused_group_ids = 2;
   // revoked_session_count is the number of active sessions immediately revoked.
   int32 revoked_session_count = 3;
   // service_version identifies the user-admin build that enacted the ban.
@@ -376,7 +376,7 @@ message UnbanUserRequest {
   // actor identifies the MFA-verified SYSTEM_ADMIN.
   princesspink.common.v1.ActorContext actor = 1;
   // target_user_id identifies the currently BANNED user to reinstate.
-  princesspink.common.v1.UUID target_user_id = 2;
+  princesspink.common.v1.Uuid target_user_id = 2;
   // lift_reason is the mandatory rationale recorded on user_admin.user_bans.
   string lift_reason = 3;
 }
@@ -396,9 +396,9 @@ message ReassignPausedGroupGmRequest {
   // actor identifies the MFA-verified SYSTEM_ADMIN.
   princesspink.common.v1.ActorContext actor = 1;
   // group_id identifies the PAUSED_NO_GM Group being reassigned.
-  princesspink.common.v1.UUID group_id = 2;
+  princesspink.common.v1.Uuid group_id = 2;
   // new_game_master_user_id identifies an active GAME_MASTER accepting stewardship.
-  princesspink.common.v1.UUID new_game_master_user_id = 3;
+  princesspink.common.v1.Uuid new_game_master_user_id = 3;
   // rationale is the mandatory governance justification recorded in audit logs.
   string rationale = 4;
 }
@@ -406,9 +406,9 @@ message ReassignPausedGroupGmRequest {
 // ReassignPausedGroupGmResponse confirms reassignment of the paused Group.
 message ReassignPausedGroupGmResponse {
   // group_id is the reassigned Group UUIDv7.
-  princesspink.common.v1.UUID group_id = 1;
+  princesspink.common.v1.Uuid group_id = 1;
   // new_game_master_user_id is the new managing GAME_MASTER UUIDv7.
-  princesspink.common.v1.UUID new_game_master_user_id = 2;
+  princesspink.common.v1.Uuid new_game_master_user_id = 2;
   // service_version identifies the user-admin build that reassigned the Group.
   string service_version = 3;
 }
@@ -418,7 +418,7 @@ message ArchivePausedGroupRequest {
   // actor identifies the MFA-verified SYSTEM_ADMIN.
   princesspink.common.v1.ActorContext actor = 1;
   // group_id identifies the PAUSED_NO_GM Group to archive.
-  princesspink.common.v1.UUID group_id = 2;
+  princesspink.common.v1.Uuid group_id = 2;
   // rationale is the mandatory governance justification recorded in audit logs.
   string rationale = 3;
 }
@@ -426,7 +426,7 @@ message ArchivePausedGroupRequest {
 // ArchivePausedGroupResponse confirms archival of the paused Group.
 message ArchivePausedGroupResponse {
   // group_id is the archived Group UUIDv7.
-  princesspink.common.v1.UUID group_id = 1;
+  princesspink.common.v1.Uuid group_id = 1;
   // archived_at is the UTC timestamp when the Group became ARCHIVED.
   google.protobuf.Timestamp archived_at = 2;
   // service_version identifies the user-admin build that archived the Group.
@@ -508,7 +508,7 @@ message UnpinTierResponse {
 // GetActiveRolePresenceRequest queries non-PII active-session presence counts for Eco reconciliation.
 message GetActiveRolePresenceRequest {
   // correlation_id is the UUIDv7 request correlation identifier from eco-orchestrator.
-  princesspink.common.v1.UUID correlation_id = 1;
+  princesspink.common.v1.Uuid correlation_id = 1;
 }
 
 // GetActiveRolePresenceResponse returns aggregate role-presence counts and active Group counts.

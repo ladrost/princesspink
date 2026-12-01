@@ -96,7 +96,7 @@ princesspink/
 │   ├── Concept.md          # Comprehensive technical concept & architecture specification
 │   ├── ROADMAP.md          # High-level project roadmap, Phase 0 exit gates & issue triage
 │   ├── SETUP.md            # End-to-end 9-stage Setup & Bootstrap guide (local Linux & Azure AKS)
-│   ├── api/                # OpenAPI & Protobuf API specifications
+│   ├── api/                # OpenAPI 3.1.0, WebSocket (ADR-0022) & initial Protobuf API specs (`README.md`)
 │   ├── architecture/       # Architecture Decision Records (ADRs) & infrastructure specs
 │   ├── domain/             # Normalized (>=3NF, acyclic) data models & DDD bounded contexts (`data-models.md`)
 │   └── runbooks/           # Operational & incident response runbooks
@@ -178,7 +178,7 @@ PrincessPink is currently in **Phase 0 / Architectural Foundation**. See [`docs/
 - **[Domain Data Models & Bounded Contexts (`docs/domain/data-models.md`)](docs/domain/data-models.md)** — Authoritative ≥3NF PostgreSQL 18+ and SQLite physical schemas, anti-over-normalization ledger, strictly acyclic tree/DAG foreign-key graphs, and DDD Bounded Context boundaries per microservice.
 - **[Project Roadmap (`docs/ROADMAP.md`)](docs/ROADMAP.md)** — High-level project roadmap (Phases 0–5), Phase 0 → Phase 1 transition criteria, phase exit gates, and GitHub issue triage.
 - **[System Setup & Bootstrap Guide (`docs/SETUP.md`)](docs/SETUP.md)** — End-to-end 9-stage (Stages 0–8) idempotent setup blueprint for local Linux dev/test (`make dev-up`, `make setup-local`, `make setup-verify`) and Azure AKS cloud deployments ([ADR-0017](docs/architecture/ADR-0017-system-setup-and-bootstrap-process.md)).
-- **[API Specifications (`docs/api/`)](docs/api/)** — OpenAPI and Protobuf contract documentation (planned).
+- **[API Specifications (`docs/api/README.md`)](docs/api/README.md)** — Contract-first API governance, strict 6-page public vs. login-wall OpenAPI 3.1.0 (`edge-auth-groups-v1.yaml`), `ADR-0022` WebSocket classification & frame registry (`websocket-contracts-v1.md`), and Phase 1 Protobuf blueprints (`common/v1`, `useradmin/v1`).
 - **[Architecture Docs (`docs/architecture/`)](docs/architecture/)** — Architecture Decision Records (ADRs) and infrastructure specifications:
   - [ADR-0001: Minimum PostgreSQL Version (PostgreSQL 18+)](docs/architecture/ADR-0001-minimum-postgresql-version.md)
   - [ADR-0002: World Chat in a Microservice Environment & Player World Chat Server Selection](docs/architecture/ADR-0002-world-chat-microservices-and-server-selection.md)
