@@ -1,0 +1,370 @@
+# PrincessPink — API Contracts & Contract-First Governance (`docs/api`)
+
+- **Status:** Authoritative Specification *(Phase 0 — Gate 4 / Issue `#50`; governs contract-first OpenAPI, WebSocket, gRPC/Protobuf, and NATS JetStream development across Phases 1–5)*
+- **Last Updated:** 2026-12-01
+- **License:** [BSD-3-Clause](../../LICENSE)
+- **Authoritative References:** [`docs/Concept.md`](../Concept.md), [`docs/domain/data-models.md`](../domain/data-models.md), [`docs/ROADMAP.md`](../ROADMAP.md), [`docs/SETUP.md`](../SETUP.md), [`AGENTS.md`](../../AGENTS.md), [`CONTRIBUTING.md`](../../CONTRIBUTING.md), [`SECURITY.md`](../../SECURITY.md), [`ADR-0001`](../architecture/ADR-0001-minimum-postgresql-version.md)–[`ADR-0023`](../architecture/ADR-0023-linux-binaries-only-for-dev-test-and-prod.md)
+
+---
+
+## Table of Contents
+
+- [1. Overview & Contract-First Principles](#1-overview--contract-first-principles)
+  - [1.1 Phase 0 → Phase 1 Single-Source-of-Truth Promotion Rule](#11-phase-0--phase-1-single-source-of-truth-promotion-rule)
+  - [1.2 Protocol Selection Matrix](#12-protocol-selection-matrix)
+  - [1.3 Non-Negotiable Content Safety, Privacy & Scientific Invariants](#13-non-negotiable-content-safety-privacy--scientific-invariants)
+- [2. Directory Layout & Contract Inventory (Phases 0–5)](#2-directory-layout--contract-inventory-phases-05)
+- [3. External Edge HTTP & OpenAPI 3.1.0 Standards (Go + Gin)](#3-external-edge-http--openapi-310-standards-go--gin)
+  - [3.1 Strict 6-Page Public Allow-List vs. Default-Deny Login Wall](#31-strict-6-page-public-allow-list-vs-default-deny-login-wall)
+  - [3.2 OpenAPI 3.1.0 Authoring, Versioning, Security & Caching Rules](#32-openapi-310-authoring-versioning-security--caching-rules)
+  - [3.3 Standardized Error Responses (RFC 9457 Problem Details)](#33-standardized-error-responses-rfc-9457-problem-details)
+  - [3.4 Identifiers, Timestamps, Pagination & HTTP Status Mapping](#34-identifiers-timestamps-pagination--http-status-mapping)
+- [4. WebSocket Classification & Contract Rules (`ADR-0022`)](#4-websocket-classification--contract-rules-adr-0022)
+- [5. Internal gRPC & Protocol Buffers Governance (`libs/proto`, `ADR-0005`)](#5-internal-grpc--protocol-buffers-governance-libsproto-adr-0005)
+  - [5.1 Protobuf Authoring & Go Best Practices](#51-protobuf-authoring--go-best-practices)
+  - [5.2 `buf` Linting (`STANDARD` + `COMMENTS`), Breaking Detection & Versioning](#52-buf-linting-standard--comments-breaking-detection--versioning)
+  - [5.3 Domain & Security Invariants Encoded Structurally in Contracts](#53-domain--security-invariants-encoded-structurally-in-contracts)
+  - [5.4 gRPC Transport Security (mTLS), Metadata, Deadlines & Status Mapping](#54-grpc-transport-security-mtls-metadata-deadlines--status-mapping)
+- [6. Asynchronous NATS JetStream Event Contracts & Transactional Outbox](#6-asynchronous-nats-jetstream-event-contracts--transactional-outbox)
+- [7. Setup, Bootstrap & Internal Operational Endpoints](#7-setup-bootstrap--internal-operational-endpoints)
+- [8. Validation Workflow & API Contract Pull Request Checklist](#8-validation-workflow--api-contract-pull-request-checklist)
+
+---
+
+## 1. Overview & Contract-First Principles
+
+**PrincessPink** is an open-source, pure-Go (`Go 1.27+`, [`ADR-0011`](../architecture/ADR-0011-go-as-sole-programming-language.md)), multi-module microservice platform modeling scientific population-level human reproduction and generational lineage through a pen-and-paper RPG interface. Every microservice owns its isolated PostgreSQL 18+ schema or SQLite store ([`docs/domain/data-models.md`](../domain/data-models.md)) and communicates strictly across explicit, versioned API boundaries.
+
+To prevent tight coupling, implicit breaking changes, and security drift across 35+ independently versioned microservices, PrincessPink mandates **contract-first development** starting in Phase 0 and enforced continuously across Phases 1–5:
+
+1. **Design and Review Contracts Before Writing Handlers:** Every new external HTTP route, WebSocket stream, internal gRPC service, or NATS JetStream event must be specified and peer-reviewed in OpenAPI 3.1.0, the WebSocket Contract Registry, or Protocol Buffers **before** implementing Go handlers or client calls.
+2. **Defense-in-Depth Security at Every Boundary:** Contracts structurally enforce the **6-page public webpage allow-list** and default-deny login wall ([`ADR-0013`](../architecture/ADR-0013-static-website-service-and-public-results-presentation.md)), **4-role RBAC** (`PLAYER`, `GAME_MASTER`, `SYSTEM_ADMIN`, `SCIENTIST`) with hard `SYSTEM_ADMIN` single-role exclusivity ([`ADR-0010`](../architecture/ADR-0010-user-admin-auth-rbac-and-group-management.md)), **1:1 private subnet isolation & end-to-end TLS 1.3 / mTLS** ([`ADR-0012`](../architecture/ADR-0012-private-subnet-isolation-and-encrypted-cloud-communication.md)), and **zero public exposure** of Private Technical System Administration ([`ADR-0016`](../architecture/ADR-0016-technical-system-administration.md)) or setup endpoints ([`ADR-0017`](../architecture/ADR-0017-system-setup-and-bootstrap-process.md)).
+3. **Compulsory Contract Documentation ([`ADR-0014`](../architecture/ADR-0014-compulsory-go-and-open-source-source-code-documentation.md)):** Every OpenAPI operation, schema, parameter, and response—and every `.proto` service, RPC, message, field, enum, enum value, and oneof—must carry clear, accurate documentation with SPDX BSD-3-Clause headers and zero-violence/zero-nudity examples.
+4. **Pure-Go & Linux-Only Tooling ([`ADR-0011`](../architecture/ADR-0011-go-as-sole-programming-language.md), [`ADR-0023`](../architecture/ADR-0023-linux-binaries-only-for-dev-test-and-prod.md)):** All API code generation, validation, servers, and clients run exclusively on Linux (`GOOS=linux`, `CGO_ENABLED=0`, `linux/amd64` and `linux/arm64`) using standard Go and `buf` tooling—zero Node.js/Python/Java codegen toolchains and zero Windows or macOS binaries.
+
+### 1.1 Phase 0 → Phase 1 Single-Source-of-Truth Promotion Rule
+
+During **Phase 0 (Concept & Architectural Foundation)**, no Go modules (`go.mod`) are committed under `libs/` or `services/` yet ([`docs/ROADMAP.md`](../ROADMAP.md) §2). To guarantee contract-first readiness for Phase 1 while preventing dual-copy drift later, PrincessPink separates permanent API specifications from Phase 0 Protobuf blueprints cleanly:
+
+| Contract Artifact | Phase 0 Location *(Today)* | Phase 1+ Authoritative Location | Drift-Prevention Rule |
+| :--- | :--- | :--- | :--- |
+| **API Governance & Catalog** | `docs/api/README.md` | `docs/api/README.md` | Permanently maintained as the entry point and index for all HTTP, WebSocket, gRPC, and event contracts. |
+| **OpenAPI 3.1.0 Specs** | `docs/api/openapi/*.yaml` | `docs/api/openapi/*.yaml` | Permanently owned under `docs/api/openapi/`; validated in CI and referenced by `frontend-*` microservices. |
+| **WebSocket Classification & Frame Registry** | `docs/api/websockets/websocket-contracts-v1.md` | `docs/api/websockets/websocket-contracts-v1.md` | Permanently owned under `docs/api/websockets/`; enforces [`ADR-0022`](../architecture/ADR-0022-websocket-website-ui-counterparts-and-internal-data-transfer.md) on every PR adding a WebSocket. |
+| **Protobuf `.proto` Contracts & `buf.yaml`** | `docs/api/proto/princesspink/...` *(Phase 0 contract-first blueprints)* | **`libs/proto/princesspink/...`** ([`ADR-0005`](../architecture/ADR-0005-shared-grpc-protobuf-contracts.md)) | **Move (promote), never duplicate.** When Phase 1 initializes the `libs/proto` Go module (`go.mod`, `buf.yaml`, `buf.gen.yaml`, `gen/go/`, `grpcutil`), move `docs/api/proto/` into `libs/proto/`, delete `docs/api/proto/`, and link directly from `docs/api/README.md` to `libs/proto/`. |
+
+### 1.2 Protocol Selection Matrix
+
+| Communication Boundary | Standard Protocol | Specification Format | Cloud Transport Security ([`ADR-0012`](../architecture/ADR-0012-private-subnet-isolation-and-encrypted-cloud-communication.md)) | Preferred Go Implementation |
+| :--- | :--- | :--- | :--- | :--- |
+| **Public & Authenticated Browser Edge** | HTTPS (`HTML/HTMX` + JSON `/api/v1/*`) | **OpenAPI 3.1.0** (`docs/api/openapi/`) | TLS 1.3 at Azure Front Door + TLS 1.3 / mTLS re-encryption to `frontend-*` | Go 1.27+ **Gin** (`html/template` / `templ`, strict CSP) |
+| **Browser Real-Time Push / Chat** | **`USER_FACING`** WebSocket (`wss://`) | **WebSocket Registry** (`docs/api/websockets/`) | TLS 1.3 `wss://`, cookie-only auth, exact `Origin` allow-list, paired 1:1 with `frontend-*` UI ([`ADR-0022`](../architecture/ADR-0022-websocket-website-ui-counterparts-and-internal-data-transfer.md)) | `github.com/coder/websocket` (pure Go) |
+| **Internal Synchronous Service-to-Service RPC** | **gRPC / HTTP/2** | **Protobuf (`proto3`)** (`docs/api/proto/` → `libs/proto/`) | Mandatory **mTLS (TLS 1.3)** via `libs/proto/grpcutil` (`cert-manager` / SPIFFE) | `google.golang.org/grpc` + `google.golang.org/protobuf` |
+| **Internal Asynchronous Events & Chat Fan-Out** | **NATS JetStream** | **Protobuf `EventEnvelope`** (`libs/proto`) | Mandatory **TLS 1.3 / mTLS** on client, cluster, and leaf-node links | `github.com/nats-io/nats.go` + transactional outbox |
+| **Specialized Internal Stream Transfer** *(opt-in only)* | **`INTERNAL_DATA_TRANSFER`** WebSocket (`wss://`) | **WebSocket Registry** + `libs/proto` frames | Private-subnet **mTLS (TLS 1.3)** owned directly by the asking microservice — **no website counterpart** ([`ADR-0022`](../architecture/ADR-0022-websocket-website-ui-counterparts-and-internal-data-transfer.md)) | `github.com/coder/websocket` (pure Go) |
+| **Internal Operational Probes & Metrics** | HTTP/HTTPS on dedicated admin port (`:9090`) | Standard health & Prometheus exposition | Internal cluster-only TLS 1.3 / mTLS; **never** exposed on public ingress | `libs/telemetry` + `grpc.health.v1.Health` |
+
+### 1.3 Non-Negotiable Content Safety, Privacy & Scientific Invariants
+
+Every API request, response, error message, OpenAPI example, `.proto` comment, and WebSocket payload **must** uphold:
+
+1. **Zero Violence, Zero Gore & Zero Nudity ([`docs/Concept.md`](../Concept.md) §1.3):** Reproduction, anatomy, and mortality are represented exclusively through neutral clinical terminology, scientific metrics, and tabletop RPG abstractions—never explicit text, graphic imagery, or violence.
+2. **Portrait Isolation & Child Safety ([`ADR-0020`](../architecture/ADR-0020-character-desire-points-and-biological-recovery.md), [`ADR-0021`](../architecture/ADR-0021-female-breast-size-clinical-appearance-pregnancy-desire-and-mortality.md)):** `portrait-renderer` and `attr-portrait-traits` contracts are strictly restricted to head-and-shoulders comic facial features and must **never** carry `CHARACTER_BREAST_PROFILE` fields. Pre-pubertal characters enforce hard `0 / 0 DP` (`PRE_PUBERTAL`) and `0 mL` (`PRE_PUBERTAL`) child-safety locks.
+3. **Zero-PII Logs, Events & Statistics ([`ADR-0003`](../architecture/ADR-0003-shared-logging-library.md), [`ADR-0015`](../architecture/ADR-0015-scientific-access-role-and-biology-statistics-microservices.md)):** JWT claims, NATS JetStream events, Prometheus metrics, and `stats.*` APIs must never expose emails, password hashes, MFA secrets, raw chat bodies, or raw subject PII; biology statistics APIs enforce **k-anonymity (`k >= 10`)** plus complementary secondary suppression.
+4. **Scientific Traceability (`service_version`):** Every simulation, statistics, and domain response/event carries the producing microservice's semantic `service_version` (embedded via `-ldflags` from `services/<service>/VERSION`) alongside a `correlation_id` (UUIDv7).
+
+---
+
+## 2. Directory Layout & Contract Inventory (Phases 0–5)
+
+```text
+docs/api/
+├── README.md                                  # This authoritative API architecture & governance guide
+├── openapi/
+│   └── edge-auth-groups-v1.yaml               # Phase 1-2 OpenAPI 3.1.0 spec (6 public pages, Auth/MFA, Eco /eco/status, #81 Governance, Groups)
+├── websockets/
+│   └── websocket-contracts-v1.md              # ADR-0022 WebSocket classification (USER_FACING vs. INTERNAL_DATA_TRANSFER) & v1 chat frames
+└── proto/                                     # Phase 0 blueprints — PROMOTED (moved) into libs/proto/ at Phase 1 start (ADR-0005)
+    ├── buf.yaml                               # Reference Buf v2 lint (STANDARD + COMMENTS) & breaking (FILE) configuration
+    └── princesspink/
+        ├── common/v1/
+        │   └── common.proto                   # Shared Uuid, SimDate, SimTick, Role, AccountStatus, EcoMode, PageRequest, ErrorDetail, ActorContext, EventEnvelope
+        └── useradmin/v1/
+            ├── auth.proto                     # AuthService (PLAYER|SCIENTIST-only RegistrationRole) & UserService (no UpdateUserRole)
+            ├── governance.proto               # RoleGovernanceService (#81/#82) & EcoPolicyService (#83)
+            ├── group.proto                    # GroupService & AuthorizationService (AuthorizeAction, 2-char scalar AuthorizeSimulationStart)
+            └── events.proto                   # Non-PII USERS_GOVERNANCE NATS JetStream event payloads (#81, #82, #83)
+```
+
+### Master Contract Roadmap Inventory
+
+| Contract Package / File | Format | Owning Service(s) | Private Subnet (`ADR-0012`) | Eco Tier (`ADR-0018`) | Target Phase | Status |
+| :--- | :--- | :--- | :--- | :--- | :---: | :---: |
+| [`openapi/edge-auth-groups-v1.yaml`](openapi/edge-auth-groups-v1.yaml) | OpenAPI 3.1.0 | `frontend-gateway`, `frontend-website`, `user-admin` | `snet-frontend`, `snet-user-admin` | Tier 0 (Core) | Phase 1–2 | **Drafted (Phase 0)** |
+| [`websockets/websocket-contracts-v1.md`](websockets/websocket-contracts-v1.md) | WebSocket `v1` | `frontend-chat` (`chat-service`, `chat-world-registry`) & optional future `frontend-*` | `snet-frontend`, `snet-chat` | Tier 3 (`chat`) | Phase 2–5 | **Drafted (Phase 0)** |
+| [`proto/.../common/v1/common.proto`](proto/princesspink/common/v1/common.proto) | Protobuf `v1` | Shared across all microservices (`libs/proto`) | All subnets | All tiers | **Phase 1** | **Drafted (Phase 0)** |
+| [`proto/.../useradmin/v1/*.proto`](proto/princesspink/useradmin/v1/auth.proto) | Protobuf `v1` | `user-admin` (`Auth`, `User`, `RoleGovernance`, `EcoPolicy`, `Group`, `Authorization`, `Events`) | `snet-user-admin` | Tier 0 (Core) | **Phase 1** | **Drafted (Phase 0)** |
+| `princesspink.website.v1` + `openapi/edge-website-portal-v1.yaml` | Protobuf + OpenAPI | `website-service`, `frontend-website` (public 3 static pages, `/admin/website/*`, `/pages/:slug`, `/portal/*`) | `snet-website`, `snet-frontend` | Tier 0 (Core) | Phase 2 | Planned |
+| `princesspink.chat.v1` | Protobuf `v1` | `chat-world-registry`, `chat-service` (`ListWorldServers`, `SwitchWorldServer`, `SendMessage`, moderation) | `snet-chat` | Tier 3 (`chat`) | Phase 2 | Planned |
+| `princesspink.character.v1` + `openapi/edge-sheets-lineage-v1.yaml` | Protobuf + OpenAPI | `character-registry`, `sheet-aggregator` (temporal `GetCharacterStateAtSimTick`, `LineageService`, `CharacterTransferService`, `ValidateSimulationPairAndTimelines`, `ValidateFemaleBiologicalWindow`) | `snet-character-sheet` | Tier 2 (`gameplay-sheets`) | Phase 2 | Planned |
+| `princesspink.attribute.v1` | Protobuf `v1` | `sheet-aggregator`, all `attr-*` services (`AttributeCalculator.Calculate`), head-and-shoulders-only `portrait-renderer` | `snet-character-sheet`, `snet-frontend` | Tier 2 (`gameplay-sheets`) | Phase 2 | Planned |
+| `princesspink.simulation.v1` + `openapi/edge-simulation-gm-v1.yaml` | Protobuf + OpenAPI | 18 `sim-*` services (`sim-clock`, `sim-character-generator`, `sim-roleplay`, gamete & lifecycle services) | `snet-simulation` | Tier 4A / 4B | Phase 3–4 | Planned |
+| `princesspink.gamification.v1` | Protobuf `v1` | `gamification-service` (`ProgressionService` `ADR-0019`, Dynasty Chronicle, Codex, Milestones, Challenges, Almanacs) | `snet-character-sheet` | Tier 2 (`gameplay-sheets`) | Phase 4 | Planned |
+| `princesspink.statistics.v1` + `openapi/edge-science-v1.yaml` | Protobuf + OpenAPI | `stats-ingestor`, `stats-aggregator`, 5 `stats-*` calculators, `frontend-science` (`SCIENTIST`-only `/science/*`, `k >= 10`) | `snet-statistics`, `snet-frontend` | Tier 1 (`statistics`) | Phase 4 | Planned |
+| `princesspink.eco.v1` | Protobuf `v1` | `eco-orchestrator` (`EnsureTierAwake`, `GetTierStatus`, `GetEcoOverview`, KEDA `ExternalPushScaler`) | `snet-observability` | Tier 0 (Core) | Phase 5 *(events in Phase 1)* | Planned |
+| `princesspink.sysadmin.v1` + `openapi/private-sysadmin-v1.yaml` | Protobuf + OpenAPI | `frontend-sysadmin`, `sysadmin-service`, `sysadmin-azcli-runner` Jobs (strictly Private ILB — `404` on public edge) | `snet-sysadmin` | Always-On (`prod`) / `0` idle Jobs | Phase 5 | Planned |
+
+---
+
+## 3. External Edge HTTP & OpenAPI 3.1.0 Standards (Go + Gin)
+
+### 3.1 Strict 6-Page Public Allow-List vs. Default-Deny Login Wall
+
+Per [`ADR-0013`](../architecture/ADR-0013-static-website-service-and-public-results-presentation.md), [`ADR-0016`](../architecture/ADR-0016-technical-system-administration.md), and [`ADR-0017`](../architecture/ADR-0017-system-setup-and-bootstrap-process.md), `frontend-gateway` enforces a **closed, default-deny public allow-list**. Exactly **six (6) webpages** (plus their exact unauthenticated auth submission actions and immutable `/static/*` theme assets) are reachable without authentication:
+
+| Route Pattern | Access Boundary | Allowed Role(s) | Backing Edge / Backend | Cache Policy & Security Notes |
+| :--- | :--- | :--- | :--- | :--- |
+| **`/`**, **`/imprint`**, **`/privacy`** | **Public (3 of 6)** | Unauthenticated or any | `frontend-website` → `website-service` | `Cache-Control: public, max-age=60, stale-while-revalidate=300` + strong `ETag`; **zero microservice result widgets**; **zero WebSockets**. |
+| **`/auth/sign-in`**, **`/auth/sign-up`**, **`/auth/password-reset`** *(+ `/api/v1/auth/{login,mfa/verify,register,password-reset/*}`)* | **Public (3 of 6)** | Unauthenticated | `frontend-gateway` → `user-admin` | **`Cache-Control: private, no-store`**; CSRF token; SignUp accepts strictly `PLAYER` \| `SCIENTIST`; zero WebSockets. |
+| `/eco/status` | **Login Wall** | Any `ACTIVE` role *(scoped to role's allowed tiers)* | `frontend-gateway` → `eco-orchestrator` | Auth + RBAC verified **before** querying `eco-orchestrator` (anti-Denial-of-Wallet); `Cache-Control: private, no-store`. |
+| `/portal/status` | **Login Wall** | `PLAYER`, `GAME_MASTER`, `SYSTEM_ADMIN`, `SCIENTIST` | `frontend-website` → `website-service` | Reads Tier 0 cached `website.service_result_snapshots` (never wakes sleeping Eco tiers); `private, no-store`. |
+| `/portal/statistics` | **Login Wall** | `PLAYER`, `GAME_MASTER`, `SCIENTIST` | `frontend-website` → `website-service` | High-level `k >= 10` snapshot summary only; `private, no-store`. |
+| `/portal/worlds`, `/portal/almanacs`, `/portal/codex` | **Login Wall** | `PLAYER`, `GAME_MASTER` only *(denied `SCIENTIST`, `SYSTEM_ADMIN`)* | `frontend-website` → `website-service` | Strictly opt-in `community_visibility = true` Groups; non-owned lineage nodes redacted to 3 fields. |
+| `/pages/:slug` | **Login Wall** | Explicit `website.page_allowed_roles` (`>= 1` role) | `frontend-website` → `website-service` | Custom static pages can never be marked `PUBLIC` (PostgreSQL `CHECK`). |
+| `/account/gm-promotion`, `/api/v1/account/gm-promotions*` | **Login Wall** | `PLAYER` only | `frontend-gateway` → `user-admin` | Peer GM promotion requests (`requester != target_gm`). |
+| `/sheets/*`, `/sheets/lineage*`, `/sheets/transfers*`, `/sheets/progression*`, `/portraits/*`, `/api/v1/groups*` | **Login Wall** | `PLAYER`, `GAME_MASTER` *(denied `SCIENTIST`, `SYSTEM_ADMIN`)* | `frontend-sheets`, `portrait-renderer` → `character-registry`, `sheet-aggregator`, `gamification-service`, `user-admin` | Strict ownership checks, `REALISTIC_FOG`, 3-field non-owned redaction, head-and-shoulders-only portraits, `private, no-store`. |
+| `/gm/*`, `/gm/promotions`, `/gm/groups/:id/*` | **Login Wall** | `GAME_MASTER` only *(own managed Group `G`)* | `frontend-gm` → `user-admin`, `sim-clock`, `sim-roleplay`, `character-registry`, `gamification-service` | Exclusive in-Group simulation starts, GM RP triggers, transfer reversal while `G.status != ARCHIVED`. |
+| `/chat/*`, `wss://<host>/chat/ws` | **Login Wall** | `PLAYER`, `GAME_MASTER` only | `frontend-chat` → `chat-service`, `chat-world-registry` | Mandatory paired UI (`ADR-0022`), cookie-only auth, exact `Origin` check, immediate revocation close. |
+| `/science/*`, `/api/v1/science/*` | **Login Wall** | **`SCIENTIST` only** *(denied `PLAYER`, `GAME_MASTER`, `SYSTEM_ADMIN`)* | `frontend-science` → `stats-aggregator` + 5 `stats-*` | Read-only de-identified statistics, `k >= 10` suppression, audited aggregate exports only. |
+| `/admin/website/*`, `/admin/users/*`, `/api/v1/admin/users/*` | **Login Wall + MFA** | MFA-verified **`SYSTEM_ADMIN` only** | `frontend-website` → `website-service`, `user-admin` | Protected editorial CMS, initial GM nomination (`active_gm_count == 0`), GM revocation, user banning. |
+| **`/admin/system/*`** | **Private ILB Only** (`snet-sysadmin`) | MFA-verified **`SYSTEM_ADMIN` only** over VPN/Bastion | `frontend-sysadmin` → `sysadmin-service` | **Unconditionally returns `404 Not Found` on public Azure Front Door & `frontend-gateway`** (`ADR-0016`). Fresh `<= 5 min` MFA step-up for Tier H. |
+| **`/setup`, `/install`, `/bootstrap`, `/public/*`, `/metrics`** | **FORBIDDEN ON EDGE** | None | Never routed on public ingress | Zero public setup wizard (`ADR-0017`); zero unauthenticated `/public/*` showcases (`ADR-0013`); `/metrics` internal-only (`ADR-0004`). |
+
+**Unauthenticated & Wrong-Role Rejection Semantics:**
+- Browser HTML navigations without a valid session receive **`303 See Other`** redirecting to `/auth/sign-in?next=<validated-same-origin-path>` (strictly rejecting protocol-relative or external URLs to prevent open redirects).
+- API (`/api/v1/*`), HTMX (`HX-Request: true`), and WebSocket upgrade requests without a valid session receive **`401 Unauthorized`** with RFC 9457 `application/problem+json`.
+- Authenticated requests whose role lacks permission receive **`403 Forbidden`** immediately at `frontend-gateway` (and synchronously via `user-admin.AuthorizationService` at the backend) **without triggering Eco Modus wake-ups**.
+
+### 3.2 OpenAPI 3.1.0 Authoring, Versioning, Security & Caching Rules
+
+All HTTP/REST and edge specifications under `docs/api/openapi/` must follow these Open Source & Go standards:
+
+1. **OpenAPI Version & License Header:** Target **OpenAPI `3.1.0`** (aligned with JSON Schema Draft 2020-12), begin every YAML file with `# SPDX-License-Identifier: BSD-3-Clause`, and populate `info.license` (`identifier: BSD-3-Clause`), `info.contact`, `servers`, and `tags`.
+2. **Explicit URL Path Versioning:** Version machine-consumed JSON endpoints under `/api/v1/...` (bump to `/api/v2/...` only for breaking payload or behavioral changes while keeping `v1` deprecated during a documented sunset window). Server-rendered HTML/HTMX routes (`/sheets/*`, `/gm/*`, `/science/*`, `/portal/*`) keep stable human-readable paths.
+3. **Default-Deny Global Security:** Declare root-level `security` requiring `SessionCookieAuth` + `CsrfTokenHeader` or `BearerEdDSA`. Only the 6 public webpages and unauthenticated auth-submission operations may override `security: []`.
+4. **Authentication & Session Hygiene ([`ADR-0010`](../architecture/ADR-0010-user-admin-auth-rbac-and-group-management.md)):**
+   - Refresh tokens travel exclusively in `HttpOnly; Secure; SameSite=Strict` cookies with family-based rotation and reuse detection.
+   - Short-lived (`10–15 min`) Ed25519 (`EdDSA`) access JWTs contain strictly non-PII claims (`sub`, `role`, `sid`, `mfa`, `mfa_at`, `scope`, `iat`, `exp`, `kid`).
+   - State-changing browser requests (`POST`, `PUT`, `PATCH`, `DELETE`) using cookies must validate an `X-CSRF-Token` synchronizer token.
+5. **Mandatory Response Headers:**
+   - Every `/auth/*` and authenticated response must emit `Cache-Control: private, no-store`, `Vary: Cookie, Authorization`, `X-Correlation-Id` (UUIDv7), and strict `Content-Security-Policy` (forbidding `unsafe-inline` scripts and external CDNs).
+   - Propagate W3C Trace Context (`traceparent`, `tracestate`) across `frontend-gateway` → `frontend-*` → gRPC backends ([`ADR-0004`](../architecture/ADR-0004-shared-opentelemetry-observability.md)).
+6. **Compulsory Documentation ([`ADR-0014`](../architecture/ADR-0014-compulsory-go-and-open-source-source-code-documentation.md)):** Every operation must define a unique camelCase `operationId`, concise `summary`, rich `description` naming required roles and invariants, typed request/response schemas, all expected error responses (`400`, `401`, `403`, `404`, `409`, `412`, `429`, `503`), and synthetic zero-violence/zero-nudity examples.
+
+### 3.3 Standardized Error Responses (RFC 9457 Problem Details)
+
+All JSON error responses across PrincessPink edge services use `Content-Type: application/problem+json` conforming to **RFC 9457** and mapped deterministically from `princesspink.common.v1.ErrorDetail`. Responses **never** include Go stack traces, raw PostgreSQL/SQLite errors, DSNs, internal hostnames, or other users' PII.
+
+```json
+{
+  "type": "https://princesspink.example/errors/desire-points-satisfied",
+  "title": "Character is currently satisfied and unwilling to start intercourse",
+  "status": 412,
+  "code": "DESIRE_POINTS_SATISFIED",
+  "detail": "One or both selected characters currently have 0 Desire Points and cannot start a reproduction simulation.",
+  "correlation_id": "0195a3d8-7c10-7b2a-9e4f-8a1b2c3d4e5f",
+  "service_version": "0.1.0",
+  "field_violations": []
+}
+```
+
+### 3.4 Identifiers, Timestamps, Pagination & HTTP Status Mapping
+
+- **Identifiers ([`ADR-0007`](../architecture/ADR-0007-shared-uuid-utilities.md)):** All domain resource IDs (`user_id`, `group_id`, `character_id`, `transfer_id`, `request_id`, `correlation_id`) are canonical 36-character lowercase **RFC 9562 UUIDv7** strings. Nil UUIDs (`00000000-0000-0000-0000-000000000000`) are always rejected with `400 Bad Request` / `codes.InvalidArgument`. Security secrets (session IDs/cookies, refresh tokens, invite tokens, password-reset/verification tokens, CSRF tokens) are **never** UUIDs—they use `crypto/rand` tokens of at least 256 bits.
+- **Wall-Clock vs. Simulation Time:**
+  - Real-world wall-clock timestamps (`created_at`, `expires_at`, `published_at`, 7-day transfer deadlines) use **RFC 3339 UTC** (`2026-12-01T20:15:30Z`).
+  - Game Master Group start dates (`sim_start_date`) use explicit **`dd/MM/YYYY`** calendar date format (always starting at **`00:00 h`** in `sim-clock`; represented structurally via `princesspink.common.v1.SimDate` in Protobuf to avoid timezone drift).
+- **Cursor Pagination:** All list endpoints use UUIDv7 keyset/cursor pagination (`cursor` + `limit` clamped server-side to `[1, 100]`, returning `page_info: { next_cursor, has_more }`)—never unbounded `OFFSET` scans.
+- **Canonical HTTP Status Codes:**
+
+| HTTP Status | Meaning in PrincessPink APIs |
+| :---: | :--- |
+| `200 OK` | Successful read, update, or synchronous action. |
+| `201 Created` | New resource persisted (`register`, `createGroup`, `requestGmPromotion`, `createInvitation`). |
+| `202 Accepted` | Accepted asynchronous or anti-enumeration request (`password-reset/request`, long-running SysAdmin Job). |
+| `204 No Content` | Successful action with empty body (`logout`). |
+| `303 See Other` | Login-wall redirect for unauthenticated browser HTML requests to `/auth/sign-in?next=...`. |
+| `400 Bad Request` | Malformed JSON, nil/invalid UUIDv7, invalid `dd/MM/YYYY` date, or schema validation failure. |
+| `401 Unauthorized` | Missing, expired, invalid, or revoked (`user.session.revoked`) authentication credentials. |
+| `403 Forbidden` | Valid session lacking required role (`SCIENTIST`/`SYSTEM_ADMIN` boundaries), MFA, fresh step-up, or ownership; tampered privileged signup (`REGISTRATION_PRIVILEGE_REJECTED`). |
+| `404 Not Found` | Unknown resource, cross-owner hidden resource, or public-edge request to private `/admin/system/*`. |
+| `409 Conflict` | Uniqueness or concurrency conflict (duplicate email, open transfer/promotion request, optimistic lock `version` mismatch, active `LIVE_PRIMARY` conflict). |
+| `412 Precondition Failed` | Domain gate unmet (`active_gm_count > 0` on initial GM nomination, `0 DP` / refractory lockout, `REPLAY_IMMUTABLE` violation, closed biological window, Group already `ARCHIVED`). |
+| `423 Locked` | Account temporarily locked after repeated failed Argon2id logins. |
+| `429 Too Many Requests` | Rate limit or anti-hopping cooldown exceeded (includes `Retry-After`). |
+| `503 Service Unavailable` | Authenticated Eco Modus on-demand tier currently waking (`Retry-After` + `X-PrincessPink-Eco-State: waking`) or transient downstream outage. |
+
+---
+
+## 4. WebSocket Classification & Contract Rules (`ADR-0022`)
+
+Every WebSocket endpoint in PrincessPink falls strictly into one of two classes defined in [`ADR-0022`](../architecture/ADR-0022-websocket-website-ui-counterparts-and-internal-data-transfer.md) and cataloged in [`docs/api/websockets/websocket-contracts-v1.md`](websockets/websocket-contracts-v1.md):
+
+```mermaid
+flowchart LR
+    Browser["Authenticated User Browser\n(Any Modern Browser)"] -->|"HTTPS + wss:// TLS 1.3\nCookie Auth + Exact Origin"| GW["frontend-gateway\n(Login Wall + RBAC + Eco Gate)"]
+    GW -->|"Class A: USER_FACING\nMandatory 1:1 Website/UI Counterpart"| FE["Paired Go + Gin frontend-* UI\n(frontend-chat / sheets / gm / science)"]
+    FE -->|"mTLS gRPC / TLS 1.3 NATS"| BE1["Backend Services\n(chat-service, sheet-aggregator, stats-*)"]
+
+    AskSvc["Asking Internal Microservice\n(Private Subnet snet-*)"] -.->|"Class B: INTERNAL_DATA_TRANSFER\nDirect Ownership — NO Website Counterpart\nMandatory Private mTLS wss://"| SrvSvc["Serving Internal Microservice\n(Private Subnet snet-*)"]
+```
+
+- **Class A (`USER_FACING`):** **Always** paired 1:1 with a Go + Gin website/UI microservice (`frontend-chat` for `/chat/ws`, plus optional future live push on `frontend-sheets`, `frontend-gm`, `frontend-science`, and private `frontend-sysadmin`) delivering a full browser UI/UX. Zero public WebSockets on the 6 public webpages; zero `?token=` query-string credentials; exact `Origin` anti-CSWSH verification; immediate closure on `user.session.revoked`/`user.banned`/`user.gm_role.revoked`; `503` + `CloseGoingAway (1001)` Eco Modus wake/drain UX.
+- **Class B (`INTERNAL_DATA_TRANSFER`):** Used strictly when mTLS gRPC or TLS 1.3 NATS JetStream is unsuitable for internal machine-to-machine streaming. **Never** create a website/UI counterpart or edge ingress route—the **asking microservice** manages the full private-subnet mTLS `wss://` client lifecycle directly (`libs/config` fails fast on plaintext `ws://` in cloud).
+
+See [`docs/api/websockets/websocket-contracts-v1.md`](websockets/websocket-contracts-v1.md) for the complete endpoint registry, close-code table, and Phase 2 `/chat/ws` JSON frame contract.
+
+---
+
+## 5. Internal gRPC & Protocol Buffers Governance (`libs/proto`, `ADR-0005`)
+
+All synchronous internal service-to-service RPCs and asynchronous NATS JetStream event schemas use **Protocol Buffers (`proto3`)** managed by **`buf`** ([`ADR-0005`](../architecture/ADR-0005-shared-grpc-protobuf-contracts.md)).
+
+### 5.1 Protobuf Authoring & Go Best Practices
+
+1. **SPDX Header & File Overview:** Start every `.proto` file with `// SPDX-License-Identifier: BSD-3-Clause` followed by a blank line and a package-purpose doc comment.
+2. **Package & `go_package` Naming:**
+   - Protobuf package: `princesspink.<domain>.v<major>` matching directory `princesspink/<domain>/v<major>/`.
+   - `option go_package`: `"github.com/ladrost/princesspink/libs/proto/gen/go/princesspink/<domain>/v<major>;<domain>v<major>"`.
+3. **Identifier Casing (`buf` `STANDARD`):**
+   - Files: `lower_snake_case.proto` (`auth.proto`, `governance.proto`).
+   - Services: `PascalCase` ending in `Service` (`AuthService`, `RoleGovernanceService`, `GroupService`).
+   - RPCs, Messages & Enums: `PascalCase` with standard acronym casing (`Uuid`, `GetJwks`, `VerifyMfa`, `ApproveGmPromotionRequest` — avoiding all-caps message names like `UUID`).
+   - Fields: `lower_snake_case` with explicit physical or clinical units where applicable (`height_cm`, `weight_kg`, `breast_volume_ml`, `waking_heart_rate_bpm`, `refractory_period_minutes`, `tick_rate_sim_years_per_24h`).
+   - Enum values: `UPPER_SNAKE_CASE` prefixed with the enum name and always starting with `<ENUM_NAME>_UNSPECIFIED = 0`.
+4. **Dedicated Request/Response Messages:** Every RPC `Foo` uses unique top-level `FooRequest` and `FooResponse` messages (never reusing `google.protobuf.Empty` or sharing a request type across RPCs) so fields can always be added non-breakingly.
+5. **Presence, Nullability & Generated Go Idioms:**
+   - Use proto3 `optional` for nullable/absent scalar or message fields (`optional princesspink.common.v1.Uuid group_id`, `optional google.protobuf.Timestamp lifted_at`) so Go distinguishes unset from zero values.
+   - Always access Protobuf fields in Go using generated getters (`req.GetGroupId()`, enforced by `protogetter` in root [`.golangci.yml`](../../.golangci.yml)) to prevent nil-pointer dereferences.
+   - Include `service_version` on responses and `correlation_id` (or `ActorContext`) on requests for end-to-end observability.
+
+### 5.2 `buf` Linting (`STANDARD` + `COMMENTS`), Breaking Detection & Versioning
+
+Per [`ADR-0005`](../architecture/ADR-0005-shared-grpc-protobuf-contracts.md) and [`ADR-0014`](../architecture/ADR-0014-compulsory-go-and-open-source-source-code-documentation.md), [`docs/api/proto/buf.yaml`](proto/buf.yaml) (promoted to `libs/proto/buf.yaml` in Phase 1) enforces:
+
+- **`lint.use: [STANDARD, COMMENTS]`:** Requires leading comments on **every** `service`, `rpc`, `message`, `field`, `enum`, `enum value`, and `oneof`, plus canonical naming and directory alignment.
+- **`breaking.use: [FILE]`:** CI (`make proto-breaking`) compares pull requests against `main` and fails on any wire-incompatible or Go-source-incompatible change inside an existing major version (`v1`).
+- **Additive Evolution & Deprecation Policy:**
+  - Within `v1`, only **additive** changes are permitted (new RPCs, new optional fields, new enum values handled gracefully by default branches).
+  - Never change a field's number, wire type, or semantic meaning; when retiring a field, mark both its number and name `reserved` (`reserved 7; reserved "legacy_field";`).
+  - Deprecate obsolete fields/RPCs with `[deprecated = true]` and a doc comment `// Deprecated: Use <Replacement> instead.` before removing them in a new major package (`v2`).
+  - Generated Go bindings (`libs/proto/gen/go/`) are **committed to Git** in Phase 1+ and verified clean in CI so standard `go build` / `go test` work without installing `buf` or `protoc`.
+
+### 5.3 Domain & Security Invariants Encoded Structurally in Contracts
+
+PrincessPink encodes critical safety and security invariants **directly into contract types** so illegal states cannot compile:
+
+| Architectural Invariant | Structural Contract Enforcement | Governing Spec |
+| :--- | :--- | :--- |
+| **SignUp strictly `PLAYER` \| `SCIENTIST`** | `RegistrationRole` enum contains **only** `PLAYER` and `SCIENTIST`; `GAME_MASTER` and `SYSTEM_ADMIN` do not exist in the registration schema. | [`ADR-0010`](../architecture/ADR-0010-user-admin-auth-rbac-and-group-management.md), [`auth.proto`](proto/princesspink/useradmin/v1/auth.proto) |
+| **No generic `UpdateUserRole` bypass** | `UserService` intentionally omits `UpdateUserRole`; every role change and ban routes through typed `RoleGovernanceService` RPCs (`ApproveGmPromotionRequest`, `NominateInitialGameMaster`, `RevokeGameMasterRole`, `BanUser`). | [`ADR-0010`](../architecture/ADR-0010-user-admin-auth-rbac-and-group-management.md), [`governance.proto`](proto/princesspink/useradmin/v1/governance.proto) |
+| **Strict 2-character reproduction (`1 MALE + 1 FEMALE`, never >2)** | `AuthorizeSimulationStartRequest` and Phase 3 `sim-roleplay` / `sim-ejaculation` requests use **two scalar UUID fields** (`male_character_id`, `female_character_id`)—never a `repeated` participant array. | [`Concept.md`](../Concept.md) §2.10, [`group.proto`](proto/princesspink/useradmin/v1/group.proto) |
+| **Cross-owner 3-field lineage redaction** | Phase 2 `character-registry.LineageService` projects every relative via compile-time `oneof view { OwnedLineageNode owned = 1; RedactedLineageNode redacted = 2; }` where `RedactedLineageNode` contains **exclusively** `(uuid, name, date_of_birth)`. | [`Concept.md`](../Concept.md) §2.12 |
+| **Portrait head-and-shoulders isolation** | Phase 2 `portrait-renderer` and `attr-portrait-traits` messages structurally omit all `CHARACTER_BREAST_PROFILE` and below-shoulder anatomy fields. | [`ADR-0021`](../architecture/ADR-0021-female-breast-size-clinical-appearance-pregnancy-desire-and-mortality.md) |
+| **Zero-DP satiety & male zero-erection lock** | Phase 2–3 `attr-desire-points` and `sim-roleplay` readiness messages expose explicit `willing_to_start_intercourse` and male `erection_achievable` booleans that block intercourse unconditionally at `0 DP` / refractory lockout (never bypassed by `VIAGRA`). | [`ADR-0020`](../architecture/ADR-0020-character-desire-points-and-biological-recovery.md) |
+| **Uniform `attr-*` fan-out contract** | Every `attr-*` microservice implements `princesspink.attribute.v1.AttributeCalculator` (`rpc Calculate(CalculateRequest) returns (CalculateResponse)`) for bounded `errgroup` fan-out with graceful degradation. | [`Concept.md`](../Concept.md) §4.3 |
+| **k-Anonymity scientific disclosure control** | Phase 4 `princesspink.statistics.v1` responses carry `k_threshold` (`>= 10`), `suppressed_cell_count`, and explicit `suppressed: true` cell flags with zero raw UUIDs or PII. | [`ADR-0015`](../architecture/ADR-0015-scientific-access-role-and-biology-statistics-microservices.md) |
+| **Closed Technical SysAdmin Action Catalog** | Phase 5 `princesspink.sysadmin.v1` accepts strictly a compile-time `PredefinedActionId` enum + typed `oneof` parameters—never free-text shell, `kubectl`, or raw SQL strings. | [`ADR-0016`](../architecture/ADR-0016-technical-system-administration.md) |
+
+### 5.4 gRPC Transport Security (mTLS), Metadata, Deadlines & Status Mapping
+
+Every gRPC server and client created through `libs/proto/grpcutil` enforces:
+
+1. **Mandatory Cloud mTLS ([`ADR-0012`](../architecture/ADR-0012-private-subnet-isolation-and-encrypted-cloud-communication.md)):** In `dev`, `staging`, and `prod`, `libs/config` fails fast if `insecure.NewCredentials()` or plaintext TLS is configured. All intra-subnet and cross-subnet gRPC hops authenticate mutually via TLS 1.3 (`cert-manager` / SPIFFE).
+2. **Mandatory Deadlines & Interceptors:** Every outbound gRPC client call must attach a bounded `context.Context` deadline (`200 ms–2 s` for sheet/auth reads; `5 s–15 s` for heavy simulation/export RPCs). `grpcutil` chains OpenTelemetry (`otelgrpc`), `libs/logging` context propagation, panic recovery, and Prometheus low-cardinality metrics automatically.
+3. **Standard gRPC Metadata Keys:** `x-correlation-id` (UUIDv7), `x-service-version` (SemVer), `traceparent`, and `tracestate`. Never place emails, passwords, MFA secrets, or raw refresh tokens in gRPC metadata.
+4. **Standard gRPC Health Protocol:** Every gRPC server registers `grpc.health.v1.Health` alongside HTTP `/healthz` and `/readyz` probes.
+5. **Canonical gRPC Status Code → HTTP Status Code Mapping:**
+
+| gRPC `codes.*` | HTTP Edge Status | Typical PrincessPink Usage |
+| :--- | :---: | :--- |
+| `codes.OK` | `200` / `201` / `204` | Operation succeeded. |
+| `codes.InvalidArgument` | `400 Bad Request` | Invalid UUIDv7, malformed `SimDate`, out-of-range parameters, invalid `RegistrationRole`. |
+| `codes.Unauthenticated` | `401 Unauthorized` | Invalid/expired JWT, bad Argon2id credentials, revoked session, invalid MFA code. |
+| `codes.PermissionDenied` | `403 Forbidden` | Wrong RBAC role, missing MFA / stale Tier H step-up, non-owner/non-GM scope violation, `BANNED` account. |
+| `codes.NotFound` | `404 Not Found` | Entity does not exist or hidden by cross-owner isolation. |
+| `codes.AlreadyExists` | `409 Conflict` | Duplicate email, duplicate pending GM promotion or character transfer, already-joined Group. |
+| `codes.Aborted` | `409 Conflict` | Optimistic lock (`version`) mismatch, serialization conflict, or active `sysadmin.action_locks` contention. |
+| `codes.FailedPrecondition` | `412 Precondition Failed` | `BOOTSTRAP_REPLAY_REJECTED`, `active_gm_count > 0`, `0 DP` / refractory lockout, `REPLAY_IMMUTABLE` edit attempt, Group `ARCHIVED`. |
+| `codes.ResourceExhausted` | `429 Too Many Requests` | Rate limit, roster quota, or anti-hopping cooldown exceeded. |
+| `codes.Unavailable` | `503 Service Unavailable` | Eco Modus waking tier or transient dependency outage. |
+| `codes.DeadlineExceeded` | `504 Gateway Timeout` | Per-RPC deadline expired (degraded gracefully on non-critical fan-out attributes). |
+
+---
+
+## 6. Asynchronous NATS JetStream Event Contracts & Transactional Outbox
+
+All asynchronous cross-service state changes are serialized inside [`princesspink.common.v1.EventEnvelope`](proto/princesspink/common/v1/common.proto), persisted atomically in the producer's PostgreSQL `<schema>.outbox_events` table in the same transaction as the domain mutation, and relayed onto encrypted **NATS JetStream** streams (`snet-messaging`, TLS 1.3 / mTLS).
+
+- **At-Least-Once Idempotent Delivery:** Every consumer deduplicates on `EventEnvelope.event_id` (UUIDv7) using a dedicated idempotency table (for example, `stats.ingested_events` or `gamification.xp_ledger.idempotency_key`).
+- **Eco Modus Sleep Safety ([`ADR-0018`](../architecture/ADR-0018-eco-modus-on-demand-microservice-activation.md)):** Durable pull consumers (`DeliverAll`, `AckExplicit`) are pre-registered during Stage 6 Setup ([`ADR-0017`](../architecture/ADR-0017-system-setup-and-bootstrap-process.md)) with `MaxAge >= 14 days` so sleeping tiers (`statistics`, `gameplay-sheets`, `simulation`) resume with zero lost domain facts.
+- **Strict Zero-PII Event Payloads:** Domain events carry UUIDv7 IDs and domain classifications only—never user emails, password hashes, MFA secrets, or raw chat message text.
+
+### Canonical NATS JetStream Stream & Subject Catalog
+
+| JetStream Stream | Subject Pattern(s) | Producer(s) | Primary Consumers | Key Phase 1–5 Subjects |
+| :--- | :--- | :--- | :--- | :--- |
+| **`USERS_GOVERNANCE`** | `system.>`, `user.>`, `group.>`, `eco.>` | `user-admin`, `eco-orchestrator` | `frontend-gateway`, `frontend-*`, `eco-orchestrator`, `sim-clock`, `character-registry`, `gamification-service`, `chat-service` | `system.bootstrap.completed` (`#82`), `user.registered`, `user.session.prewarming` / `started` / `ended` (`#83`), `user.session.revoked` / `user.banned` / `user.unbanned` / `user.gm_promotion.*` / `user.gm_role.revoked` (`#81`), `eco.config.updated` (`#83`), `group.{created,started,paused_no_gm,gm_reassigned,archived,config.updated,member.*,character.selected,npc.activated}` |
+| **`WEBSITE_EVENTS`** | `website.>` | `website-service` | `frontend-website` | `website.page.published`, `website.page.rolled_back`, `website.service_results.refreshed` |
+| **`CHAT_WORLD`** / **`CHAT_GROUP`** / **`CHAT_DM`** | `chat.world.<server_id>`, `chat.group.<group_id>`, `chat.dm.<user_id>`, `chat.world_server.>` | `chat-service`, `chat-world-registry` | `frontend-chat`, `website-service` *(status metadata only)* | Real-time chat fan-out (never logged or ingested by `stats-ingestor`), `chat.world_server.status_changed` |
+| **`SIMULATION_LIFECYCLE`** | `sim.>`, `character.>`, `roleplay.>` | `sim-*`, `character-registry` | `sim-*`, `sheet-aggregator`, `gamification-service`, `stats-ingestor` *(de-identifying ACL)*, `eco-orchestrator` (`sim.clock.activity_changed`) | `sim.tick.advanced`, `sim.clock.{started,stopped,resumed,config.updated,activity_changed}`, `sim.character.{generated,born,deceased}`, `sim.conception.occurred`, `sim.gamete_surface.matched`, `sim.prenatal_loss.occurred`, `sim.desire.depleted`, `character.{history.appended,life.completed,ownership.*,transfer.*,breast.updated,desire.updated}`, `roleplay.{event.triggered,check.resolved}` |
+| **`STATISTICS_EVENTS`** | `stats.>` | `stats-ingestor`, `stats-aggregator` | `frontend-science`, `website-service` | `stats.snapshot.refreshed`, `stats.export.completed` |
+| **`SYSADMIN_EVENTS`** | `sysadmin.>` | `sysadmin-service` | `frontend-sysadmin`, observability alerting | `sysadmin.action.{requested,completed,failed}`, `sysadmin.maintenance.toggled` |
+| **`ECO_STATE` (KV Bucket)** | Tier status keys | `eco-orchestrator` | `frontend-gateway`, `sysadmin-service` | Ephemeral tier state cache (`SLEEPING`..`READY`), zero PII |
+
+---
+
+## 7. Setup, Bootstrap & Internal Operational Endpoints
+
+1. **Zero Unauthenticated Setup Surface ([`ADR-0017`](../architecture/ADR-0017-system-setup-and-bootstrap-process.md)):** PrincessPink never exposes `/setup`, `/install`, or `/bootstrap` on the web edge. Initial provisioning runs via namespace-scoped, pure-Go Linux `migrate` and `bootstrap` Kubernetes Jobs inside each service's private subnet using `<schema>_migrator` credentials. `user-admin bootstrap` invokes sealed `RoleGovernanceService.BootstrapSystemAdmin`, irreversibly locking `user_admin.system_state (id = 1)` and emitting `system.bootstrap.completed`.
+2. **First-Login `SYSTEM_ADMIN` Onboarding Ceremony:** Until the bootstrapped `SYSTEM_ADMIN` rotates the temporary password (`POST /api/v1/auth/password`) and enrolls MFA (`POST /api/v1/users/me/mfa/totp/enroll` + `confirm` or WebAuthn), `user-admin` confines the session strictly to `SESSION_SCOPE_BOOTSTRAP_ONBOARDING_ONLY`.
+3. **Internal Operational Port (`:9090` — Never Publicly Routed, [`ADR-0004`](../architecture/ADR-0004-shared-opentelemetry-observability.md), [`ADR-0018`](../architecture/ADR-0018-eco-modus-on-demand-microservice-activation.md)):** Every microservice exposes:
+   - `GET /healthz` — Liveness probe (process responsive; zero external DB calls).
+   - `GET /readyz` — Fast readiness probe (PostgreSQL/NATS/SQLite SHA-256 checks; flips immediately to `503` on `SIGTERM` for graceful drain and supports `startupProbe` `periodSeconds: 1` for Eco Modus fast wake).
+   - `GET /metrics` — Prometheus exposition over internal TLS 1.3 / mTLS using `princesspink_<domain>_<metric>_<unit>` naming with strictly low-cardinality labels (zero `user_uuid`, `character_uuid`, or `group_id` labels).
+
+---
+
+## 8. Validation Workflow & API Contract Pull Request Checklist
+
+All contract linting, code generation, and Go builds run strictly in a **Linux execution environment** (`linux/amd64` or `linux/arm64`, [`ADR-0023`](../architecture/ADR-0023-linux-binaries-only-for-dev-test-and-prod.md)) via the root [`Makefile`](../../Makefile) ([`ADR-0008`](../architecture/ADR-0008-multi-module-makefile-build-automation.md)):
+
+```bash
+# 1. Install pinned Go developer tools (golangci-lint v2, govulncheck, buf)
+make tools
+
+# 2. Lint Phase 0 Protobuf blueprints (once buf is installed)
+buf lint docs/api/proto
+
+# 3. Validate OpenAPI 3.1.0 YAML syntax locally
+python3 -c "import yaml; yaml.safe_load(open('docs/api/openapi/edge-auth-groups-v1.yaml'))"
+
+# 4. Phase 1+ (after promoting docs/api/proto/ into libs/proto/):
+make proto-lint      # Enforce buf STANDARD + COMMENTS across libs/proto/
+make proto-breaking  # Enforce backward compatibility against main
+make proto-gen       # Regenerate & verify committed libs/proto/gen/go/ bindings
+make check           # Full CI gate: fmt-check, vet, lint (.golangci.yml), test-race, vuln
+make doc             # Render Go package docs & verify runnable Example* tests
+make qodana          # Optional JetBrains Qodana Go static analysis (qodana.yaml)
+```
+
+### Mandatory Pull Request Review Checklist for API Contract Changes
+
+Before opening a pull request that adds or modifies an API contract, verify every item:
+
+- [ ] **Content & Safety Policy:** Zero violence, zero gore, zero nudity, zero explicit text, and zero portrait exposure of breast-size attributes across all paths, schemas, comments, and examples.
+- [ ] **6-Page Public Allow-List & RBAC:** No 7th public webpage added; default-deny login wall, explicit RBAC roles, `Cache-Control: private, no-store`, and `SYSTEM_ADMIN` single-role exclusivity preserved; `/admin/system/*` strictly absent from public-edge OpenAPI specs.
+- [ ] **WebSocket Classification (`ADR-0022`):** Any new WebSocket is registered in [`websockets/websocket-contracts-v1.md`](websockets/websocket-contracts-v1.md) as either `USER_FACING` (paired 1:1 with a Go + Gin `frontend-*` UI, cookie-only auth, exact `Origin` check, zero public-page sockets) or `INTERNAL_DATA_TRANSFER` (direct asking-microservice private mTLS, zero website counterpart).
+- [ ] **Protobuf & Documentation Standards (`ADR-0005`, `ADR-0014`):** SPDX BSD-3-Clause header present; `buf` `STANDARD` + `COMMENTS` clean (every service, RPC, message, field, enum, enum value, and oneof documented; `*_UNSPECIFIED = 0`; unique `<Rpc>Request`/`<Rpc>Response`; PascalCase acronyms like `Uuid`); additive-only within `v1` with `reserved` tags for retired fields; OpenAPI `operationId`, `summary`, `description`, `security`, headers, and RFC 9457 error responses complete.
+- [ ] **Identifiers, Privacy & Observability:** RFC 9562 UUIDv7 for domain IDs (`crypto/rand` ≥256-bit for secrets), zero PII in JWTs/events/metrics, `service_version` + `correlation_id` present, `k >= 10` disclosure metadata on statistics APIs, and Eco Modus login-wall-before-wake semantics preserved.
+- [ ] **Synchronized Documentation:** `docs/api/README.md`, relevant service `README.md`, and affected ADRs or `docs/domain/data-models.md` updated atomically in the same PR.

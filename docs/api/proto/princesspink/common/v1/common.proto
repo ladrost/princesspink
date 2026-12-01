@@ -1,0 +1,226 @@
+// SPDX-License-Identifier: BSD-3-Clause
+
+// Package princesspink.common.v1 defines shared domain primitives, enumerations,
+// pagination cursors, structured error details, actor context metadata, and the
+// canonical NATS JetStream event envelope reused across all PrincessPink
+// microservices (ADR-0005, ADR-0007, ADR-0010, ADR-0018).
+syntax = "proto3";
+
+package princesspink.common.v1;
+
+import "google/protobuf/any.proto";
+import "google/protobuf/timestamp.proto";
+
+option go_package = "github.com/ladrost/princesspink/libs/proto/gen/go/princesspink/common/v1;commonv1";
+
+// Role enumerates the four mutually exclusive platform RBAC roles enforced by
+// user-admin (ADR-0010, ADR-0015). SYSTEM_ADMIN obeys hard single-role
+// exclusivity and may never transition into or out of any other role.
+enum Role {
+  // ROLE_UNSPECIFIED indicates an unset or unknown role and must be rejected at boundaries.
+  ROLE_UNSPECIFIED = 0;
+  // ROLE_PLAYER represents a standard RPG participant owning characters and joining Groups.
+  ROLE_PLAYER = 1;
+  // ROLE_GAME_MASTER represents a peer-promoted (or initial-nominated) campaign Game Master.
+  ROLE_GAME_MASTER = 2;
+  // ROLE_SYSTEM_ADMIN represents an exclusive setup-provisioned platform administrator.
+  ROLE_SYSTEM_ADMIN = 3;
+  // ROLE_SCIENTIST represents a strictly read-only, non-PII biology researcher.
+  ROLE_SCIENTIST = 4;
+}
+
+// AccountStatus enumerates the lifecycle states of a user account in user_admin.users.
+enum AccountStatus {
+  // ACCOUNT_STATUS_UNSPECIFIED indicates an unset account status.
+  ACCOUNT_STATUS_UNSPECIFIED = 0;
+  // ACCOUNT_STATUS_ACTIVE indicates a verified, active account allowed to authenticate.
+  ACCOUNT_STATUS_ACTIVE = 1;
+  // ACCOUNT_STATUS_PENDING_VERIFICATION indicates an account awaiting email verification.
+  ACCOUNT_STATUS_PENDING_VERIFICATION = 2;
+  // ACCOUNT_STATUS_SUSPENDED indicates a temporarily suspended account.
+  ACCOUNT_STATUS_SUSPENDED = 3;
+  // ACCOUNT_STATUS_LOCKED indicates an account temporarily locked due to failed logins.
+  ACCOUNT_STATUS_LOCKED = 4;
+  // ACCOUNT_STATUS_BANNED indicates a SYSTEM_ADMIN-banned account barred from login and sessions.
+  ACCOUNT_STATUS_BANNED = 5;
+  // ACCOUNT_STATUS_DELETED indicates a closed or anonymized account.
+  ACCOUNT_STATUS_DELETED = 6;
+}
+
+// EcoModeProfile enumerates the operational Eco Modus scaling profiles (ADR-0018).
+enum EcoModeProfile {
+  // ECO_MODE_PROFILE_UNSPECIFIED indicates an unset Eco Modus profile.
+  ECO_MODE_PROFILE_UNSPECIFIED = 0;
+  // ECO_MODE_PROFILE_OFF disables scale-to-zero and keeps all tiers always running.
+  ECO_MODE_PROFILE_OFF = 1;
+  // ECO_MODE_PROFILE_BALANCED enables pod scale-to-zero with fast-wake anchor nodes.
+  ECO_MODE_PROFILE_BALANCED = 2;
+  // ECO_MODE_PROFILE_DEEP_ECO enables both pod and per-namespace node-pool scale-to-zero.
+  ECO_MODE_PROFILE_DEEP_ECO = 3;
+}
+
+// EcoTier identifies the Eco Modus activation tiers mapped to private subnets (ADR-0018).
+enum EcoTier {
+  // ECO_TIER_UNSPECIFIED indicates an unset activation tier.
+  ECO_TIER_UNSPECIFIED = 0;
+  // ECO_TIER_CORE identifies Tier 0 Always-On Core services.
+  ECO_TIER_CORE = 1;
+  // ECO_TIER_STATISTICS identifies Tier 1 Scientific Observatory and stats-* services.
+  ECO_TIER_STATISTICS = 2;
+  // ECO_TIER_GAMEPLAY_SHEETS identifies Tier 2 sheets, GM portal, registry, and attr-* services.
+  ECO_TIER_GAMEPLAY_SHEETS = 3;
+  // ECO_TIER_CHAT identifies Tier 3 real-time RPG chat services.
+  ECO_TIER_CHAT = 4;
+  // ECO_TIER_SIMULATION_CONTROL identifies Tier 4A sim-clock, sim-roleplay, and generator.
+  ECO_TIER_SIMULATION_CONTROL = 5;
+  // ECO_TIER_SIMULATION_WORKERS identifies Tier 4B continuous-tick and burst sim-* workers.
+  ECO_TIER_SIMULATION_WORKERS = 6;
+}
+
+// SimulationScope distinguishes GM-initiated Group simulations from mutual-owner
+// off-group Player standalone simulations (docs/Concept.md §2.10).
+enum SimulationScope {
+  // SIMULATION_SCOPE_UNSPECIFIED indicates an unset simulation scope.
+  SIMULATION_SCOPE_UNSPECIFIED = 0;
+  // SIMULATION_SCOPE_GROUP indicates a simulation initiated strictly by a Group's Game Master.
+  SIMULATION_SCOPE_GROUP = 1;
+  // SIMULATION_SCOPE_PLAYER_STANDALONE indicates an off-group simulation by a mutual owner.
+  SIMULATION_SCOPE_PLAYER_STANDALONE = 2;
+}
+
+// Uuid wraps a validated canonical lowercase RFC 9562 UUIDv7 string (ADR-0007).
+// Services must validate non-nil RFC 9562 syntax at every boundary and must never
+// use UUID values as cryptographic secrets or bearer tokens.
+message Uuid {
+  // value is the canonical 36-character lowercase hyphenated UUIDv7 string.
+  string value = 1;
+}
+
+// SimDate represents an unambiguous simulated calendar date without timezone
+// ambiguity (corresponding to the mandatory dd/MM/YYYY start-date input that
+// always begins at 00:00 h in sim-clock).
+message SimDate {
+  // year is the full four-digit calendar year (for example, 1920).
+  int32 year = 1;
+  // month is the calendar month in the inclusive range [1, 12].
+  int32 month = 2;
+  // day is the day of the month in the inclusive range [1, 31], valid for year and month.
+  int32 day = 3;
+}
+
+// SimTick represents a discrete simulation timestamp emitted by sim-clock.
+message SimTick {
+  // group_id identifies the simulation Group owning this clock; omitted for standalone runs.
+  optional UUID group_id = 1;
+  // sim_time is the simulated UTC timestamp (at 00:00 h on start date).
+  google.protobuf.Timestamp sim_time = 2;
+  // tick_number is the monotonically increasing tick counter for the Group clock.
+  uint64 tick_number = 3;
+}
+
+// ServiceVersion carries independent semantic version metadata embedded via -ldflags
+// on every microservice for scientific reproducibility and tracing (Concept §3.5).
+message ServiceVersion {
+  // service_name is the canonical microservice directory name (for example, "user-admin").
+  string service_name = 1;
+  // semver is the Semantic Version read from services/<service>/VERSION (for example, "0.1.0").
+  string semver = 2;
+  // git_commit is the abbreviated Git commit SHA embedded at build time.
+  string git_commit = 3;
+  // build_date is the RFC 3339 UTC timestamp when the Linux binary was built.
+  string build_date = 4;
+}
+
+// PageRequest specifies cursor-based pagination over time-ordered UUIDv7 records.
+message PageRequest {
+  // page_size is the maximum number of items to return (server clamps to [1, 100]).
+  int32 page_size = 1;
+  // cursor is the opaque UUIDv7 pagination cursor returned by a previous response.
+  string cursor = 2;
+}
+
+// PageInfo conveys cursor pagination state for list RPC responses.
+message PageInfo {
+  // next_cursor is the opaque cursor for fetching the next page; empty when exhausted.
+  string next_cursor = 1;
+  // has_more is true when additional items exist beyond this page.
+  bool has_more = 2;
+}
+
+// FieldViolation identifies a single invalid input field inside an ErrorDetail payload.
+message FieldViolation {
+  // field is the dot-separated path to the offending request field.
+  string field = 1;
+  // reason is a stable machine-readable validation code (for example, "INVALID_UUID").
+  string reason = 2;
+  // description is a concise, non-sensitive human-readable explanation.
+  string description = 3;
+}
+
+// ErrorDetail provides structured, non-sensitive error diagnostics attached to gRPC
+// status details and mapped cleanly into RFC 9457 Problem Details at the HTTP edge.
+message ErrorDetail {
+  // code is a stable domain error code (for example, "REGISTRATION_PRIVILEGE_REJECTED").
+  string code = 1;
+  // message is a safe, non-PII, non-secret summary suitable for client display.
+  string message = 2;
+  // field_violations lists per-field validation failures when applicable.
+  repeated FieldViolation field_violations = 3;
+  // correlation_id is the UUIDv7 request correlation identifier for log/trace lookup.
+  UUID correlation_id = 4;
+  // service_version identifies the microservice build that produced the error.
+  string service_version = 5;
+  // metadata carries optional bounded non-sensitive hints (such as eta_to_willing_sim).
+  map<string, string> metadata = 6;
+}
+
+// ActorContext propagates verified non-PII identity claims across internal mTLS gRPC
+// boundaries. Backend services performing sensitive mutations still verify active
+// status, role, and MFA synchronously via user-admin.AuthorizationService.
+message ActorContext {
+  // user_id is the canonical UUIDv7 of the authenticated user (never email or display name).
+  UUID user_id = 1;
+  // role is the authenticated user's single mutually exclusive platform role.
+  Role role = 2;
+  // session_id is the UUIDv7 identifier of the active session in user_admin.sessions.
+  UUID session_id = 3;
+  // mfa_verified indicates whether multi-factor authentication was verified for this session.
+  bool mfa_verified = 4;
+  // mfa_verified_at records the latest MFA step-up verification timestamp for Tier H checks.
+  optional google.protobuf.Timestamp mfa_verified_at = 5;
+  // bootstrap_onboarding_only is true strictly for freshly bootstrapped SYSTEM_ADMIN sessions
+  // prior to mandatory password rotation and MFA enrollment (ADR-0017).
+  bool bootstrap_onboarding_only = 6;
+  // correlation_id is the end-to-end UUIDv7 correlation identifier for auditing and tracing.
+  UUID correlation_id = 7;
+}
+
+// EventEnvelope is the canonical wire wrapper stored in <schema>.outbox_events and
+// published onto encrypted NATS JetStream streams (ADR-0005, ADR-0007). Event payloads
+// must never embed raw PII (emails, password hashes, MFA secrets, or chat bodies).
+message EventEnvelope {
+  // event_id is the unique UUIDv7 identifier used by consumers for idempotent deduplication.
+  UUID event_id = 1;
+  // subject is the canonical NATS JetStream subject (for example, "user.session.revoked").
+  string subject = 2;
+  // occurred_at is the UTC wall-clock timestamp when the domain mutation committed.
+  google.protobuf.Timestamp occurred_at = 3;
+  // correlation_id links the event back to the originating HTTP/gRPC request or tick.
+  UUID correlation_id = 4;
+  // producer_service is the canonical microservice name that emitted the event.
+  string producer_service = 5;
+  // service_version is the producing microservice's SemVer string (Concept §3.5).
+  string service_version = 6;
+  // schema_version identifies the payload schema version (for example, "v1").
+  string schema_version = 7;
+  // group_id optionally scopes the event to a simulation Group; omitted for standalone runs.
+  optional UUID group_id = 8;
+  // simulation_run_id optionally links the event to a specific 2-character SIMULATION_RUN.
+  optional UUID simulation_run_id = 9;
+  // traceparent carries the W3C Trace Context traceparent header for distributed tracing.
+  string traceparent = 10;
+  // tracestate carries the optional W3C Trace Context tracestate header.
+  string tracestate = 11;
+  // payload contains the strongly typed domain event Protobuf message.
+  google.protobuf.Any payload = 12;
+}

@@ -1,0 +1,2101 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# PrincessPink — Phase 1-2 Edge OpenAPI 3.1.0 Specification
+# Covers the strict 6-page public allow-list (ADR-0013), authentication & MFA
+# onboarding (ADR-0010, ADR-0017), Eco Modus authenticated wake readiness
+# (ADR-0018), peer GM promotion & SYSTEM_ADMIN user governance (#81), and
+# Group lifecycle endpoints.
+#
+# All responses outside the 6 public webpages sit behind frontend-gateway's
+# default-deny login wall and emit Cache-Control: private, no-store.
+# Private Technical System Administration (/admin/system/*) is intentionally
+# absent from this public-edge spec and returns 404 Not Found on Azure Front
+# Door (ADR-0016).
+
+openapi: 3.1.0
+info:
+  title: PrincessPink Edge Auth, Governance & Groups API
+  version: 0.1.0
+  summary: >-
+    Contract-first OpenAPI 3.1.0 specification for PrincessPink's 6-route public
+    surface and authenticated Phase 1-2 authentication, role-governance, Group
+    management, and Eco Modus readiness endpoints.
+  description: >-
+    Authoritative HTTP edge contract served by `frontend-gateway` and
+    `frontend-website` (`snet-frontend`) backed by `user-admin` (`snet-user-admin`)
+    and `website-service` (`snet-website`) over mandatory cloud mTLS (ADR-0012).
+
+
+    Key invariants enforced by this specification:
+
+    - **Strict 6-Page Public Allow-List (ADR-0013):** Only `/`, `/imprint`,
+      `/privacy`, `/auth/sign-in`, `/auth/sign-up`, and `/auth/password-reset`
+      (plus their exact auth submission endpoints) are accessible without
+      authentication. Every other route sits behind a default-deny login wall.
+
+    - **PLAYER | SCIENTIST Self-Registration Only (ADR-0010, ADR-0015):**
+      `POST /api/v1/auth/register` accepts strictly `PLAYER` or `SCIENTIST`.
+      `GAME_MASTER` and `SYSTEM_ADMIN` can never be self-registered.
+
+    - **Hard Single-Role Exclusivity for `SYSTEM_ADMIN`:** Provisioned solely
+      during sealed system setup (`user-admin bootstrap`, ADR-0017) with zero
+      public `/setup` route; barred from gameplay, Groups, Chat, and `/science/*`.
+
+    - **Content Safety:** All user-supplied text fields (`display_name`,
+      `name`, `request_note`, `rationale`) enforce PrincessPink's non-negotiable
+      zero-violence, zero-nudity policy.
+  contact:
+    name: PrincessPink Maintainers
+    url: https://github.com/ladrost/princesspink
+  license:
+    name: BSD-3-Clause
+    identifier: BSD-3-Clause
+    url: https://github.com/ladrost/princesspink/blob/main/LICENSE
+
+servers:
+  - url: https://localhost:8443
+    description: Local Linux development gateway (make dev-up, ENVIRONMENT=local)
+  - url: https://{host}
+    description: Production / Staging Azure Front Door edge (TLS 1.3 mandatory)
+    variables:
+      host:
+        default: princesspink.example
+        description: Deployment hostname protected by Azure Front Door TLS 1.3
+
+tags:
+  - name: PublicPages
+    description: >-
+      Strict 6-page public allow-list (ADR-0013): Landing Page (`/`), Imprint
+      (`/imprint`), Privacy Policy (`/privacy`), Sign In (`/auth/sign-in`),
+      SignUp (`/auth/sign-up`), and Password Reset (`/auth/password-reset`).
+      Zero public WebSockets and zero live microservice widgets on public pages.
+  - name: Auth
+    description: >-
+      Authentication, Argon2id sign-in, PLAYER/SCIENTIST registration, MFA
+      verification, rotating refresh cookies, onboarding password rotation, and
+      session revocation (`user-admin.AuthService`).
+  - name: Users
+    description: >-
+      Authenticated self-service user profile and MFA enrollment endpoints
+      (`user-admin.UserService`).
+  - name: EcoModus
+    description: >-
+      Authenticated Eco Modus wake-on-demand readiness polling (`/eco/status`,
+      ADR-0018). Never accessible unauthenticated (anti-Denial-of-Wallet).
+  - name: RoleGovernance
+    description: >-
+      Peer `GAME_MASTER` promotion requests (`PLAYER` -> `GAME_MASTER`) and
+      MFA-verified `SYSTEM_ADMIN` initial-GM nomination, GM-role revocation,
+      and user banning (`user-admin.RoleGovernanceService`).
+  - name: Groups
+    description: >-
+      Campaign Group lifecycle, invitations, `simulation_config`, and
+      one-character-per-player-per-group selection (`user-admin.GroupService`,
+      strictly `PLAYER` and `GAME_MASTER` only; `SCIENTIST` and `SYSTEM_ADMIN`
+      denied with `403`).
+
+# Default-deny security: every operation requires authentication unless an
+# individual operation explicitly declares `security: []` (strictly limited to
+# the 6-page public allow-list and its auth submission endpoints).
+security:
+  - SessionCookieAuth: []
+    CsrfTokenHeader: []
+  - BearerEdDSA: []
+
+paths:
+  /:
+    get:
+      tags: [PublicPages]
+      operationId: getPublicLandingPage
+      summary: Render the public Landing Page (1 of 6 public webpages)
+      description: >-
+        Serves static `SYSTEM_ADMIN`-authored editorial HTML from
+        `frontend-website` + `website-service` (`slug = landing`,
+        `access_scope = PUBLIC`). Contains zero live or cached microservice
+        result widgets and zero WebSocket connections (ADR-0013, ADR-0022).
+      security: []
+      responses:
+        '200':
+          description: Static Landing Page HTML with strong ETag and strict CSP.
+          headers:
+            ETag:
+              $ref: '#/components/headers/ETag'
+            Cache-Control:
+              description: Public CDN caching permitted strictly for the 3 static public pages.
+              schema:
+                type: string
+                example: public, max-age=60, stale-while-revalidate=300
+            Content-Security-Policy:
+              $ref: '#/components/headers/StrictCsp'
+          content:
+            text/html:
+              schema:
+                type: string
+                description: Server-rendered sanitized HTML document.
+
+  /imprint:
+    get:
+      tags: [PublicPages]
+      operationId: getPublicImprintPage
+      summary: Render the public Imprint page (2 of 6 public webpages)
+      description: >-
+        Serves the protected statutory operator disclosure (*Impressum*)
+        authored by `SYSTEM_ADMIN`. Cannot be deleted or unpublished (ADR-0013).
+      security: []
+      responses:
+        '200':
+          description: Static Imprint HTML with strong ETag and strict CSP.
+          headers:
+            ETag:
+              $ref: '#/components/headers/ETag'
+            Content-Security-Policy:
+              $ref: '#/components/headers/StrictCsp'
+          content:
+            text/html:
+              schema:
+                type: string
+
+  /privacy:
+    get:
+      tags: [PublicPages]
+      operationId: getPublicPrivacyPolicyPage
+      summary: Render the public Privacy Policy page (3 of 6 public webpages)
+      description: >-
+        Serves the protected GDPR/data-protection policy authored by
+        `SYSTEM_ADMIN`, displaying revision number and effective `published_at`
+        timestamp (ADR-0013).
+      security: []
+      responses:
+        '200':
+          description: Static Privacy Policy HTML with strong ETag and strict CSP.
+          headers:
+            ETag:
+              $ref: '#/components/headers/ETag'
+            Content-Security-Policy:
+              $ref: '#/components/headers/StrictCsp'
+          content:
+            text/html:
+              schema:
+                type: string
+
+  /auth/sign-in:
+    get:
+      tags: [PublicPages]
+      operationId: getSignInPage
+      summary: Render the public Sign In webpage (4 of 6 public webpages)
+      description: >-
+        Serves the authentication form (email/password + MFA challenge step)
+        with `Cache-Control: private, no-store` and CSRF token (ADR-0010, ADR-0013).
+      security: []
+      parameters:
+        - name: next
+          in: query
+          required: false
+          description: >-
+            Optional post-login redirect target strictly validated as a
+            same-origin relative path to prevent open redirects.
+          schema:
+            type: string
+            pattern: '^/[^/\\].*$'
+            example: /sheets
+      responses:
+        '200':
+          description: Sign In HTML page (never CDN-cached).
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/PrivateNoStore'
+            Content-Security-Policy:
+              $ref: '#/components/headers/StrictCsp'
+          content:
+            text/html:
+              schema:
+                type: string
+
+  /auth/sign-up:
+    get:
+      tags: [PublicPages]
+      operationId: getSignUpPage
+      summary: Render the public SignUp webpage (5 of 6 public webpages)
+      description: >-
+        Serves the account registration form allowing new users to select
+        strictly `PLAYER` or `SCIENTIST` (never `GAME_MASTER` or `SYSTEM_ADMIN`).
+      security: []
+      responses:
+        '200':
+          description: SignUp HTML page (never CDN-cached).
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/PrivateNoStore'
+            Content-Security-Policy:
+              $ref: '#/components/headers/StrictCsp'
+          content:
+            text/html:
+              schema:
+                type: string
+
+  /auth/password-reset:
+    get:
+      tags: [PublicPages]
+      operationId: getPasswordResetPage
+      summary: Render the public Password Reset webpage (6 of 6 public webpages)
+      description: >-
+        Serves the password recovery request and single-use token completion
+        page with `Cache-Control: private, no-store` (ADR-0013).
+      security: []
+      responses:
+        '200':
+          description: Password Reset HTML page (never CDN-cached).
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/PrivateNoStore'
+            Content-Security-Policy:
+              $ref: '#/components/headers/StrictCsp'
+          content:
+            text/html:
+              schema:
+                type: string
+
+  /api/v1/auth/register:
+    post:
+      tags: [Auth]
+      operationId: registerUser
+      summary: Register a new PLAYER or SCIENTIST account
+      description: >-
+        Creates a new account via `user-admin.AuthService.Register`. Accepts
+        strictly `PLAYER` or `SCIENTIST` in `registration_role`. Any tampered
+        request attempting to register `GAME_MASTER` or `SYSTEM_ADMIN` is
+        rejected (`400`/`403`) and logged as `REGISTRATION_PRIVILEGE_REJECTED`.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RegisterRequest'
+      responses:
+        '201':
+          description: Account created (status ACTIVE or PENDING_VERIFICATION).
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/PrivateNoStore'
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RegisterResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
+  /api/v1/auth/login:
+    post:
+      tags: [Auth]
+      operationId: loginUser
+      summary: Authenticate with email and password (Argon2id)
+      description: >-
+        Verifies credentials in constant time with dummy hashing on unknown
+        emails. Issues `HttpOnly; Secure; SameSite=Strict` refresh cookie and
+        short-lived Ed25519 access token—or returns `mfa_required: true` with a
+        short-lived challenge token (also emitting `user.session.prewarming`
+        for Eco Modus Tier 1 when `SCIENTIST` enters MFA).
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+      responses:
+        '200':
+          description: Login succeeded or MFA challenge issued.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/PrivateNoStore'
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoginResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '423':
+          $ref: '#/components/responses/Locked'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
+  /api/v1/auth/mfa/verify:
+    post:
+      tags: [Auth]
+      operationId: verifyMfa
+      summary: Complete TOTP, WebAuthn, or recovery-code MFA challenge
+      description: >-
+        Completes an interactive login MFA challenge or performs a fresh
+        `<= 5 min` MFA step-up verification. Emits `user.session.started` for
+        Eco Modus role-session presence tracking (ADR-0018).
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/VerifyMfaRequest'
+      responses:
+        '200':
+          description: MFA verified and session credentials issued.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/PrivateNoStore'
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoginResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
+  /api/v1/auth/refresh:
+    post:
+      tags: [Auth]
+      operationId: refreshSession
+      summary: Rotate refresh cookie and renew short-lived Ed25519 access token
+      description: >-
+        Exchanges the `HttpOnly; Secure; SameSite=Strict` refresh cookie for a
+        rotated token within the same `token_family_id`, extending active Eco
+        Modus session presence. Re-presenting a rotated token revokes the entire
+        family immediately (`AUTH_TOKEN_REUSE_DETECTED`).
+      responses:
+        '200':
+          description: Session rotated successfully.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/PrivateNoStore'
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionInfo'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /api/v1/auth/logout:
+    post:
+      tags: [Auth]
+      operationId: logoutSession
+      summary: Revoke the active session and clear authentication cookies
+      description: >-
+        Revokes the current session in `user_admin.sessions`, clears cookies,
+        and emits `user.session.ended{reason=EXPLICIT_LOGOUT}`.
+      responses:
+        '204':
+          description: Session terminated.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/PrivateNoStore'
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /api/v1/auth/password-reset/request:
+    post:
+      tags: [Auth]
+      operationId: requestPasswordReset
+      summary: Request a single-use password reset token
+      description: >-
+        Accepts an email address and returns a uniform `202 Accepted` response
+        regardless of whether an active account matches, preventing account
+        enumeration. Banned accounts never receive reset tokens.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PasswordResetRequestBody'
+      responses:
+        '202':
+          description: Uniform anti-enumeration acknowledgement.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/PrivateNoStore'
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AcceptedResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
+  /api/v1/auth/password-reset/confirm:
+    post:
+      tags: [Auth]
+      operationId: completePasswordReset
+      summary: Complete password recovery with a single-use 256-bit token
+      description: >-
+        Validates the single-use `crypto/rand` reset token, stores the new
+        Argon2id hash, and revokes all existing sessions via
+        `user.session.revoked`.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CompletePasswordResetBody'
+      responses:
+        '200':
+          description: Password updated and all prior sessions revoked.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/PrivateNoStore'
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AcceptedResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
+  /api/v1/auth/password:
+    post:
+      tags: [Auth]
+      operationId: changePassword
+      summary: Rotate password for an authenticated or onboarding session
+      description: >-
+        Permitted in both `FULL` and `BOOTSTRAP_ONBOARDING_ONLY` sessions so
+        freshly bootstrapped `SYSTEM_ADMIN` accounts can complete mandatory
+        first-login password rotation (ADR-0017).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ChangePasswordBody'
+      responses:
+        '200':
+          description: Password rotated cleanly.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/PrivateNoStore'
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChangePasswordResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /api/v1/users/me:
+    get:
+      tags: [Users]
+      operationId: getCurrentUser
+      summary: Retrieve the authenticated user's sanitized profile
+      description: >-
+        Returns the caller's `UserProfile` (never exposing password hashes or
+        MFA secrets). Requires an authenticated `ACTIVE` session behind the
+        login wall.
+      responses:
+        '200':
+          description: Authenticated user's sanitized profile.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/PrivateNoStore'
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserProfile'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /api/v1/users/me/mfa/totp/enroll:
+    post:
+      tags: [Users]
+      operationId: enrollTotp
+      summary: Initiate TOTP MFA enrollment (allowed in onboarding scope)
+      description: >-
+        Creates a pending encrypted TOTP credential in `user_admin.mfa_credentials`
+        and returns a one-time `otpauth://` provisioning URI. Permitted inside
+        `BOOTSTRAP_ONBOARDING_ONLY` scope for first-login `SYSTEM_ADMIN` setup.
+      responses:
+        '201':
+          description: Pending TOTP enrollment created.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/PrivateNoStore'
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EnrollTotpResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /api/v1/users/me/mfa/totp/confirm:
+    post:
+      tags: [Users]
+      operationId: confirmTotp
+      summary: Confirm TOTP MFA enrollment and receive one-time recovery codes
+      description: >-
+        Verifies a 6-digit RFC 6238 code, activates TOTP MFA, returns one-time
+        backup recovery codes, and upgrades a `BOOTSTRAP_ONBOARDING_ONLY`
+        `SYSTEM_ADMIN` session once password rotation is also complete (ADR-0017).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ConfirmTotpBody'
+      responses:
+        '200':
+          description: TOTP confirmed and one-time recovery codes returned.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/PrivateNoStore'
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConfirmTotpResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /eco/status:
+    get:
+      tags: [EcoModus]
+      operationId: getEcoTierStatus
+      summary: Poll authenticated Eco Modus tier readiness (ADR-0018)
+      description: >-
+        Authenticated HTMX/JSON readiness endpoint queried by `frontend-gateway`
+        while an on-demand tier (`statistics`, `gameplay-sheets`, `chat`,
+        `simulation-control`, `simulation-workers`) wakes from `0` replicas.
+        Strictly enforces authentication and role authorization **before**
+        querying `eco-orchestrator` so unauthenticated traffic can never wake
+        sleeping tiers (anti-Denial-of-Wallet). Never leaks pod names or IPs.
+      parameters:
+        - name: tier
+          in: query
+          required: true
+          description: Target on-demand Eco Modus tier permitted for the caller's role.
+          schema:
+            $ref: '#/components/schemas/EcoTier'
+        - name: next
+          in: query
+          required: false
+          description: Validated same-origin destination path once the tier reports READY.
+          schema:
+            type: string
+            pattern: '^/[^/\\].*$'
+            example: /science
+      responses:
+        '200':
+          description: Current sanitized Eco Modus tier readiness state.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/PrivateNoStore'
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EcoTierStatusResponse'
+            text/html:
+              schema:
+                type: string
+                description: HTMX partial progress banner with `<noscript>` fallback.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
+  /api/v1/account/gm-promotions:
+    post:
+      tags: [RoleGovernance]
+      operationId: requestGmPromotion
+      summary: Request peer promotion from PLAYER to GAME_MASTER (#81)
+      description: >-
+        Allows an active `PLAYER` to ask an existing active `GAME_MASTER` for
+        promotion. Enforces `requester != target_gm` and at most one `PENDING`
+        request per Player. Strictly denied (`403`) for `SCIENTIST` and
+        `SYSTEM_ADMIN`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RequestGmPromotionBody'
+      responses:
+        '201':
+          description: Pending GM promotion request created.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/PrivateNoStore'
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GmPromotionRequest'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /api/v1/account/gm-promotions/{request_id}:
+    delete:
+      tags: [RoleGovernance]
+      operationId: cancelGmPromotionRequest
+      summary: Cancel caller's own open GM promotion request
+      description: >-
+        Cancels a `PENDING` promotion request opened by the authenticated
+        `PLAYER`.
+      parameters:
+        - $ref: '#/components/parameters/RequestIdPath'
+      responses:
+        '200':
+          description: Promotion request cancelled.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/PrivateNoStore'
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GmPromotionRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/v1/gm/promotions:
+    get:
+      tags: [RoleGovernance]
+      operationId: listIncomingGmPromotions
+      summary: List incoming peer GM promotion requests (GAME_MASTER only)
+      description: >-
+        Returns paginated peer promotion requests addressed to the calling
+        active `GAME_MASTER`. Strictly denied (`403`) for `PLAYER`, `SCIENTIST`,
+        and `SYSTEM_ADMIN`.
+      parameters:
+        - $ref: '#/components/parameters/PageCursorQuery'
+        - $ref: '#/components/parameters/PageLimitQuery'
+      responses:
+        '200':
+          description: Paginated incoming promotion requests.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/PrivateNoStore'
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GmPromotionListResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /api/v1/gm/promotions/{request_id}/decision:
+    post:
+      tags: [RoleGovernance]
+      operationId: decideGmPromotionRequest
+      summary: Approve or reject an incoming peer GM promotion request
+      description: >-
+        Allows strictly the addressed active `GAME_MASTER` to approve
+        (atomically promoting `PLAYER` -> `GAME_MASTER`) or reject an incoming
+        `PENDING` promotion request.
+      parameters:
+        - $ref: '#/components/parameters/RequestIdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GmPromotionDecisionBody'
+      responses:
+        '200':
+          description: Promotion request resolved and audited.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/PrivateNoStore'
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GmPromotionRequest'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '412':
+          $ref: '#/components/responses/PreconditionFailed'
+
+  /api/v1/admin/users/initial-gm:
+    post:
+      tags: [RoleGovernance]
+      operationId: nominateInitialGameMaster
+      summary: Nominate the initial GAME_MASTER at system start (MFA SYSTEM_ADMIN)
+      description: >-
+        Allows an MFA-verified `SYSTEM_ADMIN` to nominate an active `PLAYER` as
+        the first `GAME_MASTER`. Strictly gated transactionally by
+        `active_gm_count == 0` under a lock on `user_admin.system_state`; returns
+        `412 Precondition Failed` whenever at least one active GM already exists.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NominateInitialGmBody'
+      responses:
+        '200':
+          description: Initial GAME_MASTER nominated and audited.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/PrivateNoStore'
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserProfile'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '412':
+          $ref: '#/components/responses/PreconditionFailed'
+
+  /api/v1/admin/users/{user_id}/revoke-gm:
+    post:
+      tags: [RoleGovernance]
+      operationId: revokeGameMasterRole
+      summary: Revoke GAME_MASTER role from a user (MFA SYSTEM_ADMIN only)
+      description: >-
+        Reverts `GAME_MASTER` -> `PLAYER`, cancels pending incoming promotion
+        requests, revokes stale sessions (`user.session.revoked`), and pauses
+        active managed Groups into `PAUSED_NO_GM`.
+      parameters:
+        - $ref: '#/components/parameters/UserIdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GovernanceRationaleBody'
+      responses:
+        '200':
+          description: GAME_MASTER role revoked and managed Groups paused.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/PrivateNoStore'
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RevokeGmResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/v1/admin/users/{user_id}/ban:
+    post:
+      tags: [RoleGovernance]
+      operationId: banUser
+      summary: Ban a PLAYER, GAME_MASTER, or SCIENTIST (MFA SYSTEM_ADMIN only)
+      description: >-
+        Sets account status to `BANNED`, appends an immutable `user_admin.user_bans`
+        record, strips GM role if applicable, pauses managed Groups, and
+        immediately terminates all sessions and live `wss://` sockets via
+        `user.session.revoked` / `user.banned`. Never permits banning self or
+        the sole `SYSTEM_ADMIN`.
+      parameters:
+        - $ref: '#/components/parameters/UserIdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GovernanceRationaleBody'
+      responses:
+        '200':
+          description: User banned and all active sessions revoked immediately.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/PrivateNoStore'
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BanUserResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/v1/admin/users/{user_id}/unban:
+    post:
+      tags: [RoleGovernance]
+      operationId: unbanUser
+      summary: Lift an active user ban (MFA SYSTEM_ADMIN only)
+      description: >-
+        Lifts an active ban with mandatory audit rationale, restoring `PLAYER`
+        or `SCIENTIST` access without automatically restoring a previously
+        stripped `GAME_MASTER` role.
+      parameters:
+        - $ref: '#/components/parameters/UserIdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GovernanceRationaleBody'
+      responses:
+        '200':
+          description: User ban lifted and audited.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/PrivateNoStore'
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserProfile'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/v1/groups:
+    get:
+      tags: [Groups]
+      operationId: listUserGroups
+      summary: List campaign Groups for the authenticated PLAYER or GAME_MASTER
+      description: >-
+        Returns cursor-paginated Groups in which the authenticated user is a
+        member or managing GM. Strictly denied (`403`) for `SCIENTIST` and
+        `SYSTEM_ADMIN`.
+      parameters:
+        - $ref: '#/components/parameters/PageCursorQuery'
+        - $ref: '#/components/parameters/PageLimitQuery'
+      responses:
+        '200':
+          description: Paginated list of Groups.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/PrivateNoStore'
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GroupListResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    post:
+      tags: [Groups]
+      operationId: createGroup
+      summary: Create a new campaign Group in LOBBY status (GAME_MASTER only)
+      description: >-
+        Creates a Group owned by the calling active `GAME_MASTER`. Strictly
+        denied (`403`) for `PLAYER`, `SCIENTIST`, and `SYSTEM_ADMIN`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateGroupBody'
+      responses:
+        '201':
+          description: Group created in LOBBY status.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/PrivateNoStore'
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Group'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /api/v1/groups/{group_id}:
+    get:
+      tags: [Groups]
+      operationId: getGroup
+      summary: Retrieve metadata for a campaign Group
+      description: >-
+        Returns Group metadata for active members or the managing `GAME_MASTER`.
+      parameters:
+        - $ref: '#/components/parameters/GroupIdPath'
+      responses:
+        '200':
+          description: Group metadata returned.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/PrivateNoStore'
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Group'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/v1/groups/{group_id}/config:
+    patch:
+      tags: [Groups]
+      operationId: updateGroupConfig
+      summary: Update Group simulation_config or LOBBY start date (managing GM)
+      description: >-
+        Updates validated campaign configuration parameters (tick speed,
+        `discovery_mode`, `prenatal_loss`, opt-in `community_visibility`,
+        bounded role-play limits) strictly by the Group's managing `GAME_MASTER`.
+      parameters:
+        - $ref: '#/components/parameters/GroupIdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateGroupConfigBody'
+      responses:
+        '200':
+          description: Group configuration updated.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/PrivateNoStore'
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Group'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/v1/groups/{group_id}/start:
+    post:
+      tags: [Groups]
+      operationId: startGroup
+      summary: Start a LOBBY Group with mandatory dd/MM/YYYY start date (managing GM)
+      description: >-
+        Validates that every active Player has selected one era-alive owned
+        character, locks character selections, requires `sim_start_date` in
+        `dd/MM/YYYY` format (starting at `00:00 h`), transitions `LOBBY` ->
+        `ACTIVE`, and emits `group.started`. May trigger Eco Modus wake-up for
+        `simulation-control` (returning `503` + `Retry-After` if waking).
+      parameters:
+        - $ref: '#/components/parameters/GroupIdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StartGroupBody'
+      responses:
+        '200':
+          description: Group started and simulation clock initialized at 00:00 h.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/PrivateNoStore'
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Group'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '412':
+          $ref: '#/components/responses/PreconditionFailed'
+        '503':
+          $ref: '#/components/responses/EcoWaking'
+
+  /api/v1/groups/{group_id}/archive:
+    post:
+      tags: [Groups]
+      operationId: archiveGroup
+      summary: Archive a campaign Group permanently (managing GM)
+      description: >-
+        Ends the Group permanently (`status = ARCHIVED`) and seals all
+        `IN_GROUP` character transfers irreversibly (Concept §2.11).
+      parameters:
+        - $ref: '#/components/parameters/GroupIdPath'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OptionalReasonBody'
+      responses:
+        '200':
+          description: Group archived and IN_GROUP transfers sealed irreversible.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/PrivateNoStore'
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Group'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/v1/groups/{group_id}/invitations:
+    post:
+      tags: [Groups]
+      operationId: createGroupInvitation
+      summary: Create a Group invitation token (managing GM)
+      description: >-
+        Issues a single-use 256-bit `crypto/rand` invitation token (stored
+        exclusively as a SHA-256 hash in `user_admin.group_invitations`).
+      parameters:
+        - $ref: '#/components/parameters/GroupIdPath'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateInvitationBody'
+      responses:
+        '201':
+          description: Invitation created and one-time invite token returned.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/PrivateNoStore'
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreateInvitationResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/v1/groups/invitations/accept:
+    post:
+      tags: [Groups]
+      operationId: acceptGroupInvitation
+      summary: Accept a Group invitation token (PLAYER or GAME_MASTER only)
+      description: >-
+        Consumes a valid single-use invitation token to join the Group as a
+        `PLAYER`. Strictly denied (`403`) for `SCIENTIST` and `SYSTEM_ADMIN`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AcceptInvitationBody'
+      responses:
+        '200':
+          description: Group membership created.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/PrivateNoStore'
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GroupMember'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /api/v1/groups/{group_id}/members/me/character:
+    put:
+      tags: [Groups]
+      operationId: selectGroupCharacter
+      summary: Select the caller's single owned era-alive character for a Group
+      description: >-
+        Binds strictly one owned, era-alive, non-child-in-origin-group character
+        to the Player's membership seat in `group_id`. Players lacking an
+        era-alive character must first generate a founder (`PLAYER_GROUP_JOIN`)
+        or claim an eligible unowned NPC (`NPC_OWNERSHIP_CLAIM`).
+      parameters:
+        - $ref: '#/components/parameters/GroupIdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SelectGroupCharacterBody'
+      responses:
+        '200':
+          description: Character selected for the Group seat.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/PrivateNoStore'
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GroupMember'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '412':
+          $ref: '#/components/responses/PreconditionFailed'
+
+components:
+  securitySchemes:
+    SessionCookieAuth:
+      type: apiKey
+      in: cookie
+      name: pp_session
+      description: >-
+        `HttpOnly; Secure; SameSite=Strict` browser session cookie carrying the
+        signed session reference managed by `frontend-gateway`. Never passed in
+        URL query strings.
+    CsrfTokenHeader:
+      type: apiKey
+      in: header
+      name: X-CSRF-Token
+      description: >-
+        Synchronizer CSRF token mandatory on state-changing browser requests
+        authenticated with `SessionCookieAuth`.
+    BearerEdDSA:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: >-
+        Short-lived (10-15 min) Ed25519 (`EdDSA`) access JWT issued by
+        `user-admin` carrying `sub` (`user_uuid`), `role`, `sid`, `mfa`,
+        optional `mfa_at`, and zero PII.
+
+  headers:
+    ETag:
+      description: Strong content digest validator for public static pages.
+      schema:
+        type: string
+        example: '"sha256-3a7bd3e2360a3d29eea436fcfb7e44c7"'
+    PrivateNoStore:
+      description: Mandatory non-cacheable directive for auth and authenticated routes.
+      schema:
+        type: string
+        example: private, no-store
+    StrictCsp:
+      description: Strict Content Security Policy forbidding `unsafe-inline` scripts.
+      schema:
+        type: string
+        example: "default-src 'self'; script-src 'self'; object-src 'none'; frame-ancestors 'none'"
+    CorrelationId:
+      description: End-to-end RFC 9562 UUIDv7 correlation identifier for tracing and logs.
+      schema:
+        $ref: '#/components/schemas/UUIDv7'
+    RetryAfterSeconds:
+      description: Suggested delay in seconds before retrying a rate-limited or Eco-waking request.
+      schema:
+        type: integer
+        minimum: 1
+        example: 3
+    EcoStateHeader:
+      description: Signals an authenticated Eco Modus tier wake transition.
+      schema:
+        type: string
+        enum: [waking, catching_up]
+        example: waking
+
+  parameters:
+    GroupIdPath:
+      name: group_id
+      in: path
+      required: true
+      description: Canonical lowercase RFC 9562 UUIDv7 of the campaign Group.
+      schema:
+        $ref: '#/components/schemas/UUIDv7'
+    UserIdPath:
+      name: user_id
+      in: path
+      required: true
+      description: Canonical lowercase RFC 9562 UUIDv7 of the target user account.
+      schema:
+        $ref: '#/components/schemas/UUIDv7'
+    RequestIdPath:
+      name: request_id
+      in: path
+      required: true
+      description: Canonical lowercase RFC 9562 UUIDv7 of the GM promotion request.
+      schema:
+        $ref: '#/components/schemas/UUIDv7'
+    PageCursorQuery:
+      name: cursor
+      in: query
+      required: false
+      description: Opaque UUIDv7 pagination cursor returned by the previous page.
+      schema:
+        type: string
+    PageLimitQuery:
+      name: limit
+      in: query
+      required: false
+      description: Maximum items to return per page (clamped server-side to [1, 100]).
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 25
+
+  responses:
+    BadRequest:
+      description: Validation failed or malformed input parameters.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/PrivateNoStore'
+        X-Correlation-Id:
+          $ref: '#/components/headers/CorrelationId'
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'
+    Unauthorized:
+      description: Authentication missing, expired, or revoked via `user.session.revoked`.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/PrivateNoStore'
+        X-Correlation-Id:
+          $ref: '#/components/headers/CorrelationId'
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'
+    Forbidden:
+      description: Authenticated caller lacks required role, MFA, or resource ownership permission.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/PrivateNoStore'
+        X-Correlation-Id:
+          $ref: '#/components/headers/CorrelationId'
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'
+    NotFound:
+      description: Requested resource does not exist or is not visible to the caller.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/PrivateNoStore'
+        X-Correlation-Id:
+          $ref: '#/components/headers/CorrelationId'
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'
+    Conflict:
+      description: Uniqueness or state conflict (for example, duplicate email, pending promotion request, or seat conflict).
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/PrivateNoStore'
+        X-Correlation-Id:
+          $ref: '#/components/headers/CorrelationId'
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'
+    PreconditionFailed:
+      description: Domain precondition unsatisfied (for example, `active_gm_count > 0` or missing character selection).
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/PrivateNoStore'
+        X-Correlation-Id:
+          $ref: '#/components/headers/CorrelationId'
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'
+    Locked:
+      description: Account temporarily locked due to progressive failed-login protection.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/PrivateNoStore'
+        Retry-After:
+          $ref: '#/components/headers/RetryAfterSeconds'
+        X-Correlation-Id:
+          $ref: '#/components/headers/CorrelationId'
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'
+    TooManyRequests:
+      description: Rate limit exceeded for this client or account.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/PrivateNoStore'
+        Retry-After:
+          $ref: '#/components/headers/RetryAfterSeconds'
+        X-Correlation-Id:
+          $ref: '#/components/headers/CorrelationId'
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'
+    EcoWaking:
+      description: Authenticated target Eco Modus tier is currently waking from 0 replicas (ADR-0018).
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/PrivateNoStore'
+        Retry-After:
+          $ref: '#/components/headers/RetryAfterSeconds'
+        X-PrincessPink-Eco-State:
+          $ref: '#/components/headers/EcoStateHeader'
+        X-Correlation-Id:
+          $ref: '#/components/headers/CorrelationId'
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'
+
+  schemas:
+    UUIDv7:
+      type: string
+      format: uuid
+      pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+      description: Canonical lowercase RFC 9562 UUIDv7 identifier (never nil; never used as a secret).
+      example: '0195a3d8-7c10-7b2a-9e4f-8a1b2c3d4e5f'
+
+    Role:
+      type: string
+      enum: [PLAYER, GAME_MASTER, SYSTEM_ADMIN, SCIENTIST]
+      description: Four mutually exclusive platform RBAC roles (ADR-0010, ADR-0015).
+
+    RegistrationRole:
+      type: string
+      enum: [PLAYER, SCIENTIST]
+      description: >-
+        Public self-registration role allow-list (`PLAYER` or `SCIENTIST` only;
+        `GAME_MASTER` and `SYSTEM_ADMIN` are structurally disallowed).
+
+    AccountStatus:
+      type: string
+      enum: [ACTIVE, PENDING_VERIFICATION, SUSPENDED, LOCKED, BANNED, DELETED]
+      description: Account lifecycle status in `user_admin.users`.
+
+    SessionScope:
+      type: string
+      enum: [FULL, BOOTSTRAP_ONBOARDING_ONLY]
+      description: Session capability scope (onboarding restricts new cloud SYSTEM_ADMINs to password rotation and MFA enrollment).
+
+    EcoTier:
+      type: string
+      enum: [statistics, gameplay-sheets, chat, simulation-control, simulation-workers]
+      description: On-demand Eco Modus activation tiers eligible for scale-to-zero (ADR-0018).
+
+    EcoTierState:
+      type: string
+      enum: [SLEEPING, WAKING_INFRA, WAKING_PODS, CATCHING_UP, READY, DRAINING]
+      description: Sanitized Eco Modus tier readiness state (never leaks pod names or node IPs).
+
+    GroupStatus:
+      type: string
+      enum: [LOBBY, ACTIVE, PAUSED_NO_GM, ARCHIVED]
+      description: Authoritative campaign Group lifecycle status in `user_admin.groups`.
+
+    SimDateString:
+      type: string
+      pattern: '^(0[1-9]|[12][0-9]|3[01])/(0[1-9]|1[0-2])/[0-9]{4}$'
+      description: Mandatory `dd/MM/YYYY` Group simulation start date (always begins at `00:00 h`).
+      example: '01/01/1920'
+
+    FieldViolation:
+      type: object
+      required: [field, reason, description]
+      properties:
+        field:
+          type: string
+          example: registration_role
+        reason:
+          type: string
+          example: REGISTRATION_PRIVILEGE_REJECTED
+        description:
+          type: string
+          example: Public sign-up permits strictly PLAYER or SCIENTIST roles.
+
+    ProblemDetails:
+      type: object
+      description: >-
+        RFC 9457 Problem Details error envelope returned across all PrincessPink
+        JSON endpoints. Never exposes stack traces, SQL errors, DSNs, or PII.
+      required: [type, title, status, code, detail, correlation_id, service_version]
+      properties:
+        type:
+          type: string
+          format: uri
+          example: https://princesspink.example/errors/registration-privilege-rejected
+        title:
+          type: string
+          example: Privileged role registration rejected
+        status:
+          type: integer
+          example: 403
+        code:
+          type: string
+          description: Stable machine-readable domain error code matching gRPC `ErrorDetail.code`.
+          example: REGISTRATION_PRIVILEGE_REJECTED
+        detail:
+          type: string
+          example: Public sign-up accepts strictly PLAYER or SCIENTIST accounts.
+        correlation_id:
+          $ref: '#/components/schemas/UUIDv7'
+        service_version:
+          type: string
+          example: '0.1.0'
+        field_violations:
+          type: array
+          items:
+            $ref: '#/components/schemas/FieldViolation'
+
+    PageInfo:
+      type: object
+      required: [has_more]
+      properties:
+        next_cursor:
+          type: string
+          description: Opaque UUIDv7 cursor for the next page; omitted or empty when exhausted.
+        has_more:
+          type: boolean
+
+    UserProfile:
+      type: object
+      required: [user_id, display_name, role, status, mfa_enabled, must_change_password, created_at]
+      properties:
+        user_id:
+          $ref: '#/components/schemas/UUIDv7'
+        email:
+          type: string
+          format: email
+          example: researcher@example.org
+        display_name:
+          type: string
+          minLength: 2
+          maxLength: 64
+          example: Dr. Ada Mendel
+        role:
+          $ref: '#/components/schemas/Role'
+        status:
+          $ref: '#/components/schemas/AccountStatus'
+        mfa_enabled:
+          type: boolean
+        must_change_password:
+          type: boolean
+        email_verified_at:
+          type: ['string', 'null']
+          format: date-time
+        created_at:
+          type: string
+          format: date-time
+
+    RegisterRequest:
+      type: object
+      required: [email, password, display_name, registration_role]
+      properties:
+        email:
+          type: string
+          format: email
+          example: player.one@example.org
+        password:
+          type: string
+          format: password
+          minLength: 12
+          maxLength: 128
+          description: Plaintext password hashed immediately via Argon2id (>= 64 MiB).
+        display_name:
+          type: string
+          minLength: 2
+          maxLength: 64
+          example: Chronicler Clara
+        registration_role:
+          $ref: '#/components/schemas/RegistrationRole'
+
+    RegisterResponse:
+      type: object
+      required: [user, email_verification_required, service_version]
+      properties:
+        user:
+          $ref: '#/components/schemas/UserProfile'
+        email_verification_required:
+          type: boolean
+        service_version:
+          type: string
+          example: '0.1.0'
+
+    LoginRequest:
+      type: object
+      required: [email, password]
+      properties:
+        email:
+          type: string
+          format: email
+          example: player.one@example.org
+        password:
+          type: string
+          format: password
+
+    LoginResponse:
+      type: object
+      required: [user, mfa_required, post_login_redirect_path, service_version]
+      properties:
+        user:
+          $ref: '#/components/schemas/UserProfile'
+        mfa_required:
+          type: boolean
+        mfa_challenge_token:
+          type: string
+          description: Present strictly when `mfa_required` is true.
+        available_mfa_methods:
+          type: array
+          items:
+            type: string
+            enum: [TOTP, WEBAUTHN]
+        session_scope:
+          $ref: '#/components/schemas/SessionScope'
+        access_token_expires_at:
+          type: string
+          format: date-time
+        post_login_redirect_path:
+          type: string
+          example: /sheets
+        service_version:
+          type: string
+          example: '0.1.0'
+
+    VerifyMfaRequest:
+      type: object
+      required: [method]
+      properties:
+        mfa_challenge_token:
+          type: string
+          description: Challenge token returned by `POST /api/v1/auth/login` (omitted for in-session Tier H step-up).
+        method:
+          type: string
+          enum: [TOTP, WEBAUTHN]
+        totp_code:
+          type: string
+          pattern: '^[0-9A-Za-z-]{6,32}$'
+        use_recovery_code:
+          type: boolean
+          default: false
+        webauthn_assertion:
+          type: object
+          description: Serialized WebAuthn assertion payload when `method == WEBAUTHN`.
+
+    SessionInfo:
+      type: object
+      required: [session_id, role, session_scope, access_token_expires_at, service_version]
+      properties:
+        session_id:
+          $ref: '#/components/schemas/UUIDv7'
+        role:
+          $ref: '#/components/schemas/Role'
+        session_scope:
+          $ref: '#/components/schemas/SessionScope'
+        access_token_expires_at:
+          type: string
+          format: date-time
+        service_version:
+          type: string
+          example: '0.1.0'
+
+    PasswordResetRequestBody:
+      type: object
+      required: [email]
+      properties:
+        email:
+          type: string
+          format: email
+          example: player.one@example.org
+
+    CompletePasswordResetBody:
+      type: object
+      required: [reset_token, new_password]
+      properties:
+        reset_token:
+          type: string
+          minLength: 32
+        new_password:
+          type: string
+          format: password
+          minLength: 12
+          maxLength: 128
+
+    ChangePasswordBody:
+      type: object
+      required: [current_password, new_password]
+      properties:
+        current_password:
+          type: string
+          format: password
+        new_password:
+          type: string
+          format: password
+          minLength: 12
+          maxLength: 128
+
+    ChangePasswordResponse:
+      type: object
+      required: [must_change_password, mfa_enrollment_required, service_version]
+      properties:
+        must_change_password:
+          type: boolean
+        mfa_enrollment_required:
+          type: boolean
+        service_version:
+          type: string
+          example: '0.1.0'
+
+    EnrollTotpResponse:
+      type: object
+      required: [credential_id, otpauth_uri, service_version]
+      properties:
+        credential_id:
+          $ref: '#/components/schemas/UUIDv7'
+        otpauth_uri:
+          type: string
+          description: RFC 6238 provisioning URI displayed once during enrollment.
+        service_version:
+          type: string
+          example: '0.1.0'
+
+    ConfirmTotpBody:
+      type: object
+      required: [credential_id, totp_code]
+      properties:
+        credential_id:
+          $ref: '#/components/schemas/UUIDv7'
+        totp_code:
+          type: string
+          pattern: '^[0-9]{6}$'
+          example: '482913'
+
+    ConfirmTotpResponse:
+      type: object
+      required: [recovery_codes, session_scope, service_version]
+      properties:
+        recovery_codes:
+          type: array
+          description: Single-use backup recovery codes shown once.
+          items:
+            type: string
+        session_scope:
+          $ref: '#/components/schemas/SessionScope'
+        service_version:
+          type: string
+          example: '0.1.0'
+
+    AcceptedResponse:
+      type: object
+      required: [accepted, service_version]
+      properties:
+        accepted:
+          type: boolean
+          example: true
+        service_version:
+          type: string
+          example: '0.1.0'
+
+    EcoTierStatusResponse:
+      type: object
+      required: [tier, state, ready, estimated_wait_seconds, service_version]
+      properties:
+        tier:
+          $ref: '#/components/schemas/EcoTier'
+        state:
+          $ref: '#/components/schemas/EcoTierState'
+        ready:
+          type: boolean
+        estimated_wait_seconds:
+          type: integer
+          minimum: 0
+          example: 6
+        redirect_path:
+          type: string
+          description: Populated with the validated same-origin `next` path once `ready == true`.
+          example: /science
+        service_version:
+          type: string
+          example: '0.1.0'
+
+    RequestGmPromotionBody:
+      type: object
+      required: [target_gm_user_id, request_note]
+      properties:
+        target_gm_user_id:
+          $ref: '#/components/schemas/UUIDv7'
+        request_note:
+          type: string
+          minLength: 5
+          maxLength: 500
+          example: Ready to host a historical 19th-century generational campaign.
+
+    GmPromotionDecisionBody:
+      type: object
+      required: [decision]
+      properties:
+        decision:
+          type: string
+          enum: [APPROVE, REJECT]
+        decision_reason:
+          type: string
+          maxLength: 500
+          example: Experienced player familiar with biological simulation rules.
+
+    GmPromotionRequest:
+      type: object
+      required: [request_id, requester_user_id, target_gm_user_id, status, request_note, expires_at, created_at]
+      properties:
+        request_id:
+          $ref: '#/components/schemas/UUIDv7'
+        requester_user_id:
+          $ref: '#/components/schemas/UUIDv7'
+        target_gm_user_id:
+          $ref: '#/components/schemas/UUIDv7'
+        status:
+          type: string
+          enum: [PENDING, APPROVED, REJECTED, CANCELLED, EXPIRED]
+        request_note:
+          type: string
+        decision_reason:
+          type: string
+        decided_at:
+          type: ['string', 'null']
+          format: date-time
+        expires_at:
+          type: string
+          format: date-time
+        created_at:
+          type: string
+          format: date-time
+
+    GmPromotionListResponse:
+      type: object
+      required: [items, page_info, service_version]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/GmPromotionRequest'
+        page_info:
+          $ref: '#/components/schemas/PageInfo'
+        service_version:
+          type: string
+          example: '0.1.0'
+
+    NominateInitialGmBody:
+      type: object
+      required: [target_player_user_id, rationale]
+      properties:
+        target_player_user_id:
+          $ref: '#/components/schemas/UUIDv7'
+        rationale:
+          type: string
+          minLength: 10
+          maxLength: 500
+          example: Initial community Game Master nomination during Stage 7 go-live setup.
+
+    GovernanceRationaleBody:
+      type: object
+      required: [rationale]
+      properties:
+        rationale:
+          type: string
+          minLength: 10
+          maxLength: 500
+          example: Repeated violation of Code of Conduct after warning.
+
+    RevokeGmResponse:
+      type: object
+      required: [user, paused_group_ids, cancelled_promotion_request_count, service_version]
+      properties:
+        user:
+          $ref: '#/components/schemas/UserProfile'
+        paused_group_ids:
+          type: array
+          items:
+            $ref: '#/components/schemas/UUIDv7'
+        cancelled_promotion_request_count:
+          type: integer
+          minimum: 0
+        service_version:
+          type: string
+          example: '0.1.0'
+
+    BanUserResponse:
+      type: object
+      required: [ban_id, user_id, prior_role, banned_at, paused_group_ids, revoked_session_count, service_version]
+      properties:
+        ban_id:
+          $ref: '#/components/schemas/UUIDv7'
+        user_id:
+          $ref: '#/components/schemas/UUIDv7'
+        prior_role:
+          type: string
+          enum: [PLAYER, GAME_MASTER, SCIENTIST]
+        banned_at:
+          type: string
+          format: date-time
+        paused_group_ids:
+          type: array
+          items:
+            $ref: '#/components/schemas/UUIDv7'
+        revoked_session_count:
+          type: integer
+          minimum: 0
+        service_version:
+          type: string
+          example: '0.1.0'
+
+    Group:
+      type: object
+      required: [group_id, name, game_master_id, status, simulation_config, created_at, updated_at]
+      properties:
+        group_id:
+          $ref: '#/components/schemas/UUIDv7'
+        name:
+          type: string
+          minLength: 3
+          maxLength: 100
+          example: Alpine Generations 1920
+        game_master_id:
+          $ref: '#/components/schemas/UUIDv7'
+        status:
+          $ref: '#/components/schemas/GroupStatus'
+        sim_start_date:
+          oneOf:
+            - $ref: '#/components/schemas/SimDateString'
+            - type: 'null'
+        simulation_config:
+          type: object
+          description: Validated versioned JSONB campaign rules (`discovery_mode`, `prenatal_loss`, `community_visibility`, tick rate).
+          additionalProperties: true
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    GroupListResponse:
+      type: object
+      required: [items, page_info, service_version]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Group'
+        page_info:
+          $ref: '#/components/schemas/PageInfo'
+        service_version:
+          type: string
+          example: '0.1.0'
+
+    CreateGroupBody:
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
+          minLength: 3
+          maxLength: 100
+          example: Alpine Generations 1920
+        sim_start_date:
+          $ref: '#/components/schemas/SimDateString'
+        simulation_config:
+          type: object
+          additionalProperties: true
+
+    UpdateGroupConfigBody:
+      type: object
+      properties:
+        name:
+          type: string
+          minLength: 3
+          maxLength: 100
+        sim_start_date:
+          $ref: '#/components/schemas/SimDateString'
+        simulation_config:
+          type: object
+          additionalProperties: true
+
+    StartGroupBody:
+      type: object
+      required: [sim_start_date]
+      properties:
+        sim_start_date:
+          $ref: '#/components/schemas/SimDateString'
+
+    OptionalReasonBody:
+      type: object
+      properties:
+        reason:
+          type: string
+          maxLength: 500
+          example: Campaign completed after five generations.
+
+    CreateInvitationBody:
+      type: object
+      properties:
+        invitee_user_id:
+          $ref: '#/components/schemas/UUIDv7'
+
+    CreateInvitationResponse:
+      type: object
+      required: [invitation_id, group_id, invite_token, expires_at, service_version]
+      properties:
+        invitation_id:
+          $ref: '#/components/schemas/UUIDv7'
+        group_id:
+          $ref: '#/components/schemas/UUIDv7'
+        invite_token:
+          type: string
+          description: One-time 256-bit `crypto/rand` invitation token (stored as SHA-256 hash).
+        expires_at:
+          type: string
+          format: date-time
+        service_version:
+          type: string
+          example: '0.1.0'
+
+    AcceptInvitationBody:
+      type: object
+      required: [invite_token]
+      properties:
+        invite_token:
+          type: string
+          minLength: 32
+
+    SelectGroupCharacterBody:
+      type: object
+      required: [character_id]
+      properties:
+        character_id:
+          $ref: '#/components/schemas/UUIDv7'
+
+    GroupMember:
+      type: object
+      required: [membership_id, group_id, user_id, member_role, joined_at]
+      properties:
+        membership_id:
+          $ref: '#/components/schemas/UUIDv7'
+        group_id:
+          $ref: '#/components/schemas/UUIDv7'
+        user_id:
+          $ref: '#/components/schemas/UUIDv7'
+        member_role:
+          type: string
+          enum: [PLAYER, GAME_MASTER]
+        selected_character_id:
+          oneOf:
+            - $ref: '#/components/schemas/UUIDv7'
+            - type: 'null'
+        selection_locked_at:
+          type: ['string', 'null']
+          format: date-time
+        joined_at:
+          type: string
+          format: date-time

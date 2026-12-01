@@ -1,0 +1,557 @@
+// SPDX-License-Identifier: BSD-3-Clause
+
+// Package princesspink.useradmin.v1 defines Group lifecycle management and
+// synchronous defense-in-depth authorization RPCs exposed by services/user-admin/
+// over mandatory cloud mTLS (ADR-0005, ADR-0010, ADR-0013, ADR-0015, ADR-0016).
+syntax = "proto3";
+
+package princesspink.useradmin.v1;
+
+import "google/protobuf/struct.proto";
+import "google/protobuf/timestamp.proto";
+import "princesspink/common/v1/common.proto";
+
+option go_package = "github.com/ladrost/princesspink/libs/proto/gen/go/princesspink/useradmin/v1;useradminv1";
+
+// GroupStatus enumerates the lifecycle states of a campaign Group in user_admin.groups.
+// Live simulation clock running/stopped state is owned exclusively by sim-clock (sim_clock.*).
+enum GroupStatus {
+  // GROUP_STATUS_UNSPECIFIED indicates an unset Group status.
+  GROUP_STATUS_UNSPECIFIED = 0;
+  // GROUP_STATUS_LOBBY indicates a newly created Group open for invitations and character selection.
+  GROUP_STATUS_LOBBY = 1;
+  // GROUP_STATUS_ACTIVE indicates a started Group with a locked sim_start_date and active simulation.
+  GROUP_STATUS_ACTIVE = 2;
+  // GROUP_STATUS_PAUSED_NO_GM indicates an active Group paused after its managing GM was revoked or banned.
+  GROUP_STATUS_PAUSED_NO_GM = 3;
+  // GROUP_STATUS_ARCHIVED indicates a permanently ended Group; all IN_GROUP transfers become irreversible.
+  GROUP_STATUS_ARCHIVED = 4;
+}
+
+// GroupMemberRole distinguishes a Player participant from the managing Game Master inside a Group.
+enum GroupMemberRole {
+  // GROUP_MEMBER_ROLE_UNSPECIFIED indicates an unset Group member role.
+  GROUP_MEMBER_ROLE_UNSPECIFIED = 0;
+  // GROUP_MEMBER_ROLE_PLAYER indicates a Player participating with one selected owned character.
+  GROUP_MEMBER_ROLE_PLAYER = 1;
+  // GROUP_MEMBER_ROLE_GAME_MASTER indicates the managing Game Master of the Group.
+  GROUP_MEMBER_ROLE_GAME_MASTER = 2;
+}
+
+// InvitationStatus enumerates the lifecycle states of a Group invitation.
+enum InvitationStatus {
+  // INVITATION_STATUS_UNSPECIFIED indicates an unset invitation status.
+  INVITATION_STATUS_UNSPECIFIED = 0;
+  // INVITATION_STATUS_PENDING indicates an active unaccepted invitation.
+  INVITATION_STATUS_PENDING = 1;
+  // INVITATION_STATUS_ACCEPTED indicates the invitee joined the Group.
+  INVITATION_STATUS_ACCEPTED = 2;
+  // INVITATION_STATUS_DECLINED indicates the invitee declined the invitation.
+  INVITATION_STATUS_DECLINED = 3;
+  // INVITATION_STATUS_EXPIRED indicates the invitation passed its expires_at deadline.
+  INVITATION_STATUS_EXPIRED = 4;
+  // INVITATION_STATUS_REVOKED indicates the managing Game Master withdrew the invitation.
+  INVITATION_STATUS_REVOKED = 5;
+}
+
+// AuthorizationAction enumerates the canonical domain actions verified synchronously via
+// AuthorizationService.AuthorizeAction across all backend microservices.
+enum AuthorizationAction {
+  // AUTHORIZATION_ACTION_UNSPECIFIED indicates an unset action and must be rejected.
+  AUTHORIZATION_ACTION_UNSPECIFIED = 0;
+  // AUTHORIZATION_ACTION_WEBSITE_READ_CUSTOM_PAGE authorizes reading an authenticated /pages/:slug page.
+  AUTHORIZATION_ACTION_WEBSITE_READ_CUSTOM_PAGE = 1;
+  // AUTHORIZATION_ACTION_WEBSITE_ADMIN_MUTATE authorizes MFA-verified SYSTEM_ADMIN static website edits/publish/rollback.
+  AUTHORIZATION_ACTION_WEBSITE_ADMIN_MUTATE = 2;
+  // AUTHORIZATION_ACTION_PORTAL_VIEW_WORLDS authorizes viewing /portal/worlds (PLAYER | GAME_MASTER only).
+  AUTHORIZATION_ACTION_PORTAL_VIEW_WORLDS = 3;
+  // AUTHORIZATION_ACTION_PORTAL_VIEW_STATISTICS authorizes viewing /portal/statistics (PLAYER | GAME_MASTER | SCIENTIST).
+  AUTHORIZATION_ACTION_PORTAL_VIEW_STATISTICS = 4;
+  // AUTHORIZATION_ACTION_PORTAL_VIEW_ALMANACS authorizes viewing /portal/almanacs and /portal/codex (PLAYER | GAME_MASTER only).
+  AUTHORIZATION_ACTION_PORTAL_VIEW_ALMANACS = 5;
+  // AUTHORIZATION_ACTION_PORTAL_VIEW_STATUS authorizes viewing /portal/status (any authenticated ACTIVE role).
+  AUTHORIZATION_ACTION_PORTAL_VIEW_STATUS = 6;
+  // AUTHORIZATION_ACTION_STATS_READ_OBSERVATORY authorizes SCIENTIST-only queries on /science/* and stats-*.
+  AUTHORIZATION_ACTION_STATS_READ_OBSERVATORY = 7;
+  // AUTHORIZATION_ACTION_STATS_EXPORT_AGGREGATE authorizes SCIENTIST-only audited aggregate CSV/JSON exports.
+  AUTHORIZATION_ACTION_STATS_EXPORT_AGGREGATE = 8;
+  // AUTHORIZATION_ACTION_SHEET_READ_CHARACTER authorizes reading a character sheet (owner or managing GM).
+  AUTHORIZATION_ACTION_SHEET_READ_CHARACTER = 9;
+  // AUTHORIZATION_ACTION_LINEAGE_READ_OWNED authorizes viewing lineage/family tree for an owned character.
+  AUTHORIZATION_ACTION_LINEAGE_READ_OWNED = 10;
+  // AUTHORIZATION_ACTION_LINEAGE_READ_GROUP authorizes managing-GM supervisory lineage read scoped to Group G.
+  AUTHORIZATION_ACTION_LINEAGE_READ_GROUP = 11;
+  // AUTHORIZATION_ACTION_CHARACTER_TRANSFER_MUTATE authorizes Player-to-Player transfer creation, prolongation, or acceptance.
+  AUTHORIZATION_ACTION_CHARACTER_TRANSFER_MUTATE = 12;
+  // AUTHORIZATION_ACTION_CHARACTER_TRANSFER_REVERT authorizes managing-GM reversal strictly while Group G is not ARCHIVED.
+  AUTHORIZATION_ACTION_CHARACTER_TRANSFER_REVERT = 13;
+  // AUTHORIZATION_ACTION_PROGRESSION_ACCESS authorizes PLAYER/GAME_MASTER access to AD&D class progression (ADR-0019).
+  AUTHORIZATION_ACTION_PROGRESSION_ACCESS = 14;
+  // AUTHORIZATION_ACTION_GM_CAMPAIGN_MANAGE authorizes managing-GM Group controls, NPC generation/activation, and RP triggers.
+  AUTHORIZATION_ACTION_GM_CAMPAIGN_MANAGE = 15;
+  // AUTHORIZATION_ACTION_CHAT_PARTICIPATE authorizes PLAYER/GAME_MASTER access to World, Group, and Direct Message chat.
+  AUTHORIZATION_ACTION_CHAT_PARTICIPATE = 16;
+  // AUTHORIZATION_ACTION_CHAT_MODERATE_GROUP authorizes managing-GM moderation inside their own Group Chat.
+  AUTHORIZATION_ACTION_CHAT_MODERATE_GROUP = 17;
+  // AUTHORIZATION_ACTION_SYSADMIN_EXECUTE_ACTION authorizes MFA-verified SYSTEM_ADMIN predefined operations (ADR-0016).
+  AUTHORIZATION_ACTION_SYSADMIN_EXECUTE_ACTION = 18;
+  // AUTHORIZATION_ACTION_SYSADMIN_EXECUTE_HIGH_IMPACT authorizes Tier H SysAdmin actions requiring fresh <= 5 min MFA step-up.
+  AUTHORIZATION_ACTION_SYSADMIN_EXECUTE_HIGH_IMPACT = 19;
+}
+
+// Group represents a campaign Group stored in user_admin.groups.
+message Group {
+  // group_id is the permanent UUIDv7 identifier of the Group.
+  princesspink.common.v1.UUID group_id = 1;
+  // name is the campaign display name (subject to zero-violence/zero-nudity validation).
+  string name = 2;
+  // game_master_id is the UUIDv7 of the managing GAME_MASTER (never SYSTEM_ADMIN or SCIENTIST).
+  princesspink.common.v1.UUID game_master_id = 3;
+  // status is the current Group lifecycle state.
+  GroupStatus status = 4;
+  // sim_start_date is the mandatory dd/MM/YYYY start date (00:00 h) once ACTIVE; previewable in LOBBY.
+  optional princesspink.common.v1.SimDate sim_start_date = 5;
+  // simulation_config carries the versioned JSONB campaign rules (tick speed, prenatal loss, discovery_mode, community_visibility).
+  google.protobuf.Struct simulation_config = 6;
+  // created_at is the UTC timestamp when the Group was created.
+  google.protobuf.Timestamp created_at = 7;
+  // updated_at is the UTC timestamp of the last Group update.
+  google.protobuf.Timestamp updated_at = 8;
+}
+
+// GroupMember represents an active or removed membership in user_admin.group_memberships.
+message GroupMember {
+  // membership_id is the UUIDv7 identifier of the membership row.
+  princesspink.common.v1.UUID membership_id = 1;
+  // group_id identifies the Group.
+  princesspink.common.v1.UUID group_id = 2;
+  // user_id identifies the participating PLAYER or GAME_MASTER.
+  princesspink.common.v1.UUID user_id = 3;
+  // member_role indicates whether the user is participating as PLAYER or GAME_MASTER.
+  GroupMemberRole member_role = 4;
+  // selected_character_id is the single owned era-alive character selected for this Group, if set.
+  optional princesspink.common.v1.UUID selected_character_id = 5;
+  // selection_locked_at records when the character selection locked upon Group start.
+  optional google.protobuf.Timestamp selection_locked_at = 6;
+  // joined_at is the UTC timestamp when the member joined the Group.
+  google.protobuf.Timestamp joined_at = 7;
+  // removed_at records when the member left or was removed, if inactive.
+  optional google.protobuf.Timestamp removed_at = 8;
+}
+
+// GroupInvitation represents an invitation issued by a managing Game Master.
+message GroupInvitation {
+  // invitation_id is the UUIDv7 identifier of the invitation.
+  princesspink.common.v1.UUID invitation_id = 1;
+  // group_id identifies the target Group.
+  princesspink.common.v1.UUID group_id = 2;
+  // invited_by_user_id identifies the managing GAME_MASTER who created the invitation.
+  princesspink.common.v1.UUID invited_by_user_id = 3;
+  // invitee_user_id optionally targets a specific Player account.
+  optional princesspink.common.v1.UUID invitee_user_id = 4;
+  // status is the current lifecycle state of the invitation.
+  InvitationStatus status = 5;
+  // expires_at is the UTC expiration timestamp of the invitation.
+  google.protobuf.Timestamp expires_at = 6;
+  // created_at is the UTC timestamp when the invitation was created.
+  google.protobuf.Timestamp created_at = 7;
+}
+
+// GroupService manages campaign Group lifecycles, invitations, membership invariants,
+// and atomic one-character-per-player-per-group seat selection (ADR-0010).
+service GroupService {
+  // CreateGroup creates a new campaign Group in LOBBY status owned by an active GAME_MASTER.
+  rpc CreateGroup(CreateGroupRequest) returns (CreateGroupResponse);
+
+  // GetGroup retrieves Group metadata for authorized Group members or its managing GM.
+  rpc GetGroup(GetGroupRequest) returns (GetGroupResponse);
+
+  // ListUserGroups returns paginated Groups in which the caller is a member or managing GM.
+  rpc ListUserGroups(ListUserGroupsRequest) returns (ListUserGroupsResponse);
+
+  // UpdateGroupConfig updates bounded simulation_config parameters and LOBBY sim_start_date preview.
+  rpc UpdateGroupConfig(UpdateGroupConfigRequest) returns (UpdateGroupConfigResponse);
+
+  // StartGroup validates the mandatory dd/MM/YYYY sim_start_date and Player character selections,
+  // locks selected characters, transitions LOBBY -> ACTIVE, and emits group.started for sim-clock.
+  rpc StartGroup(StartGroupRequest) returns (StartGroupResponse);
+
+  // ArchiveGroup ends the Group (status = ARCHIVED), triggers irreversible sealing of all
+  // IN_GROUP character transfers in character-registry, and emits group.archived.
+  rpc ArchiveGroup(ArchiveGroupRequest) returns (ArchiveGroupResponse);
+
+  // CreateInvitation creates a single-use 256-bit crypto/rand invitation token for a Group.
+  rpc CreateInvitation(CreateInvitationRequest) returns (CreateInvitationResponse);
+
+  // AcceptInvitation consumes an invitation token and inserts a group_memberships row
+  // (strictly rejecting SYSTEM_ADMIN and SCIENTIST accounts).
+  rpc AcceptInvitation(AcceptInvitationRequest) returns (AcceptInvitationResponse);
+
+  // RemoveMember removes a member from a Group (initiated by managing GM or self-leave).
+  rpc RemoveMember(RemoveMemberRequest) returns (RemoveMemberResponse);
+
+  // SelectGroupCharacter binds one owned, era-alive, non-child-in-origin-group character to
+  // the Player's membership seat (delegating ownership/era checks via CharacterOwnershipVerifier).
+  rpc SelectGroupCharacter(SelectGroupCharacterRequest) returns (SelectGroupCharacterResponse);
+
+  // TransferGroupCharacterSeat atomically hands off or restores selected_character_id when
+  // an IN_GROUP active-PC CHARACTER_TRANSFER is accepted or reverted by the managing GM.
+  rpc TransferGroupCharacterSeat(TransferGroupCharacterSeatRequest) returns (TransferGroupCharacterSeatResponse);
+
+  // ActivateGroupNpc authorizes a managing GM to activate an unowned era-alive character
+  // (owner_user_id IS NULL) as an NPC in Group G (never a Player-owned character).
+  rpc ActivateGroupNpc(ActivateGroupNpcRequest) returns (ActivateGroupNpcResponse);
+
+  // ApproveNpcOwnershipClaim records managing-GM approval for a Player's NPC_OWNERSHIP_CLAIM
+  // when Group simulation_config requires explicit GM sign-off.
+  rpc ApproveNpcOwnershipClaim(ApproveNpcOwnershipClaimRequest) returns (ApproveNpcOwnershipClaimResponse);
+
+  // ListGroupMembers lists active members and their selected character IDs for a Group.
+  rpc ListGroupMembers(ListGroupMembersRequest) returns (ListGroupMembersResponse);
+}
+
+// AuthorizationService provides synchronous defense-in-depth RBAC, MFA, account-status,
+// Group-scoping, and 2-character simulation-start authorization for every backend service.
+service AuthorizationService {
+  // AuthorizeAction verifies user.status == ACTIVE, role exclusivity, MFA / fresh step-up
+  // requirements, and optional Group membership or management scope synchronously.
+  rpc AuthorizeAction(AuthorizeActionRequest) returns (AuthorizeActionResponse);
+
+  // AuthorizeSimulationStart enforces Concept §2.10 Rules 1, 2, and 4 synchronously:
+  // GM-only within Groups, mutual-owner off-group PLAYER_STANDALONE, unconditional denial
+  // of SCIENTIST and SYSTEM_ADMIN, and structurally strictly 2 scalar character IDs (1 MALE + 1 FEMALE).
+  rpc AuthorizeSimulationStart(AuthorizeSimulationStartRequest) returns (AuthorizeSimulationStartResponse);
+}
+
+// CreateGroupRequest creates a new campaign Group in LOBBY status.
+message CreateGroupRequest {
+  // actor identifies the active GAME_MASTER creating the Group.
+  princesspink.common.v1.ActorContext actor = 1;
+  // name is the non-empty Group display name.
+  string name = 2;
+  // sim_start_date is an optional initial dd/MM/YYYY start date preview in LOBBY.
+  optional princesspink.common.v1.SimDate sim_start_date = 3;
+  // simulation_config carries optional validated JSONB overrides over platform defaults.
+  google.protobuf.Struct simulation_config = 4;
+}
+
+// CreateGroupResponse returns the newly created Group.
+message CreateGroupResponse {
+  // group is the persisted Group record.
+  Group group = 1;
+  // service_version identifies the user-admin build that created the Group.
+  string service_version = 2;
+}
+
+// GetGroupRequest fetches a single Group by ID.
+message GetGroupRequest {
+  // actor identifies the authenticated caller.
+  princesspink.common.v1.ActorContext actor = 1;
+  // group_id is the UUIDv7 of the Group to retrieve.
+  princesspink.common.v1.UUID group_id = 2;
+}
+
+// GetGroupResponse returns the requested Group metadata.
+message GetGroupResponse {
+  // group is the Group record.
+  Group group = 1;
+  // service_version identifies the user-admin build that served the Group.
+  string service_version = 2;
+}
+
+// ListUserGroupsRequest lists Groups visible to the authenticated Player or Game Master.
+message ListUserGroupsRequest {
+  // actor identifies the authenticated PLAYER or GAME_MASTER.
+  princesspink.common.v1.ActorContext actor = 1;
+  // status_filter optionally restricts returned Groups to one GroupStatus.
+  GroupStatus status_filter = 2;
+  // page specifies cursor pagination bounds.
+  princesspink.common.v1.PageRequest page = 3;
+}
+
+// ListUserGroupsResponse returns paginated Groups.
+message ListUserGroupsResponse {
+  // groups lists matching Groups.
+  repeated Group groups = 1;
+  // page_info carries pagination cursor state.
+  princesspink.common.v1.PageInfo page_info = 2;
+  // service_version identifies the user-admin build that listed the Groups.
+  string service_version = 3;
+}
+
+// UpdateGroupConfigRequest modifies Group name, LOBBY start date, or simulation_config.
+message UpdateGroupConfigRequest {
+  // actor identifies the managing GAME_MASTER of group_id.
+  princesspink.common.v1.ActorContext actor = 1;
+  // group_id identifies the Group to update.
+  princesspink.common.v1.UUID group_id = 2;
+  // name optionally updates the Group display name.
+  optional string name = 3;
+  // sim_start_date optionally updates the start date preview while in LOBBY.
+  optional princesspink.common.v1.SimDate sim_start_date = 4;
+  // simulation_config provides updated validated JSONB campaign rules.
+  google.protobuf.Struct simulation_config = 5;
+}
+
+// UpdateGroupConfigResponse returns the updated Group metadata.
+message UpdateGroupConfigResponse {
+  // group is the updated Group record.
+  Group group = 1;
+  // service_version identifies the user-admin build that updated the Group.
+  string service_version = 2;
+}
+
+// StartGroupRequest transitions a LOBBY Group to ACTIVE with a mandatory dd/MM/YYYY start date.
+message StartGroupRequest {
+  // actor identifies the managing GAME_MASTER of group_id.
+  princesspink.common.v1.ActorContext actor = 1;
+  // group_id identifies the LOBBY Group to start.
+  princesspink.common.v1.UUID group_id = 2;
+  // sim_start_date is the mandatory start date (always starting at 00:00 h in sim-clock).
+  princesspink.common.v1.SimDate sim_start_date = 3;
+}
+
+// StartGroupResponse returns the started ACTIVE Group.
+message StartGroupResponse {
+  // group is the updated ACTIVE Group record.
+  Group group = 1;
+  // service_version identifies the user-admin build that started the Group.
+  string service_version = 2;
+}
+
+// ArchiveGroupRequest permanently ends a Group and seals IN_GROUP transfers irreversible.
+message ArchiveGroupRequest {
+  // actor identifies the managing GAME_MASTER of group_id.
+  princesspink.common.v1.ActorContext actor = 1;
+  // group_id identifies the Group to archive.
+  princesspink.common.v1.UUID group_id = 2;
+  // reason is an optional archival note recorded in audit logs.
+  string reason = 3;
+}
+
+// ArchiveGroupResponse returns the archived Group record.
+message ArchiveGroupResponse {
+  // group is the updated ARCHIVED Group record.
+  Group group = 1;
+  // service_version identifies the user-admin build that archived the Group.
+  string service_version = 2;
+}
+
+// CreateInvitationRequest issues a Group invitation token.
+message CreateInvitationRequest {
+  // actor identifies the managing GAME_MASTER of group_id.
+  princesspink.common.v1.ActorContext actor = 1;
+  // group_id identifies the target Group.
+  princesspink.common.v1.UUID group_id = 2;
+  // invitee_user_id optionally binds the invitation to a specific PLAYER or GAME_MASTER.
+  optional princesspink.common.v1.UUID invitee_user_id = 3;
+}
+
+// CreateInvitationResponse returns the invitation metadata and one-time raw invite token.
+message CreateInvitationResponse {
+  // invitation is the persisted GroupInvitation record.
+  GroupInvitation invitation = 1;
+  // invite_token is the raw 256-bit crypto/rand token shown once to the GM (stored hashed).
+  string invite_token = 2;
+  // service_version identifies the user-admin build that created the invitation.
+  string service_version = 3;
+}
+
+// AcceptInvitationRequest consumes a Group invitation token to join the Group as a PLAYER.
+message AcceptInvitationRequest {
+  // actor identifies the joining active PLAYER or GAME_MASTER (never SYSTEM_ADMIN or SCIENTIST).
+  princesspink.common.v1.ActorContext actor = 1;
+  // invite_token is the raw 256-bit crypto/rand invitation token.
+  string invite_token = 2;
+}
+
+// AcceptInvitationResponse returns the created GroupMember record.
+message AcceptInvitationResponse {
+  // membership is the newly created GroupMember row.
+  GroupMember membership = 1;
+  // service_version identifies the user-admin build that accepted the invitation.
+  string service_version = 2;
+}
+
+// RemoveMemberRequest removes a member from a Group.
+message RemoveMemberRequest {
+  // actor identifies either the managing GAME_MASTER or the member leaving voluntarily.
+  princesspink.common.v1.ActorContext actor = 1;
+  // group_id identifies the Group.
+  princesspink.common.v1.UUID group_id = 2;
+  // target_user_id identifies the member being removed.
+  princesspink.common.v1.UUID target_user_id = 3;
+  // reason is an optional audit rationale.
+  string reason = 4;
+}
+
+// RemoveMemberResponse confirms member removal.
+message RemoveMemberResponse {
+  // membership is the updated GroupMember row with removed_at populated.
+  GroupMember membership = 1;
+  // service_version identifies the user-admin build that removed the member.
+  string service_version = 2;
+}
+
+// SelectGroupCharacterRequest binds one owned era-alive character to a Player's Group seat.
+message SelectGroupCharacterRequest {
+  // actor identifies the active Group member selecting their character.
+  princesspink.common.v1.ActorContext actor = 1;
+  // group_id identifies the Group.
+  princesspink.common.v1.UUID group_id = 2;
+  // character_id identifies the owned, era-alive character to bind to this Group seat.
+  princesspink.common.v1.UUID character_id = 3;
+}
+
+// SelectGroupCharacterResponse returns the updated GroupMember with selected_character_id set.
+message SelectGroupCharacterResponse {
+  // membership is the updated GroupMember record.
+  GroupMember membership = 1;
+  // service_version identifies the user-admin build that locked or updated the seat.
+  string service_version = 2;
+}
+
+// TransferGroupCharacterSeatRequest coordinates atomic Group seat hand-off or GM reversal
+// with character-registry during an IN_GROUP CHARACTER_TRANSFER (Concept §2.11).
+message TransferGroupCharacterSeatRequest {
+  // group_id identifies the active Group containing the transferred character.
+  princesspink.common.v1.UUID group_id = 1;
+  // character_id identifies the character changing ownership inside group_id.
+  princesspink.common.v1.UUID character_id = 2;
+  // from_user_id identifies the outgoing owner releasing the Group seat.
+  princesspink.common.v1.UUID from_user_id = 3;
+  // to_user_id identifies the incoming owner receiving the Group seat (if also a member).
+  princesspink.common.v1.UUID to_user_id = 4;
+  // transfer_id is the UUIDv7 of the CHARACTER_TRANSFER authorizing this seat hand-off.
+  princesspink.common.v1.UUID transfer_id = 5;
+  // is_reversal indicates whether this call restores a prior seat during managing-GM reversal.
+  bool is_reversal = 6;
+  // correlation_id is the UUIDv7 request correlation identifier.
+  princesspink.common.v1.UUID correlation_id = 7;
+}
+
+// TransferGroupCharacterSeatResponse confirms atomic Group seat coordination.
+message TransferGroupCharacterSeatResponse {
+  // updated_memberships lists the updated GroupMember records participating in the hand-off.
+  repeated GroupMember updated_memberships = 1;
+  // service_version identifies the user-admin build that coordinated the seat transfer.
+  string service_version = 2;
+}
+
+// ActivateGroupNpcRequest authorizes activating an unowned era-alive character as a Group NPC.
+message ActivateGroupNpcRequest {
+  // actor identifies the managing GAME_MASTER of group_id.
+  princesspink.common.v1.ActorContext actor = 1;
+  // group_id identifies the Group in which the NPC is being activated.
+  princesspink.common.v1.UUID group_id = 2;
+  // npc_character_id identifies an unowned (owner_user_id IS NULL) era-alive character.
+  princesspink.common.v1.UUID npc_character_id = 3;
+}
+
+// ActivateGroupNpcResponse confirms Group NPC activation authorization.
+message ActivateGroupNpcResponse {
+  // group_id is the Group UUIDv7.
+  princesspink.common.v1.UUID group_id = 1;
+  // npc_character_id is the activated unowned character UUIDv7.
+  princesspink.common.v1.UUID npc_character_id = 2;
+  // service_version identifies the user-admin build that authorized NPC activation.
+  string service_version = 3;
+}
+
+// ApproveNpcOwnershipClaimRequest records managing-GM approval of a Player's NPC takeover claim.
+message ApproveNpcOwnershipClaimRequest {
+  // actor identifies the managing GAME_MASTER of group_id.
+  princesspink.common.v1.ActorContext actor = 1;
+  // group_id identifies the Group for which the Player is claiming an unowned NPC.
+  princesspink.common.v1.UUID group_id = 2;
+  // claim_id identifies the NPC_OWNERSHIP_CLAIM pending approval in character-registry.
+  princesspink.common.v1.UUID claim_id = 3;
+  // claimant_user_id identifies the Group member claiming ownership.
+  princesspink.common.v1.UUID claimant_user_id = 4;
+  // npc_character_id identifies the unowned NPC being claimed.
+  princesspink.common.v1.UUID npc_character_id = 5;
+}
+
+// ApproveNpcOwnershipClaimResponse confirms GM sign-off for the NPC ownership claim.
+message ApproveNpcOwnershipClaimResponse {
+  // approved_at is the UTC timestamp of GM approval.
+  google.protobuf.Timestamp approved_at = 1;
+  // service_version identifies the user-admin build that recorded approval.
+  string service_version = 2;
+}
+
+// ListGroupMembersRequest queries active members of a Group.
+message ListGroupMembersRequest {
+  // actor identifies an authorized Group member, managing GM, or internal service caller.
+  princesspink.common.v1.ActorContext actor = 1;
+  // group_id identifies the Group whose members are listed.
+  princesspink.common.v1.UUID group_id = 2;
+  // page specifies cursor pagination bounds.
+  princesspink.common.v1.PageRequest page = 3;
+}
+
+// ListGroupMembersResponse returns paginated GroupMember records.
+message ListGroupMembersResponse {
+  // members lists active Group memberships.
+  repeated GroupMember members = 1;
+  // page_info carries pagination cursor state.
+  princesspink.common.v1.PageInfo page_info = 2;
+  // service_version identifies the user-admin build that served the member list.
+  string service_version = 3;
+}
+
+// AuthorizeActionRequest performs a synchronous RBAC, status, MFA, and scope check.
+message AuthorizeActionRequest {
+  // actor identifies the authenticated caller to verify against authoritative PostgreSQL state.
+  princesspink.common.v1.ActorContext actor = 1;
+  // action identifies the domain operation being attempted.
+  AuthorizationAction action = 2;
+  // group_id optionally scopes the check to a specific Group (for GM or member checks).
+  optional princesspink.common.v1.UUID group_id = 3;
+  // target_resource_id optionally identifies the resource UUID being accessed or mutated.
+  optional princesspink.common.v1.UUID target_resource_id = 4;
+  // require_mfa mandates that the session has verified MFA enabled and active.
+  bool require_mfa = 5;
+  // require_fresh_mfa_step_up_seconds mandates mfa_verified_at within this window (for example, 300s for Tier H).
+  int32 require_fresh_mfa_step_up_seconds = 6;
+}
+
+// AuthorizeActionResponse returns the authoritative allow/deny decision and audit metadata.
+message AuthorizeActionResponse {
+  // allowed is true strictly when all status, role, MFA, and ownership/Group checks pass.
+  bool allowed = 1;
+  // denial_code is a stable machine-readable reason when allowed is false.
+  string denial_code = 2;
+  // resolved_role is the caller's authoritative role from user_admin.users.
+  princesspink.common.v1.Role resolved_role = 3;
+  // resolved_group_status is populated when group_id was supplied (for example, to verify G.status != ARCHIVED).
+  GroupStatus resolved_group_status = 4;
+  // service_version identifies the user-admin build that evaluated authorization.
+  string service_version = 5;
+}
+
+// AuthorizeSimulationStartRequest verifies who may initiate a 2-character reproduction simulation
+// (Concept §2.10). Structurally accepts strictly two scalar character UUIDs (1 MALE + 1 FEMALE)
+// rather than a repeated array so >2-character simulations are impossible at compile time.
+message AuthorizeSimulationStartRequest {
+  // actor identifies the authenticated user attempting to start a simulation.
+  princesspink.common.v1.ActorContext actor = 1;
+  // scope selects GROUP (managing GM only) or PLAYER_STANDALONE (mutual owner outside all Groups).
+  princesspink.common.v1.SimulationScope scope = 2;
+  // group_id is mandatory when scope is SIMULATION_SCOPE_GROUP and must be omitted for PLAYER_STANDALONE.
+  optional princesspink.common.v1.UUID group_id = 3;
+  // male_character_id is the unique UUIDv7 of the single MALE participant (must differ from female_character_id).
+  princesspink.common.v1.UUID male_character_id = 4;
+  // female_character_id is the unique UUIDv7 of the single FEMALE participant (must differ from male_character_id).
+  princesspink.common.v1.UUID female_character_id = 5;
+}
+
+// AuthorizeSimulationStartResponse returns the simulation-initiation authorization result.
+message AuthorizeSimulationStartResponse {
+  // allowed is true strictly when actor, role, status, and scope rules are satisfied.
+  bool allowed = 1;
+  // denial_code is a stable machine-readable denial code when allowed is false.
+  string denial_code = 2;
+  // service_version identifies the user-admin build that evaluated the request.
+  string service_version = 3;
+}
