@@ -49,7 +49,7 @@ All proposals must uphold PrincessPink's non-negotiable zero-violence, zero-nudi
 - gRPC / Protobuf contracts (`libs/proto` — additive `v1` vs. breaking `v2`)
 - NATS JetStream events & transactional outbox
 - PostgreSQL 18+ schemas/migrations or SQLite artifacts
-- RBAC (`PLAYER` / `GAME_MASTER`) or encrypted cloud networking (ADR-0012)
+- RBAC (`PLAYER` / `GAME_MASTER` / `SYSTEM_ADMIN` / `SCIENTIST`) or encrypted cloud networking (ADR-0012)
 -->
 
 ## Alternatives Considered
