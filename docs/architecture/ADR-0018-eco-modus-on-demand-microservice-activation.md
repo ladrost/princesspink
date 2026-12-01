@@ -137,7 +137,7 @@ sequenceDiagram
     GW->>Eco: GetTierStatus("statistics") / EnsureTierAwake("statistics") (mTLS)
     alt Tier 1 Still Waking (WAKING_INFRA or WAKING_PODS)
         Eco-->>GW: state=WAKING_PODS (ready 3/8, estimated <= 10s)
-        GW-->>Sci: 202 HTML Eco Readiness Screen (Cache-Control: private, no-store; HTMX polls /eco/status?tier=statistics every 2s + meta-refresh fallback)
+        GW-->>Sci: 202 HTML Eco Readiness Screen (Cache-Control: private, no-store - HTMX polls /eco/status?tier=statistics every 2s + meta-refresh fallback)
     end
 
     SciTier->>SciTier: Start Go binaries (< 200ms), verify config/mTLS, pass /readyz
@@ -184,6 +184,10 @@ sequenceDiagram
 2. **Active-Group `sim-clock` Continuity & Optional GM Idle Auto-Pause:**
    - Because PrincessPink campaigns run independently at configurable tick speeds (default: `1 simulated year = 24 real hours`), `sim-clock` publishes `sim.clock.activity_changed` (`running_group_clocks_count`) and exports `princesspink_sim_active_running_groups`.
    - **Hard Scale-Down Invariant:** While `running_group_clocks_count > 0` or any `SIMULATION_RUN` is `IN_PROGRESS`, `eco-orchestrator` **never** scales down `sim-clock`, `4B-tick` workers, or `character-registry`—even if all Players and GMs log out. Meanwhile, UI frontends, `attr-*`, `chat-*`, `statistics`, and idle `4B-burst` gamete workers still sleep cleanly at `0`.
+   - **Three Concrete `simulation` Namespace Operating States:**
+     - *Zero Running Clocks & Zero Active Runs:* When all Groups are `STOPPED`, `LOBBY`, `PAUSED_NO_GM`, or `ARCHIVED` and no `PLAYER_STANDALONE` simulation is active, **all 18 `sim-*` microservices scale to `0` replicas** (and `np-simulation` scales to `0` VMs in `DEEP_ECO`).
+     - *Running Campaign Overnight (No Users Logged In):* Only `sim-clock`, `4B-tick` (`sim-lifecycle`, `sim-health`, `sim-menstruation`, `sim-gestation`, `sim-prenatal-loss`), and `character-registry` remain awake, while all 10 `4B-burst` gamete/event services (`sim-egg-reserve`, `sim-egg-selection`, `sim-menarche`, `sim-ejaculation`, `sim-sperm-race`, `sim-gamete-surface`, `sim-conception`, `sim-dna`, `sim-birth-date`, `sim-mortality`), UI frontends, `attr-*`, `chat-*`, and `stats-*` sleep at `0`.
+     - *GM Role-Play Trigger, Founder Generation, or `PLAYER_STANDALONE` Simulation:* `frontend-gateway` / `sim-roleplay` / `sim-character-generator` wakes `4B-burst` (via `EnsureTierAwake` + NATS JetStream queue depth), executes the deterministic 2-character reproduction or founder pipeline, flushes SQLite artifacts cleanly to Azure Blob Storage, and returns `4B-burst` to `0` replicas after 5 minutes of inactivity.
    - **Optional Opt-In Campaign Idle Auto-Pause (`GROUP.simulation_config.eco_auto_pause_after_idle_hours`, default `0` = disabled):** A Game Master may optionally configure a Group to automatically pause `sim-clock` (`sim.clock.stopped`, reason `ECO_IDLE_AUTO_PAUSE`, notifying the GM) if no Group member has logged in for a chosen threshold (e.g., `72–168 hours`), preventing forgotten campaigns from keeping `snet-simulation` permanently awake without ever surprising GMs who want continuous 24/7 campaigns.
    - Whenever `sim-clock` wakes from `0` replicas, it restores exact per-Group `sim_current_timestamp` from PostgreSQL `sim_clock.*` with zero tick drift or missed `0:00 h` start dates.
 3. **Clean SQLite WAL Flush, Blob Sync & Lazy Hydration (`Concept §5.2`):**

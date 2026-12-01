@@ -62,7 +62,7 @@ PrincessPink is currently in **Phase 0 (Architectural Foundation)**, transitioni
 - **[`docs/ROADMAP.md`](docs/ROADMAP.md)** — High-level project roadmap, Phase 0 → Phase 1 transition criteria, and GitHub issue triage.
 - **[`docs/SETUP.md`](docs/SETUP.md)** — End-to-end 9-stage Setup & Bootstrap guide for local Linux dev/test and Azure AKS clouds ([ADR-0017](docs/architecture/ADR-0017-system-setup-and-bootstrap-process.md)).
 - **[`docs/Concept.md`](docs/Concept.md)** — Domain model, character lifecycle, genetics/simulation rules, microservice catalog, persistence strategy, and AKS deployment design.
-- **[`docs/architecture/`](docs/architecture/)** — Architecture Decision Records ([ADR-0001](docs/architecture/ADR-0001-minimum-postgresql-version.md) through [ADR-0015](docs/architecture/ADR-0015-scientific-access-role-and-biology-statistics-microservices.md) and [ADR-0017](docs/architecture/ADR-0017-system-setup-and-bootstrap-process.md)).
+- **[`docs/architecture/`](docs/architecture/)** — Architecture Decision Records ([ADR-0001](docs/architecture/ADR-0001-minimum-postgresql-version.md) through [ADR-0015](docs/architecture/ADR-0015-scientific-access-role-and-biology-statistics-microservices.md), [ADR-0017](docs/architecture/ADR-0017-system-setup-and-bootstrap-process.md), and [ADR-0018](docs/architecture/ADR-0018-eco-modus-on-demand-microservice-activation.md)).
 - **[`AGENTS.md`](AGENTS.md)** — Coding standards, domain invariants, linter policies, and shared library rules (applies to both human contributors and AI coding agents).
 
 ---
@@ -337,7 +337,7 @@ package fertility
 - Use `golang.org/x/sync/errgroup` (`errgroup.WithContext`) for bounded parallel fan-out (such as `sheet-aggregator`), with graceful degradation for non-critical attributes.
 - Bound CPU/memory-intensive operations (e.g., `Argon2id` password hashing) with explicit semaphores or worker pools.
 - Ensure every goroutine has a deterministic cancellation path and close channels from the sender side only.
-- Always close resources (`rows.Close()`, `resp.Body.Close()`, SQLite handles, files) and check close errors on write paths.
+- Always close resources (`rows.Close()`, `resp.Body.Close()`, SQLite handles, files) and check close errors on write paths—implementing fast `/readyz` startup probes, low `pgxpool` `MinConns`, clean `SIGTERM` graceful drain (`http`/`gRPC`/NATS), and `PRAGMA wal_checkpoint(TRUNCATE)` + Blob lease flush for writable SQLite stores so services participate safely in **Eco Modus** scale-to-zero ([ADR-0018](docs/architecture/ADR-0018-eco-modus-on-demand-microservice-activation.md)).
 - Never silently discard errors (`_ = ...` is disallowed unless justified with a comment for benign cleanup).
 - Wrap errors with operation context via `fmt.Errorf("operation: %w", err)` so callers can inspect chains with `errors.Is` and `errors.As`.
 - Map domain errors cleanly to gRPC status codes or HTTP status codes at service boundaries without exposing internal SQL details, DSNs, secrets, or stack traces.
