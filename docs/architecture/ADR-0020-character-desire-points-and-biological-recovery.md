@@ -244,7 +244,7 @@ sequenceDiagram
         Reg-->>Caller: FailedPrecondition (CHARACTER_SATISFIED_ZERO_DESIRE, eta_to_willing_sim)
     else Both DP > 0 AND Male Erection Achievable AND Alive & Fertile
         RP->>Ejac: Execute deterministic 2-character reproduction pipeline
-        Ejac-->>Reg: Deplete male & female DP (canonical checkpoint if LIVE_PRIMARY; group_desire_checkpoints if REPLAY_IMMUTABLE) + set male refractory_until_sim
+        Ejac-->>Reg: Deplete male & female DP (canonical checkpoint if LIVE_PRIMARY - group_desire_checkpoints if REPLAY_IMMUTABLE) + set male refractory_until_sim
         Reg->>Bus: Publish sim.desire.depleted & character.desire.updated (transactional outbox)
         Bus-->>Agg: Invalidate sheet-aggregator cache -> Sheet shows updated DP (e.g. 0 / 28 DP Satisfied)
     end
