@@ -97,7 +97,7 @@ princesspink/
 │   ├── ROADMAP.md          # High-level project roadmap, Phase 0 exit gates & issue triage
 │   ├── SETUP.md            # End-to-end 9-stage Setup & Bootstrap guide (local Linux & Azure AKS)
 │   ├── api/                # OpenAPI 3.1.0, WebSocket (ADR-0022) & initial Protobuf API specs (`README.md`)
-│   ├── architecture/       # Architecture Decision Records (ADRs) & infrastructure specs
+│   ├── architecture/       # System Context (`system-context.md`), C4 Model (`c4-model.md`) & ADRs (`ADR-0001`–`ADR-0023`)
 │   ├── domain/             # Normalized (>=3NF, acyclic) data models & DDD bounded contexts (`data-models.md`)
 │   └── runbooks/           # Operational & incident response runbooks
 ├── libs/                   # Shared Go libraries (gRPC/Protobuf contracts, auth middleware, telemetry, helpers)
@@ -179,7 +179,9 @@ PrincessPink is currently in **Phase 0 / Architectural Foundation**. See [`docs/
 - **[Project Roadmap (`docs/ROADMAP.md`)](docs/ROADMAP.md)** — High-level project roadmap (Phases 0–5), Phase 0 → Phase 1 transition criteria, phase exit gates, and GitHub issue triage.
 - **[System Setup & Bootstrap Guide (`docs/SETUP.md`)](docs/SETUP.md)** — End-to-end 9-stage (Stages 0–8) idempotent setup blueprint for local Linux dev/test (`make dev-up`, `make setup-local`, `make setup-verify`) and Azure AKS cloud deployments ([ADR-0017](docs/architecture/ADR-0017-system-setup-and-bootstrap-process.md)).
 - **[API Specifications (`docs/api/README.md`)](docs/api/README.md)** — Contract-first API governance, strict 6-page public vs. login-wall OpenAPI 3.1.0 (`edge-auth-groups-v1.yaml`), `ADR-0022` WebSocket classification & frame registry (`websocket-contracts-v1.md`), and Phase 1 Protobuf blueprints (`common/v1`, `useradmin/v1`).
-- **[Architecture Docs (`docs/architecture/`)](docs/architecture/)** — Architecture Decision Records (ADRs) and infrastructure specifications:
+- **[Architecture Docs (`docs/architecture/`)](docs/architecture/)** — System Context, C4 Model (Levels 1–4), Infrastructure Strategy, and Architecture Decision Records (ADRs):
+  - **[System Context & Infrastructure Strategy (`docs/architecture/system-context.md`)](docs/architecture/system-context.md)** — C4 Level 1 big-picture context, actors, external dependencies, security boundaries, 14-subnet Azure AKS + Eco Modus strategy, and local Linux `Makefile`/Docker Compose orchestration.
+  - **[C4 Architecture Model (`docs/architecture/c4-model.md`)](docs/architecture/c4-model.md)** — Hierarchical C4 Levels 1–4 blueprint (Context, Containers, Components, and Code) covering all microservices, `ADR-0022` WebSocket boundaries, Go packages, interfaces, and contract/schema links.
   - [ADR-0001: Minimum PostgreSQL Version (PostgreSQL 18+)](docs/architecture/ADR-0001-minimum-postgresql-version.md)
   - [ADR-0002: World Chat in a Microservice Environment & Player World Chat Server Selection](docs/architecture/ADR-0002-world-chat-microservices-and-server-selection.md)
   - [ADR-0003: Shared Structured Logging Library (`libs/logging`)](docs/architecture/ADR-0003-shared-logging-library.md)
