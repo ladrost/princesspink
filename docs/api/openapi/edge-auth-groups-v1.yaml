@@ -49,17 +49,18 @@ info:
   license:
     name: BSD-3-Clause
     identifier: BSD-3-Clause
-    url: https://github.com/ladrost/princesspink/blob/main/LICENSE
 
 servers:
   - url: https://localhost:8443
     description: Local Linux development gateway (make dev-up, ENVIRONMENT=local)
   - url: https://{host}
-    description: Production / Staging Azure Front Door edge (TLS 1.3 mandatory)
+    description: >-
+      Production / Staging Azure Front Door edge (TLS 1.3 mandatory; `{host}`
+      is the deployment hostname protected by Azure Front Door)
     variables:
       host:
+        # Deployment hostname protected by Azure Front Door TLS 1.3
         default: princesspink.example
-        description: Deployment hostname protected by Azure Front Door TLS 1.3
 
 tags:
   - name: PublicPages
