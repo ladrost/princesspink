@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Date:** 2026-11-21
 - **Deciders:** PrincessPink Architecture
-- **Related Documents:** [`docs/Concept.md`](../Concept.md), [`docs/SETUP.md`](../SETUP.md), [`README.md`](../../README.md), [`ADR-0001`](ADR-0001-minimum-postgresql-version.md), [`ADR-0012`](ADR-0012-private-subnet-isolation-and-encrypted-cloud-communication.md), [`ADR-0017`](ADR-0017-system-setup-and-bootstrap-process.md), [`ADR-0018`](ADR-0018-eco-modus-on-demand-microservice-activation.md)
+- **Related Documents:** [`docs/Concept.md`](../Concept.md), [`docs/SETUP.md`](../SETUP.md), [`README.md`](../../README.md), [`ADR-0001`](ADR-0001-minimum-postgresql-version.md), [`ADR-0012`](ADR-0012-private-subnet-isolation-and-encrypted-cloud-communication.md), [`ADR-0016`](ADR-0016-technical-system-administration.md), [`ADR-0017`](ADR-0017-system-setup-and-bootstrap-process.md), [`ADR-0018`](ADR-0018-eco-modus-on-demand-microservice-activation.md)
 
 ---
 
@@ -103,7 +103,7 @@ sequenceDiagram
 
 - **Zero-Violence / Zero-Nudity Enforcement:** Every message on every World Chat Server passes through the same automated content-policy filter and per-user rate limiter in `chat-service`.
 - **Global Mute & Block Lists:** Player block/mute lists are scoped to `user_id` across all World Chat Servers—blocking a user prevents seeing their messages regardless of which World Chat Server either player joins.
-- **Graceful Draining & Maintenance:** Operators can transition a World Chat Server to `DRAINING` in `chat-world-registry` to stop new joins, notify connected players, and guide them to select another online server before maintenance.
+- **Graceful Draining & Maintenance:** MFA-verified `SYSTEM_ADMIN` operators can create realms or transition a World Chat Server between `ONLINE`, `DRAINING`, and `MAINTENANCE` via the predefined `WORLD_CHAT_SERVER_MANAGE` action in Private Technical System Administration (`/admin/system/game-ops`, [ADR-0016](ADR-0016-technical-system-administration.md)) calling `chat-world-registry` over mTLS gRPC (without ever accessing chat message bodies) to stop new joins, notify connected players, and guide them to select another online server before maintenance.
 - **Auditability & Observability:** Server joins, switches, and moderation actions are logged with structured JSON (`log/slog` with non-PII `user_uuid`, `world_server_id`, `service_version`, `trace_id`) and OpenTelemetry traces, with Prometheus metrics tracking per-server active sessions, message throughput, and switch rate.
 
 ---

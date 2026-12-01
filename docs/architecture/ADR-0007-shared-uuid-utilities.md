@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Date:** 2026-11-22
 - **Deciders:** PrincessPink Architecture
-- **Related Documents:** [`docs/Concept.md`](../Concept.md), [`README.md`](../../README.md), [`ADR-0001`](ADR-0001-minimum-postgresql-version.md), [`ADR-0002`](ADR-0002-world-chat-microservices-and-server-selection.md), [`ADR-0003`](ADR-0003-shared-logging-library.md), [`ADR-0013`](ADR-0013-static-website-service-and-public-results-presentation.md), [`ADR-0015`](ADR-0015-scientific-access-role-and-biology-statistics-microservices.md)
+- **Related Documents:** [`docs/Concept.md`](../Concept.md), [`README.md`](../../README.md), [`ADR-0001`](ADR-0001-minimum-postgresql-version.md), [`ADR-0002`](ADR-0002-world-chat-microservices-and-server-selection.md), [`ADR-0003`](ADR-0003-shared-logging-library.md), [`ADR-0013`](ADR-0013-static-website-service-and-public-results-presentation.md), [`ADR-0015`](ADR-0015-scientific-access-role-and-biology-statistics-microservices.md), [`ADR-0016`](ADR-0016-technical-system-administration.md)
 
 ---
 
@@ -28,7 +28,7 @@ PrincessPink establishes a shared Go module **`libs/uuid`** that standardizes on
 
 | Use Case | Standard | Rationale |
 | :--- | :--- | :--- |
-| **All Domain Entities & Events** (`Character`, `User`, `GmPromotionRequest`, `UserBan`, `Group`, `ChatMessage`, `WorldChatServer`, `EjaculationDB`, `RoleplayEvent`, `PartnerBond`, `Milestone`, `CodexEntry`, `GroupChallenge`, `StaticPage`, `StaticPageRevision`, `ServiceResultSnapshot`, `StatisticalDatasetSnapshot`, `ScientificExportAudit`, `Outbox`, `CorrelationID`) | **RFC 9562 UUIDv7** (`uuid.NewV7()`) | Time-ordered (millisecond timestamp + monotonic/random bits), matches PostgreSQL 18+ native `uuidv7()`, eliminates random B-tree index fragmentation, and supports natural cursor pagination. |
+| **All Domain Entities & Events** (`Character`, `User`, `GmPromotionRequest`, `UserBan`, `Group`, `ChatMessage`, `WorldChatServer`, `EjaculationDB`, `RoleplayEvent`, `PartnerBond`, `Milestone`, `CodexEntry`, `GroupChallenge`, `StaticPage`, `StaticPageRevision`, `ServiceResultSnapshot`, `StatisticalDatasetSnapshot`, `ScientificExportAudit`, `SysAdminActionExecution`, `Outbox`, `CorrelationID`, `AzureCorrelationID`) | **RFC 9562 UUIDv7** (`uuid.NewV7()`) | Time-ordered (millisecond timestamp + monotonic/random bits), matches PostgreSQL 18+ native `uuidv7()`, eliminates random B-tree index fragmentation, and supports natural cursor pagination. |
 | **Security Secrets, Session Tokens, Refresh Tokens, CSRF Tokens, Email Verification & Password Reset Codes** | **Never UUID** (use `crypto/rand` ≥ 256-bit tokens) | UUIDv7 embeds a millisecond creation timestamp and is not a cryptographic bearer secret. `libs/uuid` explicitly documents this boundary. |
 | **Deterministic Tests** | **Seeded / Fixed Test Helpers** (`uuid.MustParse`, `uuid.Deterministic(seed)`) | Supports reproducible fixed-seed simulation cohort tests (`make test-sim`) without flakiness. |
 

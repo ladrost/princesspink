@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Date:** 2026-11-22
 - **Deciders:** PrincessPink Architecture
-- **Related Documents:** [`docs/Concept.md`](../Concept.md), [`README.md`](../../README.md), [`ADR-0004`](ADR-0004-shared-opentelemetry-observability.md), [`ADR-0006`](ADR-0006-shared-configuration-library.md), [`ADR-0007`](ADR-0007-shared-uuid-utilities.md), [`ADR-0015`](ADR-0015-scientific-access-role-and-biology-statistics-microservices.md)
+- **Related Documents:** [`docs/Concept.md`](../Concept.md), [`README.md`](../../README.md), [`ADR-0004`](ADR-0004-shared-opentelemetry-observability.md), [`ADR-0006`](ADR-0006-shared-configuration-library.md), [`ADR-0007`](ADR-0007-shared-uuid-utilities.md), [`ADR-0015`](ADR-0015-scientific-access-role-and-biology-statistics-microservices.md), [`ADR-0016`](ADR-0016-technical-system-administration.md)
 
 ---
 
@@ -48,7 +48,7 @@ PrincessPink establishes a shared Go module **`libs/logging`** built strictly on
 
 ### 3. Privacy, Secret Redaction & Safety Hygiene
 
-- **Attribute Sanitizer (`ReplaceAttr`):** `libs/logging` registers a mandatory `ReplaceAttr` hook that redacts sensitive key patterns (`password`, `secret`, `token`, `authorization`, `cookie`, `mfa_secret`, `dsn`, `email`) to `"[REDACTED]"`.
+- **Attribute Sanitizer (`ReplaceAttr`):** `libs/logging` registers a mandatory `ReplaceAttr` hook that redacts sensitive key patterns (`password`, `secret`, `token`, `authorization`, `cookie`, `mfa_secret`, `dsn`, `email`, `client_assertion`, `access_token`, `private_key`) to `"[REDACTED]"`—protecting user credentials, Azure Workload Identity tokens, and sandboxed `az` CLI diagnostics ([ADR-0016](ADR-0016-technical-system-administration.md)).
 - **Non-PII Discipline:** Services must log `user_uuid` rather than email addresses or raw JWTs, and must never log raw chat message bodies at `INFO`/`WARN`/`ERROR` levels (moderation audit trails are persisted separately in PostgreSQL `chat.*` with strict access controls).
 - **Testing Support:** `libs/logging` exports a `NewTestLogger(t)` helper (capturing structured records in memory or routing to `t.Log`) so unit and deterministic simulation tests can assert expected log events without noisy stdout output.
 
@@ -87,7 +87,7 @@ PrincessPink establishes a shared Go module **`libs/logging`** built strictly on
 ## Consequences
 
 ### Positive
-- Uniform, machine-parseable JSON logs across all AKS namespaces (`frontend`, `website`, `user-admin`, `chat`, `character-sheet`, `simulation`, `statistics`).
+- Uniform, machine-parseable JSON logs across all AKS namespaces (`frontend`, `website`, `user-admin`, `chat`, `character-sheet`, `simulation`, `statistics`, `sysadmin`).
 - Automatic correlation between logs, OpenTelemetry traces, and PrincessPink domain entities (`character_uuid`, `group_id`, `user_uuid`).
 - Zero third-party logging framework lock-in; seamless interoperability with Go 1.27+ libraries.
 
