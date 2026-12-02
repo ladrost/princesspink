@@ -29,6 +29,10 @@ enum SessionEndReason {
   SESSION_END_REASON_REVOKED_GM_ROLE = 4;
   // SESSION_END_REASON_TOKEN_REUSE indicates family-wide revocation on refresh-token reuse.
   SESSION_END_REASON_TOKEN_REUSE = 5;
+  // SESSION_END_REASON_PASSWORD_RESET indicates forced session termination after CompletePasswordReset.
+  SESSION_END_REASON_PASSWORD_RESET = 6;
+  // SESSION_END_REASON_USER_REVOKE_ALL indicates user-initiated global sign-out via RevokeAllSessions.
+  SESSION_END_REASON_USER_REVOKE_ALL = 7;
 }
 
 // SessionRevocationReason classifies why active JWTs and wss:// sockets must terminate immediately.
@@ -153,6 +157,28 @@ message UserGmPromotionRejectedEvent {
   princesspink.common.v1.Uuid requester_user_id = 2;
   // rejecting_gm_user_id is the peer GAME_MASTER who declined the request.
   princesspink.common.v1.Uuid rejecting_gm_user_id = 3;
+}
+
+// UserGmPromotionCancelledEvent is published on subject "user.gm_promotion.cancelled"
+// when a requester withdraws an open request or a target GM loses GM role / is banned.
+message UserGmPromotionCancelledEvent {
+  // request_id is the UUIDv7 of the cancelled GM promotion request.
+  princesspink.common.v1.Uuid request_id = 1;
+  // requester_user_id is the requesting PLAYER UUIDv7.
+  princesspink.common.v1.Uuid requester_user_id = 2;
+  // target_gm_user_id is the previously addressed GAME_MASTER UUIDv7.
+  princesspink.common.v1.Uuid target_gm_user_id = 3;
+}
+
+// UserGmPromotionExpiredEvent is published on subject "user.gm_promotion.expired"
+// when an open peer GM promotion request passes its UTC expiration deadline.
+message UserGmPromotionExpiredEvent {
+  // request_id is the UUIDv7 of the expired GM promotion request.
+  princesspink.common.v1.Uuid request_id = 1;
+  // requester_user_id is the requesting PLAYER UUIDv7.
+  princesspink.common.v1.Uuid requester_user_id = 2;
+  // target_gm_user_id is the addressed GAME_MASTER UUIDv7.
+  princesspink.common.v1.Uuid target_gm_user_id = 3;
 }
 
 // UserGmInitialNominatedEvent is published on subject "user.gm.initial_nominated".

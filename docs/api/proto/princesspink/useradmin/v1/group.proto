@@ -97,6 +97,14 @@ enum AuthorizationAction {
   AUTHORIZATION_ACTION_SYSADMIN_EXECUTE_ACTION = 18;
   // AUTHORIZATION_ACTION_SYSADMIN_EXECUTE_HIGH_IMPACT authorizes Tier H SysAdmin actions requiring fresh <= 5 min MFA step-up.
   AUTHORIZATION_ACTION_SYSADMIN_EXECUTE_HIGH_IMPACT = 19;
+  // AUTHORIZATION_ACTION_SHEET_MUTATE authorizes owning-Player lifestyle/medication toggles or managing-GM weight/health edits during LIVE_PRIMARY play.
+  AUTHORIZATION_ACTION_SHEET_MUTATE = 20;
+  // AUTHORIZATION_ACTION_ECO_STATUS_VIEW authorizes authenticated Eco Modus readiness polling on /eco/status scoped to the actor's allowed tiers.
+  AUTHORIZATION_ACTION_ECO_STATUS_VIEW = 21;
+  // AUTHORIZATION_ACTION_GM_PROMOTION_MANAGE authorizes PLAYER requests on /account/gm-promotion or GAME_MASTER reviews on /gm/promotions.
+  AUTHORIZATION_ACTION_GM_PROMOTION_MANAGE = 22;
+  // AUTHORIZATION_ACTION_ADMIN_USERS_MANAGE authorizes MFA-verified SYSTEM_ADMIN governance on /admin/users/* (initial GM nomination, GM revocation, bans).
+  AUTHORIZATION_ACTION_ADMIN_USERS_MANAGE = 23;
 }
 
 // Group represents a campaign Group stored in user_admin.groups.
@@ -357,9 +365,9 @@ message CreateInvitationResponse {
   string service_version = 3;
 }
 
-// AcceptInvitationRequest consumes a Group invitation token to join the Group as a PLAYER.
+// AcceptInvitationRequest consumes a Group invitation token to join the Group as a PLAYER member.
 message AcceptInvitationRequest {
-  // actor identifies the joining active PLAYER or GAME_MASTER (never SYSTEM_ADMIN or SCIENTIST).
+  // actor identifies the joining active PLAYER or GAME_MASTER (participating as a Group PLAYER; never SYSTEM_ADMIN or SCIENTIST).
   princesspink.common.v1.ActorContext actor = 1;
   // invite_token is the raw 256-bit crypto/rand invitation token.
   string invite_token = 2;
@@ -413,6 +421,8 @@ message SelectGroupCharacterResponse {
 
 // TransferGroupCharacterSeatRequest coordinates atomic Group seat hand-off or GM reversal
 // with character-registry during an IN_GROUP CHARACTER_TRANSFER (Concept §2.11).
+// Invoked strictly as an internal service-to-service RPC authenticated by character-registry's
+// mTLS SPIFFE workload identity.
 message TransferGroupCharacterSeatRequest {
   // group_id identifies the active Group containing the transferred character.
   princesspink.common.v1.Uuid group_id = 1;
@@ -428,6 +438,8 @@ message TransferGroupCharacterSeatRequest {
   bool is_reversal = 6;
   // correlation_id is the UUIDv7 request correlation identifier.
   princesspink.common.v1.Uuid correlation_id = 7;
+  // actor identifies the Player accepting the transfer or managing GM enacting a reversal for audit attribution.
+  optional princesspink.common.v1.ActorContext actor = 8;
 }
 
 // TransferGroupCharacterSeatResponse confirms atomic Group seat coordination.

@@ -2,7 +2,7 @@
 
 [![License: BSD-3-Clause](https://img.shields.io/badge/License-BSD_3--Clause-blue.svg)](LICENSE)
 [![Go Version](https://img.shields.io/badge/Go-1.27.4+-00ADD8?logo=go&logoColor=white)](go.work)
-[![Status](https://img.shields.io/badge/Status-Concept%20%26%20Architecture-informational)](docs/Concept.md)
+[![Status](https://img.shields.io/badge/Status-Phase%201%20--%20Platform%20Foundation-informational)](docs/ROADMAP.md)
 [![Contributor Covenant](https://img.shields.io/badge/Contributor%20Covenant-2.0-4baaaa.svg)](CODE_OF_CONDUCT.md)
 
 **PrincessPink** is an open-source, scientific, population-level simulation of human reproduction and generational lineage presented through a pen-and-paper role-playing game (RPG) interface. Inspired by classic tabletop character sheets (such as AD&D), it gamifies human biology, genetics, and family trees while visualizing each character with a deterministically generated comic-style face portrait.
@@ -95,7 +95,7 @@ princesspink/
 ├── docs/
 │   ├── Concept.md          # Comprehensive technical concept & architecture specification
 │   ├── DEVELOPER_GUIDE.md  # Go 1.27+ software engineering playbook (workspace, libs/*, docs, testing & CI)
-│   ├── ROADMAP.md          # High-level project roadmap, Phase 0 exit gates & issue triage
+│   ├── ROADMAP.md          # High-level project roadmap (Phases 0–5), Phase 1 Kanban/Scrum backlog & issue triage
 │   ├── SETUP.md            # End-to-end 9-stage Setup & Bootstrap guide (local Linux & Azure AKS)
 │   ├── api/                # OpenAPI 3.1.0, WebSocket (ADR-0022) & initial Protobuf API specs (`README.md`)
 │   ├── architecture/       # System Context (`system-context.md`), C4 Model (`c4-model.md`) & ADRs (`ADR-0001`–`ADR-0023`)
@@ -157,13 +157,13 @@ make test-sim
 make versions
 ```
 
-> **Note:** PrincessPink is currently in the **concept and architectural foundation** stage—no microservice implementations have been committed under `libs/` or `services/` yet. Start by reading [`docs/Concept.md`](docs/Concept.md) to explore the domain model, service boundaries, and implementation plan, and see [`docs/SETUP.md`](docs/SETUP.md) for the full Phase 0 workstation setup and Phase 1–5 local Linux & Azure AKS bootstrap workflow.
+> **Note:** PrincessPink has completed **Phase 0 (Concept & Architecture)** and is now in **Phase 1 — Platform Foundation** ([`docs/ROADMAP.md` §6](docs/ROADMAP.md#6-phase-1--platform-foundation-kanban--scrum-task-board), `P1-01`–`P1-19`). Shared Go modules under `libs/` and `services/user-admin` are being implemented incrementally starting with `P1-01` ([`#102`](https://github.com/ladrost/princesspink/issues/102)). Start by reading [`docs/Concept.md`](docs/Concept.md) and [`docs/DEVELOPER_GUIDE.md`](docs/DEVELOPER_GUIDE.md), and see [`docs/SETUP.md`](docs/SETUP.md) for the local Linux & Azure AKS bootstrap workflow.
 
 ---
 
 ## Project Status & Roadmap
 
-PrincessPink is currently in **Phase 0 / Architectural Foundation**. See [`docs/ROADMAP.md`](docs/ROADMAP.md) for the high-level project roadmap, mandatory **Phase 0 → Phase 1 transition criteria**, and GitHub issue triage (aligned with [docs/Concept.md](docs/Concept.md#9-phased-implementation-roadmap)):
+PrincessPink is currently in **Phase 1 — Platform Foundation** *(Phase 0 — Concept & Architecture complete; all 6 exit gates and `#54` signed off)*. See [`docs/ROADMAP.md`](docs/ROADMAP.md) for the high-level project roadmap, the active **Phase 1 Kanban / Scrum Task Board (`P1-01`–`P1-19`, Issues `#102`–`#117`, `#16`, `#17`, `#75`)**, and cross-phase exit gates (aligned with [docs/Concept.md](docs/Concept.md#9-phased-implementation-roadmap)):
 
 1. **Phase 1 — Platform Foundation:** Shared `libs/` libraries (logging [ADR-0003](docs/architecture/ADR-0003-shared-logging-library.md), OpenTelemetry [ADR-0004](docs/architecture/ADR-0004-shared-opentelemetry-observability.md), gRPC contracts [ADR-0005](docs/architecture/ADR-0005-shared-grpc-protobuf-contracts.md), config [ADR-0006](docs/architecture/ADR-0006-shared-configuration-library.md), UUID utilities [ADR-0007](docs/architecture/ADR-0007-shared-uuid-utilities.md)), `Makefile` ([ADR-0008](docs/architecture/ADR-0008-multi-module-makefile-build-automation.md)), GitHub Actions CI ([ADR-0009](docs/architecture/ADR-0009-github-actions-ci-cd.md)), and `user-admin` with PostgreSQL, Argon2id auth, 4-role RBAC (`PLAYER` / `GAME_MASTER` / `SYSTEM_ADMIN` / `SCIENTIST` — `PLAYER`/`SCIENTIST`-only SignUp, peer GM promotion, setup-only exclusive `SYSTEM_ADMIN`, initial-GM nomination, GM revocation & user banning), and Group management ([ADR-0010](docs/architecture/ADR-0010-user-admin-auth-rbac-and-group-management.md), [ADR-0015](docs/architecture/ADR-0015-scientific-access-role-and-biology-statistics-microservices.md)).
 2. **Phase 2 — Character Sheet, Chat, Static Website & Frontend MVP:** `frontend-gateway` (strict 6-page public allow-list—Landing Page, Imprint, Privacy Policy, Sign In, SignUp [`PLAYER` | `SCIENTIST`], Password Reset—and default-deny login wall, real-time revocation, and role enforcement for every other microservice route), `frontend-website`, `website-service` (built-in pure-Go static website service editable by `SYSTEM_ADMIN` for Landing Page, Imprint, Privacy Policy, `/admin/users/*` user-governance UI, plus authenticated role-gated custom static pages and service-result portal views without Ghost/WordPress/Drupal per [ADR-0013](docs/architecture/ADR-0013-static-website-service-and-public-results-presentation.md)), `frontend-sheets` (incl. prominent AD&D-style Desire Points sheet box per [ADR-0020](docs/architecture/ADR-0020-character-desire-points-and-biological-recovery.md), clinical female breast size & mastalgia card per [ADR-0021](docs/architecture/ADR-0021-female-breast-size-clinical-appearance-pregnancy-desire-and-mortality.md), authenticated `/sheets/lineage*` Interactive Family Tree Explorer with clickable owned switching & `(uuid, name, date_of_birth)`-only non-owned redaction, and `/sheets/transfers*` Character Transfer Center), `frontend-gm` (incl. peer GM promotion UI, `/gm/groups/:id/lineage`, & `/gm/groups/:id/transfers` GM reversal console), `frontend-chat`, `chat-service`, `chat-world-registry` (player-selectable World Chat Servers, Group Chat, and 1-to-1 Direct Messages), `character-registry`, `sheet-aggregator`, initial `attr-*` microservices (incl. `attr-desire-points` & `attr-breast-size`), and head-and-shoulders-only `portrait-renderer`.

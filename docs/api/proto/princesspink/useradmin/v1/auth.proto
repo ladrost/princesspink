@@ -120,6 +120,10 @@ service AuthService {
   // emails, returning either full/onboarding tokens or an MFA challenge token.
   rpc Login(LoginRequest) returns (LoginResponse);
 
+  // BeginWebAuthnAssertion issues a short-lived server WebAuthn challenge for an
+  // interactive MFA login challenge or authenticated Tier H fresh step-up.
+  rpc BeginWebAuthnAssertion(BeginWebAuthnAssertionRequest) returns (BeginWebAuthnAssertionResponse);
+
   // VerifyMfa completes a TOTP, WebAuthn, or recovery-code challenge (or Tier H step-up)
   // and issues MFA-verified tokens while emitting Eco Modus presence events.
   rpc VerifyMfa(VerifyMfaRequest) returns (VerifyMfaResponse);
@@ -168,6 +172,10 @@ service UserService {
   // ConfirmTotp verifies the initial 6-digit RFC 6238 code, activates TOTP MFA, and issues
   // single-use recovery codes (completing SYSTEM_ADMIN onboarding when password was rotated).
   rpc ConfirmTotp(ConfirmTotpRequest) returns (ConfirmTotpResponse);
+
+  // BeginWebAuthnRegistration generates a server-issued WebAuthn attestation challenge
+  // and PublicKeyCredentialCreationOptions for enrolling a Passkey/hardware authenticator.
+  rpc BeginWebAuthnRegistration(BeginWebAuthnRegistrationRequest) returns (BeginWebAuthnRegistrationResponse);
 
   // RegisterWebAuthnCredential verifies and stores a WebAuthn / Passkey public-key credential.
   rpc RegisterWebAuthnCredential(RegisterWebAuthnCredentialRequest) returns (RegisterWebAuthnCredentialResponse);
@@ -251,6 +259,26 @@ message LoginResponse {
   string post_login_redirect_path = 6;
   // service_version identifies the user-admin build that handled login.
   string service_version = 7;
+}
+
+// BeginWebAuthnAssertionRequest starts a WebAuthn assertion challenge for MFA login or step-up.
+message BeginWebAuthnAssertionRequest {
+  // mfa_challenge_token is the challenge token from Login, or empty for in-session step-up.
+  string mfa_challenge_token = 1;
+  // actor is populated when performing an authenticated in-session fresh MFA step-up.
+  optional princesspink.common.v1.ActorContext actor = 2;
+  // correlation_id is the UUIDv7 request correlation identifier.
+  princesspink.common.v1.Uuid correlation_id = 3;
+}
+
+// BeginWebAuthnAssertionResponse returns serialized WebAuthn PublicKeyCredentialRequestOptions.
+message BeginWebAuthnAssertionResponse {
+  // options_json carries the server-generated WebAuthn assertion challenge options.
+  bytes options_json = 1;
+  // expires_at is the short-lived UTC expiration timestamp of the server challenge.
+  google.protobuf.Timestamp expires_at = 2;
+  // service_version identifies the user-admin build that issued the assertion challenge.
+  string service_version = 3;
 }
 
 // VerifyMfaRequest completes an interactive MFA login challenge or fresh Tier H step-up.
@@ -474,6 +502,22 @@ message ConfirmTotpResponse {
   // upgraded_tokens carries full-scope MFA-verified tokens when onboarding finishes.
   optional AuthTokens upgraded_tokens = 2;
   // service_version identifies the user-admin build that confirmed TOTP.
+  string service_version = 3;
+}
+
+// BeginWebAuthnRegistrationRequest starts WebAuthn credential enrollment for an authenticated user.
+message BeginWebAuthnRegistrationRequest {
+  // actor identifies the authenticated user enrolling a WebAuthn / Passkey authenticator.
+  princesspink.common.v1.ActorContext actor = 1;
+}
+
+// BeginWebAuthnRegistrationResponse returns serialized WebAuthn PublicKeyCredentialCreationOptions.
+message BeginWebAuthnRegistrationResponse {
+  // options_json carries the server-generated WebAuthn registration challenge options.
+  bytes options_json = 1;
+  // expires_at is the short-lived UTC expiration timestamp of the server challenge.
+  google.protobuf.Timestamp expires_at = 2;
+  // service_version identifies the user-admin build that issued the registration challenge.
   string service_version = 3;
 }
 

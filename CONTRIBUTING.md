@@ -56,7 +56,7 @@ Whether you are proposing a scientific model refinement, writing a shared librar
 
 ## Before You Start
 
-PrincessPink is currently in **Phase 0 (Architectural Foundation)**, transitioning into **Phase 1 (Platform Foundation)** as described in [`docs/ROADMAP.md`](docs/ROADMAP.md) and [`docs/Concept.md`](docs/Concept.md#9-phased-implementation-roadmap). Before opening a pull request, familiarize yourself with the project's authoritative documentation:
+PrincessPink is currently in **Phase 1 (Platform Foundation)** *(Phase 0 — Concept & Architecture complete; see the active Phase 1 Kanban/Scrum Task Board `P1-01`–`P1-19` in [`docs/ROADMAP.md` §6](docs/ROADMAP.md#6-phase-1--platform-foundation-kanban--scrum-task-board) and [`docs/Concept.md`](docs/Concept.md#9-phased-implementation-roadmap))*. Before opening a pull request, familiarize yourself with the project's authoritative documentation:
 
 - **[`README.md`](README.md)** — Project overview, architecture summary, and roadmap.
 - **[`docs/DEVELOPER_GUIDE.md`](docs/DEVELOPER_GUIDE.md)** — Hands-on Go 1.27+ software engineering playbook (Linux-only local setup, `go.work`, canonical microservice anatomy, `libs/*` usage, compulsory documentation per [ADR-0014](docs/architecture/ADR-0014-compulsory-go-and-open-source-source-code-documentation.md), persistence/simulation patterns, security/WebSockets, testing, profiling, and release workflows).
@@ -238,7 +238,7 @@ Always use the root [`Makefile`](Makefile) targets so your local validation matc
 | `make docker-build` / `make docker-scan` | Build versioned service images and scan for `HIGH`/`CRITICAL` CVEs with Trivy. |
 | `make clean` | Remove build binaries (`bin/`) and coverage artifacts (`.coverage/`). |
 
-*(During Phase 0—while no Go modules exist under `libs/` or `services/`—workspace `Makefile` targets exit cleanly with an informational message.)*
+*(Until the first Phase 1 Go modules land under `libs/` and `services/`, workspace `Makefile` targets exit cleanly with an informational message; as each module merges, `make` validates all modules automatically.)*
 
 ### Layered Testing Strategy
 
