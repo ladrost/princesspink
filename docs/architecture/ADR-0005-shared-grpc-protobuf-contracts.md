@@ -56,10 +56,10 @@ libs/proto/
 
 ### 2. Code Generation & Compatibility Governance (`buf`)
 
-- **Tooling:** Managed via `buf` (`make proto-lint`, `make proto-breaking`, `make proto-gen` in `Makefile`; [ADR-0008](ADR-0008-multi-module-makefile-build-automation.md)).
+- **Tooling:** Managed via `buf` (`make proto-lint`, `make proto-breaking`, `make proto-gen`, `make proto-gen-check` in `Makefile`; [ADR-0008](ADR-0008-multi-module-makefile-build-automation.md)).
 - **Linting (`buf lint`):** Enforces `STANDARD` lint rules (package directory matching, `PascalCase` messages/RPCs, `snake_case` fields, versioned packages, `Request`/`Response` suffixes) **plus the `COMMENTS` category** (`COMMENT_SERVICE`, `COMMENT_RPC`, `COMMENT_MESSAGE`, `COMMENT_FIELD`, `COMMENT_ENUM`, `COMMENT_ENUM_VALUE`, `COMMENT_ONEOF` per [ADR-0014](ADR-0014-compulsory-go-and-open-source-source-code-documentation.md)) so every RPC, message, field, enum, and event carries leading documentation that propagates into generated Go doc comments.
-- **Breaking Change Detection (`buf breaking`):** CI runs `buf breaking --against '.git#branch=main'` on every pull request so fields are never renumbered, retyped, or removed within a major version (`v1`). Breaking contract changes require introducing a new major package version (`v2`) with a deprecation window.
-- **Committed Generated Code:** Generated Go code under `libs/proto/gen/go/` is committed to the repository so `go build` and `go test` work out of the box without requiring `protoc`/`buf` on every build machine; CI verifies that `make proto-gen` produces a clean git diff.
+- **Breaking Change Detection (`buf breaking`):** CI runs `buf breaking libs/proto --against '.git#branch=main,subdir=libs/proto'` (`make proto-breaking`) on every pull request so fields are never renumbered, retyped, or removed within a major version (`v1`). Breaking contract changes require introducing a new major package version (`v2`) with a deprecation window.
+- **Committed Generated Code:** Generated Go code under `libs/proto/gen/go/` is committed to the repository so `go build` and `go test` work out of the box without requiring `protoc`/`buf` on every build machine; CI verifies zero uncommitted diffs under `libs/proto/gen/go/` via `make proto-gen-check`.
 
 ### 3. Shared gRPC Runtime Helpers (`libs/proto/grpcutil`)
 

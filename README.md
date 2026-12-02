@@ -138,22 +138,25 @@ cd princesspink
 
 ### Developer Workflow (`Makefile`)
 
-The repository provides a multi-module `Makefile` (see [ADR-0008](docs/architecture/ADR-0008-multi-module-makefile-build-automation.md)) supporting workspace-wide commands as well as single-service scoping via `SERVICE=<service-name>`:
+The repository provides a multi-module `Makefile` (see [ADR-0008](docs/architecture/ADR-0008-multi-module-makefile-build-automation.md)) supporting workspace-wide commands as well as single-module scoping via `MODULE=<libs/name|services/name>` and single-service scoping via `SERVICE=<service-name>`:
 
 ```bash
 # List all available targets and examples
 make help
 
-# Install Go developer tooling (golangci-lint, govulncheck, buf)
+# Install pinned Go developer tooling (golangci-lint v2, govulncheck, buf)
 make tools
 
 # Run the full CI quality gate (fmt-check, vet, lint, test-race, vuln)
 make check
 
-# Build, test, or version a single microservice (once services are added under services/)
+# Scope checks to a single shared library or microservice
+make check MODULE=libs/uuid
 make build SERVICE=sim-gamete-surface
 make test-race SERVICE=user-admin
 make test-sim
+make proto-lint
+make proto-gen-check
 make versions
 ```
 
