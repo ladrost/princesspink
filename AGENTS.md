@@ -240,7 +240,7 @@ Every human developer and AI coding agent **must** follow official [Go Doc Comme
 
 ## 6. Linting, Static Analysis (Including Qodana) & Quality Gates
 
-Always use the root `Makefile` (ADR-0008) to build, lint, scan, and test so local workflows match CI (ADR-0009). Scope any module target to a single service with `SERVICE=<service-name>`.
+Always use the root `Makefile` (ADR-0008) to build, lint, scan, and test so local workflows match CI (ADR-0009). Scope any module target to a single shared library or microservice with `MODULE=<path>` (e.g., `MODULE=libs/uuid`, `MODULE=services/user-admin`) or `SERVICE=<service-name>`.
 
 ### 6.1 Required Linters & Analyzers
 
@@ -252,9 +252,9 @@ Always use the root `Makefile` (ADR-0008) to build, lint, scan, and test so loca
    - Complements `golangci-lint` with deep cross-file GoLand/IDE dataflow, nil-dereference, unused-symbol, concurrency, error-handling, documentation, and dependency-health inspections.
    - Generated Protobuf bindings (`libs/proto/gen`), build binaries (`bin`), and coverage output (`.coverage`) are excluded in `qodana.yaml`.
    - Fix reported Qodana warnings at the root cause; do not suppress inspections with `//noinspection` unless there is a documented, unavoidable false positive.
-5. **`go doc`** (`make doc`) — Renders package documentation and verified executable examples (`go doc -all -ex`) across workspace modules (or `SERVICE=<name>`).
+5. **`go doc`** (`make doc`) — Renders package documentation and verified executable examples (`go doc -all -ex`) across workspace modules (or `MODULE=<path>` / `SERVICE=<name>`).
 6. **`govulncheck`** (`make vuln`) — Scans Go dependencies for reachable known vulnerabilities.
-7. **`buf`** (`make proto-lint`, `make proto-breaking`) — Enforces Protobuf `STANDARD` + `COMMENTS` lint rules ([ADR-0005](docs/architecture/ADR-0005-shared-grpc-protobuf-contracts.md), [ADR-0014](docs/architecture/ADR-0014-compulsory-go-and-open-source-source-code-documentation.md)) and backward compatibility against `main`.
+7. **`buf`** (`make proto-lint`, `make proto-breaking`, `make proto-gen-check`) — Enforces Protobuf `STANDARD` + `COMMENTS` lint rules ([ADR-0005](docs/architecture/ADR-0005-shared-grpc-protobuf-contracts.md), [ADR-0014](docs/architecture/ADR-0014-compulsory-go-and-open-source-source-code-documentation.md)), backward compatibility against `.git#branch=main,subdir=libs/proto`, and clean generated diffs under `libs/proto/gen/go/`.
 8. **`trivy`** (`make docker-scan`) — Scans built container images for `HIGH` and `CRITICAL` vulnerabilities.
 
 ### 6.2 Common Commands
@@ -263,17 +263,19 @@ Always use the root `Makefile` (ADR-0008) to build, lint, scan, and test so loca
 # List all targets
 make help
 
-# Install core Go tools (golangci-lint v2, govulncheck, buf)
+# Install pinned core Go tools (golangci-lint v2, govulncheck, buf)
 make tools
 
 # Full standard CI quality gate (fmt-check, vet, lint, test-race, vuln)
 make check
 
-# Scoped quality gate for one microservice
+# Scoped quality gate for one shared library or microservice
+make check MODULE=libs/uuid
 make check SERVICE=user-admin
 
 # Render Go package documentation and executable examples
 make doc
+make doc MODULE=libs/uuid
 make doc SERVICE=user-admin
 
 # Run JetBrains Qodana Go static analysis linter (uses root qodana.yaml)
@@ -285,10 +287,11 @@ make test-sim
 # Containerized integration tests (PostgreSQL 18+ & NATS JetStream)
 make test-integration
 
-# Protobuf contract validation & code generation
+# Protobuf contract validation, code generation & clean-diff verification
 make proto-lint
 make proto-breaking
 make proto-gen
+make proto-gen-check
 ```
 
 ---

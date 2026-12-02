@@ -37,9 +37,9 @@ PrincessPink implements a modular **GitHub Actions** pipeline suite under `.gith
 
 To keep pull-request feedback fast as the service catalog grows:
 
-- **Targeted Runs:** When a PR modifies only `services/<svc>/**`, `ci.yml` runs the Go test/lint/vuln matrix strictly for the affected service(s) via `make ... SERVICE=<svc>`.
-- **Full-Workspace Fan-Out:** When a PR modifies `libs/**`, `go.work`, `Makefile`, `.golangci.yml`, `qodana.yaml`, or `.github/workflows/**`, `ci.yml` automatically expands the matrix to validate all `libs/` and `services/` modules in parallel—including compulsory Go and Protobuf source code documentation checks ([ADR-0014](ADR-0014-compulsory-go-and-open-source-source-code-documentation.md)).
-- **Protobuf Contract Gate:** Whenever `libs/proto/**` changes (or on every PR once `libs/proto` exists), CI runs `make proto-lint`, `make proto-breaking` (against `main`), and verifies that `make proto-gen` produces no uncommitted diff.
+- **Targeted Runs:** When a PR modifies only `services/<svc>/**` or a single `libs/<lib>/**` module, `ci.yml` runs the Go test/lint/vuln matrix strictly for the affected module(s) via `make ... SERVICE=<svc>` or `make ... MODULE=<path>`.
+- **Full-Workspace Fan-Out:** When a PR modifies `libs/**`, `go.work`, `Makefile`, `.golangci.yml`, `qodana.yaml`, or `.github/workflows/**`, `ci.yml` automatically expands the matrix to validate all `libs/` and `services/` modules in parallel (targeting individual modules via `MODULE=<path>`)—including compulsory Go and Protobuf source code documentation checks ([ADR-0014](ADR-0014-compulsory-go-and-open-source-source-code-documentation.md)).
+- **Protobuf Contract Gate:** Whenever `libs/proto/**` changes (or on every PR once `libs/proto` exists), CI runs `make proto-lint`, `make proto-breaking` (against `.git#branch=main,subdir=libs/proto`), and `make proto-gen-check` (confirming zero uncommitted diffs under `libs/proto/gen/go/`).
 - **PostgreSQL 18+ Integration Parity ([ADR-0001](ADR-0001-minimum-postgresql-version.md)):** Integration test jobs run against **PostgreSQL 18** (`postgres:18-alpine` via Testcontainers or GitHub Actions service containers) and NATS JetStream, validating RBAC boundaries, `uuidv7()` schemas, and outbox/event flows.
 
 ### 3. Per-Service Release Flow & Cloud Security

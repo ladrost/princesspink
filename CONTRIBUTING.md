@@ -220,7 +220,8 @@ Always use the root [`Makefile`](Makefile) targets so your local validation matc
 | Command | Description |
 | :--- | :--- |
 | `make check` | Full CI quality gate: `fmt-check`, `vet`, `lint`, `test-race`, and `vuln`. |
-| `make check SERVICE=<name>` | Run the full CI quality gate scoped to a single microservice. |
+| `make check MODULE=<path>` | Run the full CI quality gate scoped to a single shared library or microservice (e.g., `MODULE=libs/uuid`). |
+| `make check SERVICE=<name>` | Run the full CI quality gate scoped to a single microservice (shorthand for `MODULE=services/<name>`). |
 | `make fmt` / `make fmt-check` | Format Go files with `gofmt -s -w` / verify formatting without modifying files. |
 | `make vet` | Run `go vet ./...` across target modules. |
 | `make lint` | Run `golangci-lint` (v2) with root [`.golangci.yml`](.golangci.yml) across target modules (enforces compulsory documentation per [ADR-0014](docs/architecture/ADR-0014-compulsory-go-and-open-source-source-code-documentation.md)). |
@@ -234,7 +235,7 @@ Always use the root [`Makefile`](Makefile) targets so your local validation matc
 | `make test-integration` | Run containerized Testcontainers integration tests (`-race -count=1 -tags=integration`). |
 | `make bench` | Run Go benchmarks with allocation metrics (`-bench=. -benchmem`). |
 | `make build` / `make build-linux` | Build static **Linux** binaries into `bin/` (`GOOS := linux`, `CGO_ENABLED=0`, `-trimpath`, embedded `-ldflags` version metadata; rejects Windows/macOS `GOOS` per [ADR-0023](docs/architecture/ADR-0023-linux-binaries-only-for-dev-test-and-prod.md)). |
-| `make proto-lint` / `make proto-breaking` / `make proto-gen` | Validate and generate gRPC/Protobuf code under `libs/proto/` using `buf`. |
+| `make proto-lint` / `make proto-breaking` / `make proto-gen` / `make proto-gen-check` | Validate, generate, and verify zero uncommitted diffs for gRPC/Protobuf code under `libs/proto/` using `buf`. |
 | `make docker-build` / `make docker-scan` | Build versioned service images and scan for `HIGH`/`CRITICAL` CVEs with Trivy. |
 | `make clean` | Remove build binaries (`bin/`) and coverage artifacts (`.coverage/`). |
 

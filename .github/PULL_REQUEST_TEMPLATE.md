@@ -39,11 +39,11 @@ Keep PRs focused on a single logical change and do NOT create release Git tags (
 
 <!-- Describe how you verified these changes, including new or updated tests and exact commands run. -->
 
-- [ ] `make check` (`fmt-check`, `vet`, `lint` with root `.golangci.yml`, `test-race` including `Example*` tests, `vuln`) — or scoped `make check SERVICE=<name>`
+- [ ] `make check` (`fmt-check`, `vet`, `lint` with root `.golangci.yml`, `test-race` including `Example*` tests, `vuln`) — or scoped `make check MODULE=<path>` / `make check SERVICE=<name>`
 - [ ] `make doc` (verified rendered Go package documentation and executable examples, if Go modules changed)
 - [ ] `make test-sim` (deterministic fixed-seed `//go:build simulation` tests, if applicable)
 - [ ] `make test-integration` (Testcontainers PostgreSQL 18+ / NATS JetStream, if applicable)
-- [ ] `make proto-lint`, `make proto-breaking`, and `make proto-gen` (if `.proto` files changed)
+- [ ] `make proto-lint`, `make proto-breaking`, `make proto-gen`, and `make proto-gen-check` (if `.proto` files changed)
 - [ ] `make qodana` (JetBrains Qodana Go static analysis, if available)
 - [ ] `make docker-build` and `make docker-scan` (if Dockerfiles or service builds changed)
 - [ ] N/A — documentation-only or non-code change
