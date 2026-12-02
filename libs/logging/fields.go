@@ -78,7 +78,4 @@ const (
 
 	// HeaderTraceparent is the W3C Trace Context primary propagation header.
 	HeaderTraceparent = "traceparent"
-
-	// HeaderTracestate is the W3C Trace Context vendor state propagation header.
-	HeaderTracestate = "tracestate"
 )
