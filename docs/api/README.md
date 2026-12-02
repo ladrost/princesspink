@@ -1,7 +1,7 @@
 # PrincessPink — API Contracts & Contract-First Governance (`docs/api`)
 
-- **Status:** Authoritative Specification *(Phase 0 — Gate 4 / Issue `#50`; governs contract-first OpenAPI, WebSocket, gRPC/Protobuf, and NATS JetStream development across Phases 1–5)*
-- **Last Updated:** 2026-12-01
+- **Status:** Authoritative Specification *(Phase 0 Complete — Gate 4 / Issue `#50`, Reconciled via Phase 0 Exit Audit `#54`; governs contract-first OpenAPI, WebSocket, gRPC/Protobuf, and NATS JetStream development across Phases 1–5)*
+- **Last Updated:** 2026-12-02
 - **License:** [BSD-3-Clause](../../LICENSE)
 - **Authoritative References:** [`docs/Concept.md`](../Concept.md), [`docs/domain/data-models.md`](../domain/data-models.md), [`docs/ROADMAP.md`](../ROADMAP.md), [`docs/SETUP.md`](../SETUP.md), [`AGENTS.md`](../../AGENTS.md), [`CONTRIBUTING.md`](../../CONTRIBUTING.md), [`SECURITY.md`](../../SECURITY.md), [`ADR-0001`](../architecture/ADR-0001-minimum-postgresql-version.md)–[`ADR-0023`](../architecture/ADR-0023-linux-binaries-only-for-dev-test-and-prod.md)
 
@@ -88,7 +88,7 @@ docs/api/
     ├── buf.yaml                               # Reference Buf v2 lint (STANDARD + COMMENTS) & breaking (FILE) configuration
     └── princesspink/
         ├── common/v1/
-        │   └── common.proto                   # Shared Uuid, SimDate, SimTick, Role, AccountStatus, EcoMode, PageRequest, ErrorDetail, ActorContext, EventEnvelope
+        │   └── common.proto                   # Shared Uuid, SimDate, SimTick, Role, AccountStatus, EcoModeProfile, EcoTier, PageRequest, ErrorDetail, ActorContext, EventEnvelope
         └── useradmin/v1/
             ├── auth.proto                     # AuthService (PLAYER|SCIENTIST-only RegistrationRole) & UserService (no UpdateUserRole)
             ├── governance.proto               # RoleGovernanceService (#81/#82) & EcoPolicyService (#83)
@@ -125,7 +125,7 @@ Per [`ADR-0013`](../architecture/ADR-0013-static-website-service-and-public-resu
 | Route Pattern | Access Boundary | Allowed Role(s) | Backing Edge / Backend | Cache Policy & Security Notes |
 | :--- | :--- | :--- | :--- | :--- |
 | **`/`**, **`/imprint`**, **`/privacy`** | **Public (3 of 6)** | Unauthenticated or any | `frontend-website` → `website-service` | `Cache-Control: public, max-age=60, stale-while-revalidate=300` + strong `ETag`; **zero microservice result widgets**; **zero WebSockets**. |
-| **`/auth/sign-in`**, **`/auth/sign-up`**, **`/auth/password-reset`** *(+ `/api/v1/auth/{login,mfa/verify,register,password-reset/*}`)* | **Public (3 of 6)** | Unauthenticated | `frontend-gateway` → `user-admin` | **`Cache-Control: private, no-store`**; CSRF token; SignUp accepts strictly `PLAYER` \| `SCIENTIST`; zero WebSockets. |
+| **`/auth/sign-in`**, **`/auth/sign-up`**, **`/auth/password-reset`** *(+ `/api/v1/auth/{login,mfa/verify,register,email/verify,password-reset/*}`)* | **Public (3 of 6)** | Unauthenticated | `frontend-gateway` → `user-admin` | **`Cache-Control: private, no-store`**; pre-session double-submit CSRF token (`X-CSRF-Token`); SignUp accepts strictly `PLAYER` \| `SCIENTIST`; email verification completes through `/auth/sign-in` (never adding a 7th public webpage); zero WebSockets. |
 | `/eco/status` | **Login Wall** | Any `ACTIVE` role *(scoped to role's allowed tiers)* | `frontend-gateway` → `eco-orchestrator` | Auth + RBAC verified **before** querying `eco-orchestrator` (anti-Denial-of-Wallet); `Cache-Control: private, no-store`. |
 | `/portal/status` | **Login Wall** | `PLAYER`, `GAME_MASTER`, `SYSTEM_ADMIN`, `SCIENTIST` | `frontend-website` → `website-service` | Reads Tier 0 cached `website.service_result_snapshots` (never wakes sleeping Eco tiers); `private, no-store`. |
 | `/portal/statistics` | **Login Wall** | `PLAYER`, `GAME_MASTER`, `SCIENTIST` | `frontend-website` → `website-service` | High-level `k >= 10` snapshot summary only; `private, no-store`. |
@@ -154,7 +154,7 @@ All HTTP/REST and edge specifications under `docs/api/openapi/` must follow thes
 3. **Default-Deny Global Security:** Declare root-level `security` requiring `SessionCookieAuth` + `CsrfTokenHeader` or `BearerEdDSA`. Only the 6 public webpages and unauthenticated auth-submission operations may override `security: []`.
 4. **Authentication & Session Hygiene ([`ADR-0010`](../architecture/ADR-0010-user-admin-auth-rbac-and-group-management.md)):**
    - Refresh tokens travel exclusively in `HttpOnly; Secure; SameSite=Strict` cookies with family-based rotation and reuse detection.
-   - Short-lived (`10–15 min`) Ed25519 (`EdDSA`) access JWTs contain strictly non-PII claims (`sub`, `role`, `sid`, `mfa`, `mfa_at`, `scope`, `iat`, `exp`, `kid`).
+   - Short-lived (`10–15 min`) Ed25519 (`EdDSA`) access JWTs carry `kid` in the JOSE header and strictly non-PII payload claims (`sub`, `role`, `sid`, `mfa`, `mfa_at`, `scope`, `jti`, `iss`, `aud`, `iat`, `exp`).
    - State-changing browser requests (`POST`, `PUT`, `PATCH`, `DELETE`) using cookies must validate an `X-CSRF-Token` synchronizer token.
 5. **Mandatory Response Headers:**
    - Every `/auth/*` and authenticated response must emit `Cache-Control: private, no-store`, `Vary: Cookie, Authorization`, `X-Correlation-Id` (UUIDv7), and strict `Content-Security-Policy` (forbidding `unsafe-inline` scripts and external CDNs).
@@ -316,7 +316,7 @@ All asynchronous cross-service state changes are serialized inside [`princesspin
 | :--- | :--- | :--- | :--- | :--- |
 | **`USERS_GOVERNANCE`** | `system.>`, `user.>`, `group.>`, `eco.>` | `user-admin`, `eco-orchestrator` | `frontend-gateway`, `frontend-*`, `eco-orchestrator`, `sim-clock`, `character-registry`, `gamification-service`, `chat-service` | `system.bootstrap.completed` (`#82`), `user.registered`, `user.session.prewarming` / `started` / `ended` (`#83`), `user.session.revoked` / `user.banned` / `user.unbanned` / `user.gm_promotion.*` / `user.gm_role.revoked` (`#81`), `eco.config.updated` (`#83`), `group.{created,started,paused_no_gm,gm_reassigned,archived,config.updated,member.*,character.selected,npc.activated}` |
 | **`WEBSITE_EVENTS`** | `website.>` | `website-service` | `frontend-website` | `website.page.published`, `website.page.rolled_back`, `website.service_results.refreshed` |
-| **`CHAT_WORLD`** / **`CHAT_GROUP`** / **`CHAT_DM`** | `chat.world.<server_id>`, `chat.group.<group_id>`, `chat.dm.<user_id>`, `chat.world_server.>` | `chat-service`, `chat-world-registry` | `frontend-chat`, `website-service` *(status metadata only)* | Real-time chat fan-out (never logged or ingested by `stats-ingestor`), `chat.world_server.status_changed` |
+| **`CHAT_WORLD`** / **`CHAT_GROUP`** / **`CHAT_DM`** | `chat.world.<server_id>`, `chat.group.<group_id>`, `chat.dm.<dm_user_low_id>.<dm_user_high_id>`, `chat.world_server.>` | `chat-service`, `chat-world-registry` | `frontend-chat`, `website-service` *(status metadata only)* | Real-time chat fan-out (never logged or ingested by `stats-ingestor`), `chat.world_server.status_changed` |
 | **`SIMULATION_LIFECYCLE`** | `sim.>`, `character.>`, `roleplay.>` | `sim-*`, `character-registry` | `sim-*`, `sheet-aggregator`, `gamification-service`, `stats-ingestor` *(de-identifying ACL)*, `eco-orchestrator` (`sim.clock.activity_changed`) | `sim.tick.advanced`, `sim.clock.{started,stopped,resumed,config.updated,activity_changed}`, `sim.character.{generated,born,deceased}`, `sim.conception.occurred`, `sim.gamete_surface.matched`, `sim.prenatal_loss.occurred`, `sim.desire.depleted`, `character.{history.appended,life.completed,ownership.*,transfer.*,breast.updated,desire.updated}`, `roleplay.{event.triggered,check.resolved}` |
 | **`STATISTICS_EVENTS`** | `stats.>` | `stats-ingestor`, `stats-aggregator` | `frontend-science`, `website-service` | `stats.snapshot.refreshed`, `stats.export.completed` |
 | **`SYSADMIN_EVENTS`** | `sysadmin.>` | `sysadmin-service` | `frontend-sysadmin`, observability alerting | `sysadmin.action.{requested,completed,failed}`, `sysadmin.maintenance.toggled` |
@@ -346,8 +346,8 @@ make tools
 # 2. Lint Phase 0 Protobuf blueprints (once buf is installed)
 buf lint docs/api/proto
 
-# 3. Validate OpenAPI 3.1.0 YAML syntax locally
-python3 -c "import yaml; yaml.safe_load(open('docs/api/openapi/edge-auth-groups-v1.yaml'))"
+# 3. Validate OpenAPI 3.1.0 YAML syntax locally using Go-native tooling (e.g. vacuum or yq, ADR-0011)
+yq '.' docs/api/openapi/edge-auth-groups-v1.yaml > /dev/null
 
 # 4. Phase 1+ (after promoting docs/api/proto/ into libs/proto/):
 make proto-lint      # Enforce buf STANDARD + COMMENTS across libs/proto/

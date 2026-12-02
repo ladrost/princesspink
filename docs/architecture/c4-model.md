@@ -1,7 +1,7 @@
 # PrincessPink — C4 Architecture Model (Levels 1–4)
 
-- **Status:** Authoritative Specification *(Phase 0 — Gate 2 / Issue `#49`; defines the hierarchical C4 Architecture Model across Context, Containers, Components, and Code for Phases 1–5)*
-- **Last Updated:** 2026-12-01
+- **Status:** Authoritative Specification *(Phase 0 Complete — Gate 2 / Issue `#49`, Reconciled via Phase 0 Exit Audit `#54`; defines the hierarchical C4 Architecture Model across Context, Containers, Components, and Code for Phases 1–5)*
+- **Last Updated:** 2026-12-02
 - **License:** [BSD-3-Clause](../../LICENSE)
 - **Companion System Context & Infrastructure Strategy:** [`docs/architecture/system-context.md`](system-context.md)
 - **Authoritative References:** [`docs/Concept.md`](../Concept.md), [`docs/domain/data-models.md`](../domain/data-models.md), [`docs/api/README.md`](../api/README.md), [`docs/api/websockets/websocket-contracts-v1.md`](../api/websockets/websocket-contracts-v1.md), [`docs/SETUP.md`](../SETUP.md), [`docs/ROADMAP.md`](../ROADMAP.md), [`AGENTS.md`](../../AGENTS.md), [`ADR-0001`](ADR-0001-minimum-postgresql-version.md)–[`ADR-0023`](ADR-0023-linux-binaries-only-for-dev-test-and-prod.md)
@@ -91,7 +91,7 @@ flowchart LR
 
 ## 3. Level 2 — Containers (Microservices, Web Applications & Data Stores)
 
-Zooming inside the **PrincessPink Software System** box reveals all separately runnable Go 1.27+ microservices, message brokers, and data stores—strictly partitioned along **1:1 Kubernetes Namespace-to-Private-Subnet boundaries** ([`ADR-0012`](ADR-0012-private-subnet-isolation-and-encrypted-cloud-communication.md)), **9 DDD Bounded Contexts** ([`docs/domain/data-models.md`](../domain/data-models.md)), and **Eco Modus activation tiers** ([`ADR-0018`](ADR-0018-eco-modus-on-demand-microservice-activation.md)).
+Zooming inside the **PrincessPink Software System** box reveals all separately runnable Go 1.27+ microservices, message brokers, and data stores—strictly partitioned along **1:1 Kubernetes Namespace-to-Private-Subnet boundaries** ([`ADR-0012`](ADR-0012-private-subnet-isolation-and-encrypted-cloud-communication.md)), **9 DDD Bounded Contexts** (8 isolated PostgreSQL 18+ schemas + 1 SQLite simulation-artifact context; [`docs/domain/data-models.md`](../domain/data-models.md)), and **Eco Modus activation tiers** ([`ADR-0018`](ADR-0018-eco-modus-on-demand-microservice-activation.md)).
 
 ### 3.1 Master C4 Level 2 Container Diagram
 
@@ -176,11 +176,12 @@ flowchart TB
     GW --> FW & FSci & FS & FG & PR & FC
     GW -->|"mTLS gRPC (Auth & Wake)"| UA & ECO
     FW -->|"mTLS gRPC"| WS & UA
-    FSci -->|"mTLS gRPC"| SAGG
+    FSci -->|"mTLS gRPC"| SAGG & UA
     FS & FG -->|"mTLS gRPC"| SA & CR & GAM & UA
+    FS -->|"mTLS gRPC (PLAYER_STANDALONE)"| SCTL
     FG -->|"mTLS gRPC"| SCLK & SCTL
     PR -.->|"Facial traits ONLY (no breast profile)"| SA
-    FC -->|"mTLS gRPC"| CS & CWR
+    FC -->|"mTLS gRPC"| CS & CWR & UA & GAM
 
     WS -->|"mTLS gRPC (Read-Only Snapshots)"| UA & CWR & GAM & SAGG
     SA -->|"mTLS gRPC"| CR & ATTR & GAM
@@ -218,7 +219,7 @@ Every separately runnable PrincessPink container is listed below with its exact 
 | **`frontend-gm`** | Go 1.27+ / Gin · HTTPS HTML/HTMX *(opt. `/gm/ws`)* | `snet-frontend` (`frontend`) | Tier 2A | Phase 2 | **`GAME_MASTER`-only** console (`/gm/*`): Group config & `sim-clock` controls, GM-only simulation & `sim-roleplay` triggers (`FEMALE_ORGASM`, `BROKEN_CONDOM`, etc.), NPC generation/activation, Group supervisory lineage (`/gm/groups/:id/lineage`), Group transfer reversal (`/gm/groups/:id/transfers*`), `CAMPAIGN_ARCHITECT` progression (`/gm/progression`, `/gm/presets`), and peer GM promotion approval (`/gm/promotions`). |
 | **`portrait-renderer`** | Go 1.27+ / Gin · HTTPS SVG/PNG/WebP | `snet-frontend` (`frontend`) | Tier 2A | Phase 2 | Deterministic head-and-shoulders comic-art face portraits generated strictly from `attr-portrait-traits` (eye/hair/skin color, facial geometry, age stage). **Never receives `attr-breast-size` or below-shoulder data** (`Concept §1.3`, `ADR-0021`); served strictly behind the login wall. |
 | **`frontend-chat`** | Go 1.27+ / Gin · HTTPS + **`USER_FACING` `wss://` (`/chat/ws`)** | `snet-frontend` (`frontend`) | Tier 3 | Phase 2 | Mandatory Go + Gin website/UI counterpart (`ADR-0022`) for real-time RPG Chat (`/chat/*`): World Chat Server selector, Group Chat with structured tabletop roll cards, 1-to-1 DMs, moderation controls, ARIA live regions, cookie-only auth, exact `Origin` check, and immediate revocation close (`1008`). |
-| **`frontend-sysadmin`** | Go 1.27+ / Gin · Private HTTPS *(opt. `/admin/system/ws`)* | `snet-sysadmin` (`sysadmin`) | Always-On (`prod`) | Phase 5 | Strictly private `SYSTEM_ADMIN` Operations Console (`admin.internal.princesspink.<env>` via Private ILB; `404` on public edge) unifying `/admin/system/*`, `/admin/website/*`, and `/admin/users/*` with environment banner, risk badges, and fresh `<= 5 min` MFA step-up prompts (`ADR-0016`). |
+| **`frontend-sysadmin`** | Go 1.27+ / Gin · Private HTTPS *(opt. `/admin/system/ws`)* | `snet-sysadmin` (`sysadmin`) | Always-On (`prod`) | Phase 5 | Strictly private `SYSTEM_ADMIN` Operations Console (`admin.internal.princesspink.<env>` via Private ILB; `404` on public edge) hosting `/admin/system/*` with environment banner, risk badges, fresh `<= 5 min` MFA step-up prompts, and unified operator navigation links to `frontend-website`'s `/admin/website/*` and `/admin/users/*` portals (`ADR-0016`). |
 
 #### B. Identity, Website & Real-Time Chat Backend Containers
 
@@ -226,8 +227,8 @@ Every separately runnable PrincessPink container is listed below with its exact 
 | :--- | :--- | :--- | :---: | :---: | :--- |
 | **`user-admin`** | Go 1.27+ · mTLS gRPC · PostgreSQL `user_admin.*` | `snet-user-admin` (`user-admin`) | Tier 0 | **Phase 1** | Authoritative Identity, Argon2id auth, TOTP/WebAuthn MFA, Ed25519 JWT/JWKS, 4-role RBAC (`PLAYER`/`GAME_MASTER`/`SYSTEM_ADMIN`/`SCIENTIST`), `PLAYER`/`SCIENTIST`-only public signup, peer GM promotion, setup-only sealed `SYSTEM_ADMIN` (`system_state`), initial GM nomination, GM revocation, user banning, Groups, 2-char `AuthorizeSimulationStart`, Eco presence & policies, immutable `audit_logs`, and `migrate`/`bootstrap`/`admin-recover-mfa` subcommands. |
 | **`website-service`** | Go 1.27+ · mTLS gRPC · PostgreSQL `website.*` | `snet-website` (`website`) | Tier 0 | Phase 2 | Owns protected public pages (`landing`, `imprint`, `privacy` locked `PUBLIC` by DB `CHECK`), authenticated `/pages/:slug`, pure-Go `goldmark` + `bluemonday` Markdown compilation & safety filtering, immutable `page_revisions` + `page_publications`, cached non-PII `service_result_snapshots` for `/portal/*`, and `migrate`/`bootstrap`. |
-| **`chat-world-registry`** | Go 1.27+ · mTLS gRPC · PostgreSQL `chat.world_servers` | `snet-chat` (`chat`) | Tier 3 | Phase 2 | World Chat Server catalog (`slug`, `region`, `language`, `category`, `status`), live occupancy heartbeats → population bands (`LOW`..`FULL`), `RecommendWorldServer`, lifecycle draining, and Stage 6 starter world seeding (`ADR-0002`). |
-| **`chat-service`** | Go 1.27+ · mTLS gRPC + NATS · PostgreSQL `chat.*` | `snet-chat` (`chat`) | Tier 3 | Phase 2 | Real-time message ingestion, `user-admin` authorization, zero-violence/zero-nudity content filter, rate limiting, global `user_blocks`, `uuidv7()` cursor history, live zero-disconnect `SwitchWorldServer`, and subject-sharded NATS fan-out (`chat.world.<id>`, `chat.group.<id>`, `chat.dm.<pair>`). |
+| **`chat-world-registry`** | Go 1.27+ · mTLS gRPC · PostgreSQL `chat.world_servers` & `GLOBAL` `channels` (`chat_world_registry_app`) | `snet-chat` (`chat`) | Tier 3 | Phase 2 | World Chat Server catalog (`slug`, `region`, `language`, `category`, `status`), live occupancy heartbeats → population bands (`LOW`..`FULL`), `RecommendWorldServer`, lifecycle draining, and Stage 6 starter world seeding (`ADR-0002`). |
+| **`chat-service`** | Go 1.27+ · mTLS gRPC + NATS · PostgreSQL `chat.*` (`chat_service_app`, non-overlapping table grants) | `snet-chat` (`chat`) | Tier 3 | Phase 2 | Real-time message ingestion, `user-admin` authorization, zero-violence/zero-nudity content filter, rate limiting, global `user_blocks`, `uuidv7()` cursor history, live zero-disconnect `SwitchWorldServer`, and subject-sharded NATS fan-out (`chat.world.<id>`, `chat.group.<id>`, `chat.dm.<low>.<high>`). |
 
 #### C. Character Sheet, Lineage, Gamification & Attribute Containers (`snet-character-sheet`)
 
@@ -250,9 +251,9 @@ Every separately runnable PrincessPink container is listed below with its exact 
 
 | Container | Runtime & Store Access | Responsibilities (`ADR-0015`) |
 | :--- | :--- | :--- |
-| **`stats-ingestor`** | Go 1.27+ · Durable NATS JetStream consumer · PostgreSQL `stats.*` *(sole writer)* | Consumes `SIMULATION_LIFECYCLE` & `USERS_GOVERNANCE` asynchronously; strips all PII & raw UUIDs into keyed `HMAC-SHA-256` (`STATS_HMAC_PEPPER_FILE`); writes de-identified analytical facts; supports solo high-water-mark wake drain under Eco Modus. |
-| **`stats-aggregator`** | Go 1.27+ · mTLS gRPC · PostgreSQL `stats.*` *(snapshots & `export_audits`)* | Synchronously verifies `SCIENTIST` RBAC via `user-admin`; orchestrates parallel `errgroup` fan-out across 5 calculators; enforces **k-anonymity (`k >= 10`) + complementary secondary suppression**; serves audited aggregate-only CSV/JSON exports & restricted overview RPC for `website-service`. |
-| **`stats-demographics`**, **`stats-genetics`**, **`stats-reproduction`**, **`stats-obstetrics`**, **`stats-physiology`** | Go 1.27+ · mTLS gRPC · PostgreSQL `stats.*` *(read-only `stats_app`)* | Independently versioned biostatistics calculators computing Kaplan-Meier survival & abridged life tables, Hardy-Weinberg $\chi^2$/$p$-values & $F_{IS}$, fertility/Desire Point quantiles & Wilson 95% CIs, stage-specific prenatal loss & mastalgia epidemiology, and LMS anthropometric/cardiovascular correlation matrices. |
+| **`stats-ingestor`** | Go 1.27+ · Durable NATS JetStream consumer · PostgreSQL `stats.*` *(sole fact writer, `stats_ingestor_app`)* | Consumes `SIMULATION_LIFECYCLE` & `USERS_GOVERNANCE` asynchronously; strips all PII & raw UUIDs into keyed `HMAC-SHA-256` (`STATS_HMAC_PEPPER_FILE`); writes de-identified analytical facts; supports solo high-water-mark wake drain under Eco Modus. |
+| **`stats-aggregator`** | Go 1.27+ · mTLS gRPC · PostgreSQL `stats.*` *(snapshots & `export_audits`, `stats_aggregator_app`)* | Synchronously verifies `SCIENTIST` RBAC via `user-admin`; orchestrates parallel `errgroup` fan-out across 5 calculators; enforces **k-anonymity (`k >= 10`) + complementary secondary suppression**; serves audited aggregate-only CSV/JSON exports & restricted overview RPC for `website-service`. |
+| **`stats-demographics`**, **`stats-genetics`**, **`stats-reproduction`**, **`stats-obstetrics`**, **`stats-physiology`** | Go 1.27+ · mTLS gRPC · PostgreSQL `stats.*` *(strictly read-only `stats_reader_app`)* | Independently versioned biostatistics calculators computing Kaplan-Meier survival & abridged life tables, Hardy-Weinberg $\chi^2$/$p$-values & $F_{IS}$, fertility/Desire Point quantiles & Wilson 95% CIs, stage-specific prenatal loss & mastalgia epidemiology, and LMS anthropometric/cardiovascular correlation matrices. |
 
 #### F. Private Technical SysAdmin, Eco Modus, Messaging & Data Store Containers
 
@@ -271,7 +272,7 @@ Every separately runnable PrincessPink container is listed below with its exact 
 
 | JetStream Stream | Subjects | Primary Producers | Primary Durable Consumers |
 | :--- | :--- | :--- | :--- |
-| **`USERS_GOVERNANCE`** | `user.>`, `group.>`, `eco.>`, `system.bootstrap.>` | `user-admin` | `frontend-gateway`, `frontend-chat`, `eco-orchestrator`, `sim-clock`, `character-registry`, `gamification-service`, `stats-ingestor` |
+| **`USERS_GOVERNANCE`** | `user.>`, `group.>`, `eco.>`, `system.bootstrap.>` | `user-admin` | `frontend-gateway`, `frontend-chat` *(plus any `frontend-*` terminating `wss://` per `ADR-0022`)*, `eco-orchestrator`, `sim-clock`, `character-registry`, `gamification-service`, `stats-ingestor` |
 | **`WEBSITE_EVENTS`** | `website.>` | `website-service` | `frontend-website` (in-memory HTML/ETag invalidation) |
 | **`CHAT_WORLD`** | `chat.world.*` | `chat-service`, `chat-world-registry` | `chat-service`, `website-service` |
 | **`CHAT_GROUP`** | `chat.group.*` | `chat-service` | `chat-service` |
@@ -287,7 +288,7 @@ Every WebSocket container interaction obeys [`ADR-0022`](ADR-0022-websocket-webs
 ```mermaid
 flowchart LR
     subgraph ClassA["Class A: USER_FACING WebSockets (Mandatory 1:1 Website/UI Counterpart)"]
-        B["Authenticated Browser<br/>(Cookie Auth + Exact Origin)"] -->|"TLS 1.3 wss://<br/>/chat/ws (Phase 2)<br/>opt. /sheets/ws, /gm/ws, /science/ws"| FUI["Paired Go + Gin Website/UI Service<br/>(frontend-chat / frontend-*)<br/>Renders Complete Browser UI/UX"]
+        B["Authenticated Browser<br/>(Cookie Auth + Exact Origin)"] -->|"TLS 1.3 wss://<br/>/chat/ws (Phase 2)<br/>opt. /sheets/ws, /gm/ws, /science/ws, private /admin/system/ws"| FUI["Paired Go + Gin Website/UI Service<br/>(frontend-chat / frontend-*)<br/>Renders Complete Browser UI/UX"]
         FUI -->|"Internal mTLS gRPC<br/>(Backend NEVER accepts direct browser wss://)"| BE["Backend Domain Service<br/>(chat-service / sheet-aggregator / ...)"]
     end
 
@@ -320,9 +321,9 @@ sequenceDiagram
     Eco->>KEDA: ExternalPushScaler StreamIsActive(tier=statistics, active=true) (< 10ms)
     KEDA->>T1: Scale frontend-science & 7 stats-* from 0 -> 1 in parallel
     Sci->>GW: GET /science (verified Ed25519 JWT, role=SCIENTIST)
-    GW->>Eco: GetTierStatus("statistics") (Login-Wall-Before-Wake enforced)
+    GW->>Eco: EnsureTierAwake("statistics") (Login-Wall-Before-Wake enforced)
     alt Tier 1 Warming
-        GW-->>Sci: 202 Eco Readiness Screen (HTMX polls /eco/status every 2s + meta-refresh)
+        GW-->>Sci: 200/503 Eco Readiness Screen (HTMX polls /eco/status every 2s + meta-refresh)
     end
     T1->>NATS: stats-ingestor resumes durable consumer (DeliverAll) -> zero event loss
     T1->>PG: Idempotent upsert into de-identified stats.* & refresh snapshots
@@ -348,7 +349,7 @@ flowchart TB
         CMD["[Component: cmd/<service-name>/main.go]<br/>Subcommands: serve | migrate | bootstrap<br/>-ldflags Version/Commit/BuildDate · SIGTERM Coordinator"]
         CFG["[Component: internal/config]<br/>Wraps libs/config Load[T], *_FILE Secrets & Cloud TLS Fail-Fast"]
         TR["[Component: internal/transport]<br/>Gin HTTP/HTMX · USER_FACING wss:// ·<br/>mTLS gRPC Servers/Clients · NATS Consumers · :9090 Probes/Metrics"]
-        DOM["[Component: internal/service]<br/>Pure Domain Logic, Invariants, Seeded PRNGs,<br/>Consumer-Side Interfaces (Zero Framework Imports)"]
+        DOM["[Component: internal/domain & internal/service]<br/>Pure Domain Types, Invariants, Seeded PRNGs,<br/>Use Cases & Consumer-Side Interfaces (Zero Framework Imports)"]
         REPO["[Component: internal/repository]<br/>pgx/v5 Parameterized Queries · modernc.org/sqlite RO/WAL ·<br/>Blob Lease Adapters · Transactional Outbox Writer"]
         OUT["[Component: internal/outbox]<br/>Background Outbox Relay -> Encrypted NATS JetStream"]
     end
@@ -560,7 +561,7 @@ princesspink/                                  # Multi-module Go 1.27+ workspace
 │   ├── telemetry/                             # ADR-0004: OTel Init/Shutdown, W3C NATSHeaderCarrier, :9090 probes & metrics
 │   ├── proto/                                 # ADR-0005: buf-governed .proto contracts, committed gen/go/, mTLS grpcutil
 │   ├── config/                                # ADR-0006: generic Load[T], *_FILE secrets, config.Secret, cloud TLS fail-fast
-│   └── uuid/                                  # ADR-0007: RFC 9562 UUIDv7 NewV7/ParseNonNil & SafeSQLiteArtifactPath
+│   └── uuid/                                  # ADR-0007: RFC 9562 UUIDv7 NewV7/ParseNonNil & EggReserveFilename/EjaculationFilename
 └── services/                                  # 35+ independently versioned Go microservices (strict internal/ boundary)
     └── <service-name>/
         ├── go.mod                             # Standalone module (zero cross-service internal/ imports possible)

@@ -1,7 +1,7 @@
 # PrincessPink — Developer Guide
 
-- **Status:** Authoritative Engineering Guide *(Phase 0 — Gate 5 / Issue `#39`; continuously maintained across Phases 1–5)*
-- **Last Updated:** 2026-12-01
+- **Status:** Authoritative Engineering Guide *(Phase 0 Complete — Gate 5 / Issue `#39`, Reconciled via Phase 0 Exit Audit `#54`; active playbook across Phases 1–5)*
+- **Last Updated:** 2026-12-02
 - **License:** [BSD-3-Clause](../LICENSE)
 - **Go Baseline:** Go **1.27+** (`toolchain go1.27.4` in [`go.work`](../go.work), [`ADR-0011`](architecture/ADR-0011-go-as-sole-programming-language.md))
 - **Target OS & Binaries:** **Linux binaries exclusively** (`GOOS=linux`, `CGO_ENABLED=0`, `linux/amd64` & `linux/arm64` across Dev, Test & Prod; [`ADR-0023`](architecture/ADR-0023-linux-binaries-only-for-dev-test-and-prod.md))
@@ -160,7 +160,7 @@ make check
 make doc
 ```
 
-> **Phase 0 Note:** While PrincessPink is in Phase 0 (before Go modules exist under `libs/` and `services/`), workspace `Makefile` targets exit cleanly with an informational message. Once Phase 1 adds `libs/*` and `services/user-admin`, the exact same commands validate every module automatically.
+> **Phase 1 Kickoff Note:** PrincessPink has completed Phase 0 and entered **Phase 1 — Platform Foundation** (`docs/ROADMAP.md` §6, `P1-01`–`P1-19`). Before the first Go modules land under `libs/` and `services/`, workspace `Makefile` targets exit cleanly with an informational message; as each Phase 1 module (`libs/*` and `services/user-admin`) merges, the exact same commands validate every module automatically.
 
 #### Multi-Module Workspace (`go.work`) Rules
 
@@ -426,11 +426,12 @@ ARG BUILD_DATE=unknown
 
 WORKDIR /src
 
-# Copy workspace metadata and module manifests first for maximal layer caching.
-COPY go.work ./
+# Copy shared platform libraries and target service manifests, then construct a
+# scoped builder go.work (avoiding missing sibling service paths from root go.work).
 COPY libs/ ./libs/
 COPY services/${SERVICE_NAME}/go.mod services/${SERVICE_NAME}/go.sum ./services/${SERVICE_NAME}/
-RUN cd "services/${SERVICE_NAME}" && go mod download
+RUN go work init && go work use ./libs/* "./services/${SERVICE_NAME}" && \
+    cd "services/${SERVICE_NAME}" && go mod download
 
 # Copy full service source and compile a stripped, reproducible static Linux ELF binary.
 COPY services/${SERVICE_NAME}/ ./services/${SERVICE_NAME}/
@@ -598,13 +599,17 @@ type AttributeSpec struct {
 // AttributeResult holds either a calculated sheet attribute payload or a
 // graceful-degradation flag when an optional attr-* service timed out.
 type AttributeResult struct {
-	Key      string
-	Value    string
+	// Key identifies the attribute microservice that produced this entry.
+	Key string
+	// Value holds the formatted clinical attribute payload when Degraded is false.
+	Value string
+	// Degraded reports that an optional attribute call failed and was omitted gracefully.
 	Degraded bool
 }
 
 // AttributeClient invokes a single stateless attr-* microservice over mTLS gRPC.
 type AttributeClient interface {
+	// Calculate computes and returns the formatted attribute value for key and characterID.
 	Calculate(ctx context.Context, key, characterID string) (string, error)
 }
 
@@ -730,25 +735,26 @@ package desire
 
 import "time"
 
-// Pool represents a post-pubertal character's AD&D-style Desire Points state.
-// Pre-pubertal characters always have Max == 0 and Current == 0 (ADR-0020).
+// Pool represents an adult character's AD&D-style Desire Points state.
+// Characters under 18 simulated years always have Max == 0 and Current == 0 (ADR-0020).
 type Pool struct {
 	// Current is the remaining Desire Points in the inclusive range [0, Max].
 	// A value of 0 indicates SATISFIED and unconditionally blocks intercourse starts.
 	Current int
 
-	// Max is the biological ceiling in [0, 60] (0 for pre-pubertal characters).
+	// Max is the biological ceiling in [0, 60] (0 for pre-adult characters).
 	Max int
 
 	// UpdatedAtSim is the simulated timestamp of the last checkpoint mutation.
 	UpdatedAtSim time.Time
 }
 
-// CanStartIntercourse reports whether the character is post-pubertal and holds
-// at least 1 Desire Point. It never mutates the receiver and is safe for
-// concurrent reads.
-func (p Pool) CanStartIntercourse() bool {
-	return p.Max > 0 && p.Current > 0
+// HasDesire reports whether the pool is active (adult) and holds at least 1
+// Desire Point (full encounter readiness additionally checks adult age >= 18,
+// male refractory lockout, and partner visual affinity in character-registry).
+// It never mutates the receiver and is safe for concurrent reads.
+func (p Pool) HasDesire() bool {
+	return p.Max > 0 && p.Current > 0 && p.Current <= p.Max
 }
 ```
 
@@ -759,20 +765,20 @@ func (p Pool) CanStartIntercourse() bool {
 ```go
 // SPDX-License-Identifier: BSD-3-Clause
 
-package desire_test
+package desire_test // Lives inside services/character-registry/internal/domain/desire/
 
 import (
 	"fmt"
 
-	"github.com/ladrost/princesspink/services/sim-roleplay/internal/domain/desire"
+	"github.com/ladrost/princesspink/services/character-registry/internal/domain/desire"
 )
 
-func ExamplePool_CanStartIntercourse() {
+func ExamplePool_HasDesire() {
 	satisfied := desire.Pool{Current: 0, Max: 36}
 	ready := desire.Pool{Current: 18, Max: 36}
 
-	fmt.Println(satisfied.CanStartIntercourse())
-	fmt.Println(ready.CanStartIntercourse())
+	fmt.Println(satisfied.HasDesire())
+	fmt.Println(ready.HasDesire())
 	// Output:
 	// false
 	// true
@@ -927,10 +933,11 @@ Use pure-Go **`modernc.org/sqlite`** exclusively to preserve `CGO_ENABLED=0` sta
 Every probabilistic biological, genetic, founder-generation, or AD&D tabletop roll in PrincessPink **must** be 100% reproducible given identical inputs:
 
 - **Never use global `math/rand` or unseeded randomness** in simulation code. (Use `crypto/rand` strictly for security secrets, passwords, salts, keys, and tokens—never for simulation PRNGs!)
-- **Canonical Seed Derivation (`math/rand/v2`):** Derive a 32-byte ChaCha8 seed via SHA-256 over canonical domain keys:
+- **Canonical Seed Derivation (`math/rand/v2`):** Derive a 32-byte ChaCha8 seed via SHA-256 over canonical domain keys (extending the conceptual `(group_id, sim_tick, event_id)` tuple with a domain-separating `subsystem_tag` so concurrent simulation workers at the same tick draw independent streams):
   - `GROUP` runs: `(group_id, sim_tick, event_id, subsystem_tag)`
   - `PLAYER_STANDALONE` runs: `("standalone", simulation_run_id, simulated_at_sim, subsystem_tag)`
   - `SYSTEM_SEED` bootstrap: `("system_seed", manifest_version, cohort_index, subsystem_tag)`
+- **Cross-Go-Release Stream Stability:** Because Go's semi-annual upgrades (`#75`) guarantee byte-level stability for raw `rand.ChaCha8.Uint64()` streams while derived helpers may evolve, critical longitudinal cohort draws derive uniforms directly from `ChaCha8.Uint64()` and are guarded by golden-vector tests in `make test-sim`.
 - **Always stamp `service_version`** (from `-ldflags` / `VERSION`) and the reference dataset `semantic_version` onto persisted outcomes and emitted events so historical cohorts remain scientifically auditable across upgrades.
 
 ```go
@@ -969,9 +976,9 @@ Before modifying any character, lineage, transfer, simulation, gamification, or 
 | Domain Area | Hard Engineering Invariant | Authoritative Spec |
 | :--- | :--- | :--- |
 | **Immutable Life History (`REPLAY_IMMUTABLE`)** | Append-only `character_attribute_history` (`REVOKE UPDATE, DELETE`). Once `life_simulation_status == COMPLETED`, reject all manual/Player/GM edits, male edits, non-pregnancy edits, and `date_of_death` edits. Only validated reappearance pregnancies (`ValidateFemaleBiologicalWindow`, 6 gates) may append allow-listed pregnancy-mutable maternal keys across `[started_at_sim, recovery_end_sim]` (+ persistent `rh_sensitized`). | [`Concept.md` §2.8](Concept.md), [`data-models.md` §5.4](domain/data-models.md) |
-| **Strict 2-Character Simulation Initiation** | **Always strictly 1 `MALE` + 1 `FEMALE`** via two scalar UUID fields (never an array; never 1 or >2). Inside Groups: managing `GAME_MASTER` only. `PLAYER_STANDALONE`: mutual owner of BOTH characters, BOTH outside all active Groups, `T_sim` strictly outside ALL `[entry_sim_date, exit_sim_date]` Group timelines of both characters. Both simultaneously alive and biologically fertile (`fertility_score > 0`). | [`Concept.md` §2.10](Concept.md#210-simulation-initiation-group-timeline-isolation--two-character-pair-rules), [`group.proto`](api/proto/princesspink/useradmin/v1/group.proto) |
-| **Desire Points (`DP`) & Zero-Erection Lock** | Post-pubertal pool `Current / Max DP` (`0 / 0` `PRE_PUBERTAL` child-safety lock). At `0 DP` (`SATISFIED`), unconditionally block ALL intercourse/simulation starts (`codes.FailedPrecondition`). At `0 DP` or male refractory lockout, `effective_erection_quality = 0` (`erection_achievable = false`), **never bypassed even by `VIAGRA`**. Isolate `REPLAY_IMMUTABLE` depletion in `group_desire_checkpoints`. | [`ADR-0020`](architecture/ADR-0020-character-desire-points-and-biological-recovery.md) |
-| **Clinical Female Breast Size & Portrait Isolation** | Neutral clinical text/metrics only; hard `PRE_PUBERTAL` (`0 mL`) child-safety lock. **`portrait-renderer` and `attr-portrait-traits` must NEVER receive breast fields.** Gestational mastalgia feeds `ADR-0020` `comfort_factor`; male visual affinity never bypasses `0 DP` / refractory lockout; `breast_cancer_genetic_risk` hidden in `REALISTIC_FOG`. | [`ADR-0021`](architecture/ADR-0021-female-breast-size-clinical-appearance-pregnancy-desire-and-mortality.md) |
+| **Strict 2-Character Simulation Initiation** | **Always strictly 1 `MALE` + 1 `FEMALE`** via two scalar UUID fields (never an array; never 1 or >2). Both characters must be **adults (`>= 18` simulated years)**, simultaneously alive, biologically fertile (`fertility_score > 0`), and willing (`DP > 0`). Inside Groups: managing `GAME_MASTER` only. `PLAYER_STANDALONE`: mutual owner of BOTH characters, BOTH outside all non-`ARCHIVED` Groups, `T_sim` strictly outside ALL `[entry_sim_date, exit_sim_date]` Group timelines of both characters. | [`Concept.md` §2.10](Concept.md#210-simulation-initiation-group-timeline-isolation--two-character-pair-rules), [`group.proto`](api/proto/princesspink/useradmin/v1/group.proto) |
+| **Desire Points (`DP`) & Zero-Erection Lock** | Adult (`>= 18` yrs) post-pubertal pool `Current / Max DP` (`0 / 0` `PRE_PUBERTAL` child/minor lock), evaluated authoritatively inside `character-registry`. At `0 DP` (`SATISFIED`), unconditionally block ALL intercourse/simulation starts (`codes.FailedPrecondition`). At `0 DP` or male refractory lockout, `effective_erection_quality = 0` (`erection_achievable = false`), **never bypassed even by `VIAGRA`**. Isolate `REPLAY_IMMUTABLE` depletion in `group_desire_checkpoints`. | [`ADR-0020`](architecture/ADR-0020-character-desire-points-and-biological-recovery.md) |
+| **Clinical Female Breast Size & Portrait Isolation** | Neutral clinical text/metrics only; hard `PRE_PUBERTAL` (`0 mL`) & under-18 attraction child-safety lock. **`portrait-renderer` and `attr-portrait-traits` must NEVER receive breast fields.** Gestational mastalgia feeds `ADR-0020` `comfort_factor`; male visual affinity never bypasses `0 DP` / refractory lockout; `breast_cancer_genetic_risk` hidden in `REALISTIC_FOG`. | [`ADR-0021`](architecture/ADR-0021-female-breast-size-clinical-appearance-pregnancy-desire-and-mortality.md) |
 | **Lineage Cross-Owner Redaction** | Project every lineage node server-side inside `character-registry` via compile-time Protobuf `oneof`: clickable `OwnedLineageNode` vs. non-clickable **`RedactedLineageNode` containing ONLY `(uuid, name, date_of_birth)`**—zero portraits, death date, gender, blood type, owner ID, or stats. Partition caches strictly by `viewer_user_id`. | [`Concept.md` §2.12](Concept.md#212-player-character-lineage-interactive-family-tree-cross-owner-redaction--uiux) |
 | **Async Character Transfers** | Both `GIFT` and `REQUEST` require explicit dual Player acceptance (`CHECK`), 1-week UTC lazy expiry (`expires_at > NOW()`), max 3× prolongation strictly by `initiator_user_id`. `IN_GROUP` reversible **only** by managing GM while `G.status != ARCHIVED`; `OUTSIDE_GROUP` permanently irreversible immediately upon dual acceptance. | [`Concept.md` §2.11](Concept.md#211-player-to-player-character-transfers-requestgift-async-expiration-reversibility--uiux) |
 | **Zero-Distortion Player AD&D Progression** | XP & Levels `1–20` live strictly in `gamification.*` keyed by `user_id`—**never** mutating `character_registry.*`, biological probabilities, `d20` rolls, Desire Points, or RBAC roles. Enforce `UNIQUE (idempotency_key)`, `xp_daily_caps`, zero-XP anti-farming firewall, `REALISTIC_FOG` deferral, and `SCIENTIST`/`SYSTEM_ADMIN` exclusion. | [`ADR-0019`](architecture/ADR-0019-player-experience-and-add-class-level-system.md) |
@@ -1014,7 +1021,7 @@ Before implementing **any** WebSocket endpoint, classify it explicitly under [`A
 | :--- | :--- | :--- |
 | **Paired Website / UI Service** | **Mandatory 1:1 Go + Gin `frontend-*` counterpart** (e.g., `frontend-chat` for `/chat/ws`) rendering full accessible browser HTML/HTMX UI/UX (`ARIA` live regions, reconnect banners). Zero headless user-facing sockets. | **Explicitly Exempt (Forbidden to add dummy UI).** Prefer mTLS gRPC streaming or NATS JetStream first; if a WS is needed, **the asking microservice handles the client lifecycle directly**. |
 | **Network & Auth** | Behind default-deny login wall (`zero public WebSockets on the 6 public pages`), `HttpOnly; Secure; SameSite=Strict` cookie auth (**never `?token=` in URL**), exact `Origin` allow-list (anti-CSWSH), immediate revocation close (`1008`/`4401`). | Strictly private VNet subnets (`snet-*`) via NSG + default-deny `NetworkPolicy`; zero route from `snet-ingress` or `frontend-gateway`; mandatory **mTLS `wss://` (TLS 1.3)** + SPIFFE peer SAN check (`libs/config` fails fast on `ws://` in cloud). |
-| **Pure-Go Library & Resilience** | Pure-Go `github.com/coder/websocket` (`CGO_ENABLED=0`), `SetReadLimit`, bounded queues, ping/pong keepalives, content-policy & `REALISTIC_FOG` filtering, Eco Modus `503`/`1001` reconnect UX, low-cardinality metrics (`ws_class="user_facing"`). | Pure-Go `github.com/coder/websocket` (`CGO_ENABLED=0`), explicit `context.Context` deadlines, `SetReadLimit`, bounded buffers/backpressure, ping/pong, jittered backoff reconnect, UUIDv7 idempotency, `CloseGoingAway (1001)` on `SIGTERM`, metrics (`ws_class="internal_data_transfer"`). |
+| **Pure-Go Library & Resilience** | Pure-Go `github.com/coder/websocket` (`CGO_ENABLED=0`), `SetReadLimit`, bounded queues, ping/pong keepalives, content-policy & `REALISTIC_FOG` filtering, same-origin `/eco/status` HTTP preflight before `new WebSocket(...)` + `1001` reconnect UX, low-cardinality metrics (`ws_class="user_facing"`). | Pure-Go `github.com/coder/websocket` (`CGO_ENABLED=0`), explicit `context.Context` deadlines, `SetReadLimit`, bounded buffers/backpressure, ping/pong, jittered backoff reconnect, UUIDv7 idempotency, `CloseGoingAway (1001)` on `SIGTERM`, metrics (`ws_class="internal_data_transfer"`). |
 
 ### 8.4 Private Subnets, End-to-End Cloud Encryption & Private SysAdmin Rules
 
@@ -1052,16 +1059,16 @@ Follow Go community testing idioms enforced by `thelper` and `usetesting` in [`.
 ```go
 // SPDX-License-Identifier: BSD-3-Clause
 
-package desire_test
+package desire_test // Lives inside services/character-registry/internal/domain/desire/
 
 import (
 	"testing"
 	"time"
 
-	"github.com/ladrost/princesspink/services/sim-roleplay/internal/domain/desire"
+	"github.com/ladrost/princesspink/services/character-registry/internal/domain/desire"
 )
 
-func TestPoolCanStartIntercourse(t *testing.T) {
+func TestPoolHasDesire(t *testing.T) {
 	t.Parallel()
 
 	now := time.Date(1925, 6, 15, 12, 0, 0, 0, time.UTC)
@@ -1072,17 +1079,17 @@ func TestPoolCanStartIntercourse(t *testing.T) {
 		want bool
 	}{
 		{
-			name: "pre-pubertal child lock always blocks",
+			name: "pre-adult child lock always blocks",
 			pool: desire.Pool{Current: 0, Max: 0, UpdatedAtSim: now},
 			want: false,
 		},
 		{
-			name: "post-pubertal satisfied at zero DP blocks unconditionally",
+			name: "adult satisfied at zero DP blocks unconditionally",
 			pool: desire.Pool{Current: 0, Max: 36, UpdatedAtSim: now},
 			want: false,
 		},
 		{
-			name: "post-pubertal positive DP allows readiness check to proceed",
+			name: "adult positive DP passes pool check",
 			pool: desire.Pool{Current: 12, Max: 36, UpdatedAtSim: now},
 			want: true,
 		},
@@ -1092,9 +1099,9 @@ func TestPoolCanStartIntercourse(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			got := tc.pool.CanStartIntercourse()
+			got := tc.pool.HasDesire()
 			if got != tc.want {
-				t.Fatalf("CanStartIntercourse() = %v, want %v (pool=%+v)", got, tc.want, tc.pool)
+				t.Fatalf("HasDesire() = %v, want %v (pool=%+v)", got, tc.want, tc.pool)
 			}
 		})
 	}
@@ -1159,7 +1166,7 @@ Go's built-in diagnostic tools eliminate guesswork during performance tuning and
      go tool pprof -http=:6061 /tmp/cpu.prof
      go tool pprof -alloc_space -http=:6062 /tmp/mem.prof
      ```
-   - Compare before/after optimizations statistically with `benchstat` (`go install golang.org/x/perf/cmd/benchstat@latest`) using `-count=10`.
+   - Compare before/after optimizations statistically with `benchstat` (install a pinned version tag such as `go install golang.org/x/perf/cmd/benchstat@v0.0.0-20250610150000-...` or the latest tagged release) using `-count=10`.
    - **Security Rule:** If `net/http/pprof` is wired for diagnostics, bind it strictly to internal admin port `:9090` (disabled by default in `prod` via `libs/config`, **never** exposed through public ingress).
 3. **Concurrency & Scheduler Tracing (`go tool trace`):**
    ```bash

@@ -196,7 +196,7 @@ paths:
             same-origin relative path to prevent open redirects.
           schema:
             type: string
-            pattern: '^/[^/\\].*$'
+            pattern: '^/(?:[^/\\].*)?$'
             example: /sheets
       responses:
         '200':
@@ -265,7 +265,8 @@ paths:
         strictly `PLAYER` or `SCIENTIST` in `registration_role`. Any tampered
         request attempting to register `GAME_MASTER` or `SYSTEM_ADMIN` is
         rejected (`400`/`403`) and logged as `REGISTRATION_PRIVILEGE_REJECTED`.
-      security: []
+      security:
+        - PreSessionCsrf: []
       requestBody:
         required: true
         content:
@@ -293,6 +294,57 @@ paths:
         '429':
           $ref: '#/components/responses/TooManyRequests'
 
+  /api/v1/auth/email/verify:
+    post:
+      tags: [Auth]
+      operationId: verifyEmail
+      summary: Consume a single-use 256-bit email verification token
+      description: >-
+        Completes email verification via `user-admin.AuthService.VerifyEmail`.
+        Verification links land on `/auth/sign-in` (preserving the strict 6-page
+        public webpage allow-list; never adding a 7th public page) and submit
+        the single-use token to this endpoint with `PreSessionCsrf`.
+      security:
+        - PreSessionCsrf: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [verification_token]
+              properties:
+                verification_token:
+                  type: string
+                  minLength: 32
+                  description: Single-use 256-bit crypto/rand verification token.
+      responses:
+        '200':
+          description: Email verified and account activated (`ACTIVE`).
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/PrivateNoStore'
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [user_id, status, service_version]
+                properties:
+                  user_id:
+                    $ref: '#/components/schemas/UUIDv7'
+                  status:
+                    $ref: '#/components/schemas/AccountStatus'
+                  service_version:
+                    type: string
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
   /api/v1/auth/login:
     post:
       tags: [Auth]
@@ -304,7 +356,8 @@ paths:
         short-lived Ed25519 access token—or returns `mfa_required: true` with a
         short-lived challenge token (also emitting `user.session.prewarming`
         for Eco Modus Tier 1 when `SCIENTIST` enters MFA).
-      security: []
+      security:
+        - PreSessionCsrf: []
       requestBody:
         required: true
         content:
@@ -338,12 +391,14 @@ paths:
     post:
       tags: [Auth]
       operationId: verifyMfa
-      summary: Complete TOTP, WebAuthn, or recovery-code MFA challenge
+      summary: Complete TOTP, WebAuthn, or recovery-code login MFA challenge
       description: >-
-        Completes an interactive login MFA challenge or performs a fresh
-        `<= 5 min` MFA step-up verification. Emits `user.session.started` for
-        Eco Modus role-session presence tracking (ADR-0018).
-      security: []
+        Completes an interactive pre-session login MFA challenge issued by
+        `loginUser`. Emits `user.session.started` for Eco Modus role-session
+        presence tracking (ADR-0018). For authenticated in-session Tier H fresh
+        `<= 5 min` MFA step-up, use `stepUpMfa` (`POST /api/v1/auth/mfa/step-up`).
+      security:
+        - PreSessionCsrf: []
       requestBody:
         required: true
         content:
@@ -369,16 +424,58 @@ paths:
         '429':
           $ref: '#/components/responses/TooManyRequests'
 
+  /api/v1/auth/mfa/step-up:
+    post:
+      tags: [Auth]
+      operationId: stepUpMfa
+      summary: Perform authenticated fresh <= 5 min MFA step-up verification
+      description: >-
+        Verifies a fresh TOTP or WebAuthn assertion for an already authenticated
+        session (inheriting global `SessionCookieAuth + CsrfTokenHeader` or
+        `BearerEdDSA`), updates `user_admin.sessions.mfa_verified_at`, and mints
+        a refreshed access JWT stamped with a fresh `mfa_at` claim for
+        `HIGH_IMPACT_PROTECTED` operations (ADR-0016).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/VerifyMfaRequest'
+      responses:
+        '200':
+          description: Fresh MFA step-up verified and token refreshed.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/PrivateNoStore'
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionInfo'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
   /api/v1/auth/refresh:
     post:
       tags: [Auth]
       operationId: refreshSession
       summary: Rotate refresh cookie and renew short-lived Ed25519 access token
       description: >-
-        Exchanges the `HttpOnly; Secure; SameSite=Strict` refresh cookie for a
-        rotated token within the same `token_family_id`, extending active Eco
-        Modus session presence. Re-presenting a rotated token revokes the entire
-        family immediately (`AUTH_TOKEN_REUSE_DETECTED`).
+        Exchanges the `HttpOnly; Secure; SameSite=Strict` refresh cookie (even
+        after the short-lived access JWT has expired) for a rotated token within
+        the same `token_family_id`, extending active Eco Modus session presence.
+        Re-presenting a rotated token revokes the entire family immediately
+        (`AUTH_TOKEN_REUSE_DETECTED`).
+      security:
+        - RefreshCookieAuth: []
+          CsrfTokenHeader: []
       responses:
         '200':
           description: Session rotated successfully.
@@ -424,7 +521,8 @@ paths:
         Accepts an email address and returns a uniform `202 Accepted` response
         regardless of whether an active account matches, preventing account
         enumeration. Banned accounts never receive reset tokens.
-      security: []
+      security:
+        - PreSessionCsrf: []
       requestBody:
         required: true
         content:
@@ -457,7 +555,8 @@ paths:
         Validates the single-use `crypto/rand` reset token, stores the new
         Argon2id hash, and revokes all existing sessions via
         `user.session.revoked`.
-      security: []
+      security:
+        - PreSessionCsrf: []
       requestBody:
         required: true
         content:
@@ -1255,21 +1354,39 @@ components:
         `HttpOnly; Secure; SameSite=Strict` browser session cookie carrying the
         signed session reference managed by `frontend-gateway`. Never passed in
         URL query strings.
+    RefreshCookieAuth:
+      type: apiKey
+      in: cookie
+      name: pp_refresh
+      description: >-
+        `HttpOnly; Secure; SameSite=Strict` rotating 256-bit refresh-token
+        cookie scoped strictly to `/api/v1/auth/refresh` and `/api/v1/auth/logout`,
+        enabling renewal after the short-lived Ed25519 access JWT expires.
     CsrfTokenHeader:
       type: apiKey
       in: header
       name: X-CSRF-Token
       description: >-
         Synchronizer CSRF token mandatory on state-changing browser requests
-        authenticated with `SessionCookieAuth`.
+        authenticated with `SessionCookieAuth` or `RefreshCookieAuth`.
+    PreSessionCsrf:
+      type: apiKey
+      in: header
+      name: X-CSRF-Token
+      description: >-
+        Double-submit pre-session CSRF token paired with a `SameSite=Strict`
+        pre-session cookie protecting public auth form POSTs (`/auth/sign-in`,
+        `/auth/sign-up`, `/auth/password-reset`, `/api/v1/auth/email/verify`)
+        against login-CSRF.
     BearerEdDSA:
       type: http
       scheme: bearer
       bearerFormat: JWT
       description: >-
         Short-lived (10-15 min) Ed25519 (`EdDSA`) access JWT issued by
-        `user-admin` carrying `sub` (`user_uuid`), `role`, `sid`, `mfa`,
-        optional `mfa_at`, and zero PII.
+        `user-admin` carrying `kid` in the JOSE header and strictly non-PII
+        payload claims (`sub`, `role`, `sid`, `mfa`, optional `mfa_at`,
+        `scope`, `jti`, `iss`, `aud`, `iat`, `exp`).
 
   headers:
     ETag:
