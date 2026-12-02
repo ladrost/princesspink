@@ -12,7 +12,10 @@ import (
 
 func ExampleParseNonNil() {
 	id, err := uuid.ParseNonNil("0193A8B2-C4D5-7E6F-8A9B-0C1D2E3F4A5B")
-	fmt.Println(err == nil, id.String())
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println(id.String())
 
 	_, nilErr := uuid.ParseNonNil("00000000-0000-0000-0000-000000000000")
 	fmt.Println(errors.Is(nilErr, uuid.ErrNilUUID))
@@ -20,7 +23,7 @@ func ExampleParseNonNil() {
 	_, badErr := uuid.ParseNonNil("not-a-uuid")
 	fmt.Println(errors.Is(badErr, uuid.ErrInvalidUUID))
 	// Output:
-	// true 0193a8b2-c4d5-7e6f-8a9b-0c1d2e3f4a5b
+	// 0193a8b2-c4d5-7e6f-8a9b-0c1d2e3f4a5b
 	// true
 	// true
 }
@@ -49,12 +52,15 @@ func ExampleEggReserveFilename() {
 	charID := uuid.MustParseCharacterID("0193a8b2-c4d5-7e6f-8a9b-0c1d2e3f4a5b")
 
 	name, err := uuid.EggReserveFilename(charID)
-	fmt.Println(err == nil, name)
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println(name)
 
 	_, traversalErr := uuid.EggReserveFilename("../../etc/passwd")
 	fmt.Println(errors.Is(traversalErr, uuid.ErrInvalidUUID))
 	// Output:
-	// true egg_reserve_0193a8b2-c4d5-7e6f-8a9b-0c1d2e3f4a5b.sqlite
+	// egg_reserve_0193a8b2-c4d5-7e6f-8a9b-0c1d2e3f4a5b.sqlite
 	// true
 }
 
@@ -62,12 +68,15 @@ func ExampleEjaculationFilename() {
 	eventID := uuid.MustParseNonNil("0193a8b2-c4d5-7e6f-8a9b-0c1d2e3f4a5b")
 
 	name, err := uuid.EjaculationFilename(eventID)
-	fmt.Println(err == nil, name)
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println(name)
 
 	_, nilErr := uuid.EjaculationFilename(uuid.Nil)
 	fmt.Println(errors.Is(nilErr, uuid.ErrNilUUID))
 	// Output:
-	// true ejaculation_0193a8b2-c4d5-7e6f-8a9b-0c1d2e3f4a5b.sqlite
+	// ejaculation_0193a8b2-c4d5-7e6f-8a9b-0c1d2e3f4a5b.sqlite
 	// true
 }
 
