@@ -1,0 +1,200 @@
+// SPDX-License-Identifier: BSD-3-Clause
+
+package grpcutil_test
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net"
+	"time"
+
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials/insecure"
+	healthpb "google.golang.org/grpc/health/grpc_health_v1"
+	"google.golang.org/grpc/metadata"
+
+	"github.com/ladrost/princesspink/libs/config"
+	"github.com/ladrost/princesspink/libs/logging"
+	useradminv1 "github.com/ladrost/princesspink/libs/proto/gen/go/princesspink/useradmin/v1"
+	"github.com/ladrost/princesspink/libs/proto/grpcutil"
+	"github.com/ladrost/princesspink/libs/uuid"
+)
+
+type exampleAuthServer struct {
+	useradminv1.UnimplementedAuthServiceServer
+	serverVersion string
+}
+
+func (s *exampleAuthServer) GetJwks(ctx context.Context, _ *useradminv1.GetJwksRequest) (*useradminv1.GetJwksResponse, error) {
+	callerVersion, _ := grpcutil.ServiceVersionFromContext(ctx)
+	return &useradminv1.GetJwksResponse{
+		Keys: []*useradminv1.JsonWebKey{
+			{
+				Kid: "ed25519-" + callerVersion,
+				Kty: "OKP",
+				Crv: "Ed25519",
+				Alg: "EdDSA",
+				Use: "sig",
+			},
+		},
+		ServiceVersion: s.serverVersion,
+	}, nil
+}
+
+func ExampleValidateTransportCredentials() {
+	localErr := grpcutil.ValidateTransportCredentials(config.EnvironmentLocal, insecure.NewCredentials())
+	prodErr := grpcutil.ValidateTransportCredentials(config.EnvironmentProd, insecure.NewCredentials())
+
+	fmt.Printf("local allowed: %v\n", localErr == nil)
+	fmt.Printf("prod rejected: %v\n", errors.Is(prodErr, grpcutil.ErrInsecureCloudConfig))
+	// Output:
+	// local allowed: true
+	// prod rejected: true
+}
+
+func ExampleNewServer() {
+	ctx := context.Background()
+
+	srv, err := grpcutil.NewServer(grpcutil.ServerConfig{
+		Service: config.ServiceInfo{
+			Name:        "user-admin",
+			Namespace:   "user-admin",
+			Environment: config.EnvironmentLocal,
+		},
+		Build: config.NewBuildInfo("0.1.0", "a1b2c3d", "2026-12-03T18:00:00Z"),
+	})
+	if err != nil {
+		panic(err)
+	}
+
+	var lc net.ListenConfig
+	ln, err := lc.Listen(ctx, "tcp", "127.0.0.1:0")
+	if err != nil {
+		panic(err)
+	}
+	go func() {
+		if serveErr := srv.Serve(ln); serveErr != nil {
+			panic(serveErr)
+		}
+	}()
+	defer func() {
+		if shutErr := srv.Shutdown(ctx); shutErr != nil {
+			panic(shutErr)
+		}
+	}()
+
+	conn, err := grpcutil.NewClient(grpcutil.ClientConfig{
+		Target:         ln.Addr().String(),
+		Environment:    config.EnvironmentLocal,
+		ServiceVersion: "0.2.0",
+		DefaultTimeout: 2 * time.Second,
+	})
+	if err != nil {
+		panic(err)
+	}
+	defer func() {
+		if closeErr := conn.Close(); closeErr != nil {
+			panic(closeErr)
+		}
+	}()
+
+	healthClient := healthpb.NewHealthClient(conn)
+	before, err := healthClient.Check(ctx, &healthpb.HealthCheckRequest{})
+	if err != nil {
+		panic(err)
+	}
+
+	srv.MarkNotServing()
+	after, err := healthClient.Check(ctx, &healthpb.HealthCheckRequest{})
+	if err != nil {
+		panic(err)
+	}
+
+	fmt.Printf("reflection=%v before=%s after=%s\n",
+		srv.ReflectionEnabled(),
+		before.GetStatus(),
+		after.GetStatus(),
+	)
+	// Output:
+	// reflection=true before=SERVING after=NOT_SERVING
+}
+
+func ExampleNewClient() {
+	ctx := context.Background()
+
+	srv, err := grpcutil.NewServer(grpcutil.ServerConfig{
+		Service: config.ServiceInfo{
+			Name:        "user-admin",
+			Namespace:   "user-admin",
+			Environment: config.EnvironmentLocal,
+		},
+		Build: config.NewBuildInfo("0.1.0", "a1b2c3d", "2026-12-03T18:00:00Z"),
+	})
+	if err != nil {
+		panic(err)
+	}
+	useradminv1.RegisterAuthServiceServer(srv, &exampleAuthServer{serverVersion: "0.1.0"})
+
+	var lc net.ListenConfig
+	ln, err := lc.Listen(ctx, "tcp", "127.0.0.1:0")
+	if err != nil {
+		panic(err)
+	}
+	go func() {
+		if serveErr := srv.Serve(ln); serveErr != nil {
+			panic(serveErr)
+		}
+	}()
+	defer func() {
+		if shutErr := srv.Shutdown(ctx); shutErr != nil {
+			panic(shutErr)
+		}
+	}()
+
+	conn, err := grpcutil.NewClient(grpcutil.ClientConfig{
+		Target:         ln.Addr().String(),
+		Environment:    config.EnvironmentLocal,
+		ServiceVersion: "0.2.0",
+		DefaultTimeout: 2 * time.Second,
+	})
+	if err != nil {
+		panic(err)
+	}
+	defer func() {
+		if closeErr := conn.Close(); closeErr != nil {
+			panic(closeErr)
+		}
+	}()
+
+	corrID := uuid.MustParseCorrelationID("0193a8b2-c4d5-7e6f-8a9b-0c1d2e3f4a5b")
+	callCtx := logging.WithCorrelationID(ctx, corrID)
+
+	var respHeader metadata.MD
+	resp, err := useradminv1.NewAuthServiceClient(conn).GetJwks(
+		callCtx,
+		&useradminv1.GetJwksRequest{},
+		grpc.Header(&respHeader),
+	)
+	if err != nil {
+		panic(err)
+	}
+
+	headerCorr := ""
+	if vals := respHeader.Get(grpcutil.MetadataCorrelationID); len(vals) > 0 {
+		headerCorr = vals[0]
+	}
+	headerVer := ""
+	if vals := respHeader.Get(grpcutil.MetadataServiceVersion); len(vals) > 0 {
+		headerVer = vals[0]
+	}
+
+	fmt.Printf("kid=%s resp_version=%s header_version=%s corr_match=%v\n",
+		resp.GetKeys()[0].GetKid(),
+		resp.GetServiceVersion(),
+		headerVer,
+		headerCorr == corrID.String(),
+	)
+	// Output:
+	// kid=ed25519-0.2.0 resp_version=0.1.0 header_version=0.1.0 corr_match=true
+}

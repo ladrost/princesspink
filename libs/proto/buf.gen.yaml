@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# PrincessPink — Buf v2 Go Protobuf & gRPC Code Generation Configuration (ADR-0005)
+#
+# Generates deterministic Go Protobuf and gRPC service bindings into libs/proto/gen/go/
+# using pinned remote Buf Schema Registry (BSR) plugins so contributors and CI never
+# suffer local protoc/plugin version drift. Run `make proto-gen` after any .proto edit
+# and commit the resulting files under libs/proto/gen/go/.
+
+version: v2
+clean: true
+plugins:
+  - remote: buf.build/protocolbuffers/go:v1.36.11
+    out: gen/go
+    opt:
+      - paths=source_relative
+  - remote: buf.build/grpc/go:v1.6.1
+    out: gen/go
+    opt:
+      - paths=source_relative
+      - require_unimplemented_servers=true

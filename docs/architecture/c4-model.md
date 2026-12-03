@@ -661,8 +661,8 @@ classDiagram
 ```
 
 Key compile-time guarantees highlighted above:
-- **`RegistrationRole` Enum ([`auth.proto`](../api/proto/princesspink/useradmin/v1/auth.proto)):** Physically omits `GAME_MASTER` and `SYSTEM_ADMIN` so public `/auth/sign-up` can never register privileged roles.
-- **`AuthorizeSimulationStartRequest` ([`group.proto`](../api/proto/princesspink/useradmin/v1/group.proto)):** Uses two scalar `Uuid` fields (`male_character_id` and `female_character_id`, never a repeated list), structurally enforcing PrincessPink's strict **2-character (`1 MALE + 1 FEMALE`, never >2)** rule (`Concept §2.10`).
+- **`RegistrationRole` Enum ([`auth.proto`](../../libs/proto/princesspink/useradmin/v1/auth.proto)):** Physically omits `GAME_MASTER` and `SYSTEM_ADMIN` so public `/auth/sign-up` can never register privileged roles.
+- **`AuthorizeSimulationStartRequest` ([`group.proto`](../../libs/proto/princesspink/useradmin/v1/group.proto)):** Uses two scalar `Uuid` fields (`male_character_id` and `female_character_id`, never a repeated list), structurally enforcing PrincessPink's strict **2-character (`1 MALE + 1 FEMALE`, never >2)** rule (`Concept §2.10`).
 - **`LineageNode` `oneof` (`OwnedLineageNode` | `RedactedLineageNode`):** Structurally prevents non-owned character fields (owner, portrait, death date, clinical stats) from ever being serialized across the `character-registry` boundary (`Concept §2.12`).
 - **`config.Secret` (`ADR-0006`):** Structurally guarantees secrets loaded via `*_FILE` always serialize and log as `"[REDACTED]"`.
 - **Consumer-Side Interfaces (Effective Go / `AGENTS.md §5.1`):** Services define small interfaces at the consumer side (such as `CharacterOwnershipVerifier` inside `user-admin/internal/service`), enabling clean Phase 1 unit tests before `character-registry` exists in Phase 2.
@@ -671,7 +671,7 @@ Key compile-time guarantees highlighted above:
 
 | Level 4 Dimension | Authoritative Source Location | Automated Enforcement Gate |
 | :--- | :--- | :--- |
-| **Protobuf gRPC & NATS Event Contracts** | Phase 0 blueprints in [`docs/api/proto/`](../api/proto/buf.yaml) (`common/v1`, `useradmin/v1`) → promoted (moved) to **`libs/proto/`** at Phase 1 start ([`docs/api/README.md` §1.1](../api/README.md#11-phase-0--phase-1-single-source-of-truth-promotion-rule)) | `make proto-lint` (`STANDARD` + `COMMENTS`), `make proto-breaking` (`--against '.git#branch=main'`), `make proto-gen` clean-diff check |
+| **Protobuf gRPC & NATS Event Contracts** | **[`libs/proto/`](../../libs/proto/buf.yaml)** (`common/v1`, `useradmin/v1`; promoted from Phase 0 `docs/api/proto/` per [`docs/api/README.md` §1.1](../api/README.md#11-phase-0--phase-1-single-source-of-truth-promotion-rule)) | `make proto-lint` (`STANDARD` + `COMMENTS`), `make proto-breaking` (`--against '.git#branch=main,subdir=libs/proto'`), `make proto-gen-check` |
 | **External HTTP / OpenAPI 3.1.0 Specs** | [`docs/api/openapi/edge-auth-groups-v1.yaml`](../api/openapi/edge-auth-groups-v1.yaml) (and Phase 2–5 domain specs indexed in [`docs/api/README.md`](../api/README.md)) | OpenAPI schema validation, RFC 9457 Problem Details compliance, Stage 8 `setup-verify` 6-page allow-list test |
 | **WebSocket Classification & Frame Contracts** | [`docs/api/websockets/websocket-contracts-v1.md`](../api/websockets/websocket-contracts-v1.md) (`USER_FACING` vs. `INTERNAL_DATA_TRANSFER`) | PR review against [`ADR-0022`](ADR-0022-websocket-website-ui-counterparts-and-internal-data-transfer.md), `ws_class` metric checks, integration handshake/revocation tests |
 | **PostgreSQL 18+ Physical DDL (8 Schemas)** | [`docs/domain/data-models.md` §4–§5](../domain/data-models.md#5-authoritative-postgresql-18-schemas-by-bounded-context) (≥3NF, zero cycles, `uuidv7()`, `RETURNING OLD, NEW`, `REVOKE UPDATE, DELETE`) | Per-service `<service> migrate` Jobs, `make test-integration` (`postgres:18-alpine` Testcontainers), Stage 8 schema role-isolation probe |
