@@ -124,7 +124,11 @@ func WithClientTelemetry(rt *telemetry.Runtime) ClientOption {
 // client's OpenTelemetry stats handler.
 func WithClientStatsOptions(opts ...grpctel.Option) ClientOption {
 	return func(o *clientOptions) {
-		o.statsOpts = append(o.statsOpts, opts...)
+		for _, opt := range opts {
+			if opt != nil {
+				o.statsOpts = append(o.statsOpts, opt)
+			}
+		}
 	}
 }
 

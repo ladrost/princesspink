@@ -176,7 +176,11 @@ func WithTelemetry(rt *telemetry.Runtime) ServerOption {
 // server's OpenTelemetry stats handler.
 func WithServerStatsOptions(opts ...grpctel.Option) ServerOption {
 	return func(o *serverOptions) {
-		o.statsOpts = append(o.statsOpts, opts...)
+		for _, opt := range opts {
+			if opt != nil {
+				o.statsOpts = append(o.statsOpts, opt)
+			}
+		}
 	}
 }
 
@@ -184,7 +188,11 @@ func WithServerStatsOptions(opts ...grpctel.Option) ServerOption {
 // structured logging interceptors.
 func WithLogOptions(opts ...grpclog.Option) ServerOption {
 	return func(o *serverOptions) {
-		o.logOpts = append(o.logOpts, opts...)
+		for _, opt := range opts {
+			if opt != nil {
+				o.logOpts = append(o.logOpts, opt)
+			}
+		}
 	}
 }
 

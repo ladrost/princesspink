@@ -34,14 +34,17 @@ import (
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/peer"
 	reflectionpb "google.golang.org/grpc/reflection/grpc_reflection_v1"
+	"google.golang.org/grpc/stats"
 	"google.golang.org/grpc/status"
 
 	"github.com/ladrost/princesspink/libs/config"
 	"github.com/ladrost/princesspink/libs/logging"
+	"github.com/ladrost/princesspink/libs/logging/grpclog"
 	commonv1 "github.com/ladrost/princesspink/libs/proto/gen/go/princesspink/common/v1"
 	useradminv1 "github.com/ladrost/princesspink/libs/proto/gen/go/princesspink/useradmin/v1"
 	"github.com/ladrost/princesspink/libs/proto/grpcutil"
 	"github.com/ladrost/princesspink/libs/telemetry"
+	"github.com/ladrost/princesspink/libs/telemetry/grpctel"
 	"github.com/ladrost/princesspink/libs/uuid"
 )
 
@@ -1827,5 +1830,156 @@ func TestCustomTLSConfigInterceptorsAndDialOptionHardening(t *testing.T) {
 	ephemeralSrv.Stop()
 	if listenErr := <-listenErrCh; listenErr != nil {
 		t.Fatalf("ListenAndServe() error after Stop: %v", listenErr)
+	}
+}
+
+func TestStatsAndLogOptionOverrides(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	const (
+		getJwksMethod = "/princesspink.useradmin.v1.AuthService/GetJwks"
+		healthMethod  = "/grpc.health.v1.Health/Check"
+	)
+
+	exporter := tracetest.NewInMemoryExporter()
+	rt, err := telemetry.Init(
+		ctx,
+		telemetry.Config{
+			Service: config.ServiceInfo{
+				Name:        "user-admin",
+				Namespace:   "user-admin",
+				Environment: config.EnvironmentLocal,
+			},
+			Telemetry: config.TelemetryConfig{
+				TraceSampleRatio: 1.0,
+				MetricsEnabled:   false,
+				ShutdownTimeout:  2 * time.Second,
+			},
+		},
+		config.NewBuildInfo("0.4.0", "deadbee", "2026-12-03T18:00:00Z"),
+		telemetry.WithSpanExporter(exporter),
+		telemetry.WithSyncSpanProcessor(),
+		telemetry.WithRegisterGlobals(false),
+	)
+	if err != nil {
+		t.Fatalf("telemetry.Init() error: %v", err)
+	}
+	t.Cleanup(func() {
+		if shutErr := rt.Shutdown(context.Background()); shutErr != nil {
+			t.Errorf("telemetry.Shutdown() error: %v", shutErr)
+		}
+	})
+
+	logger, recorder := logging.NewTestLogger(t)
+	var serverFilterSawHealth, clientFilterSawJwks atomic.Bool
+
+	srv, err := grpcutil.NewServer(
+		grpcutil.ServerConfig{
+			Service: config.ServiceInfo{
+				Name:        "user-admin",
+				Namespace:   "user-admin",
+				Environment: config.EnvironmentLocal,
+			},
+			Build: config.NewBuildInfo("0.4.0", "deadbee", "2026-12-03T18:00:00Z"),
+		},
+		grpcutil.WithLogger(logger),
+		grpcutil.WithTelemetry(rt),
+		grpcutil.WithServerStatsOptions(
+			nil,
+			grpctel.WithSkipMethods(getJwksMethod),
+			grpctel.WithFilter(func(info *stats.RPCTagInfo) bool {
+				if info != nil && info.FullMethodName == healthMethod {
+					serverFilterSawHealth.Store(true)
+				}
+				return true
+			}),
+		),
+		grpcutil.WithLogOptions(
+			nil,
+			grpclog.WithSkipMethods(getJwksMethod),
+		),
+	)
+	if err != nil {
+		t.Fatalf("NewServer() error: %v", err)
+	}
+	useradminv1.RegisterAuthServiceServer(srv, &testAuthService{})
+	addr := startServerLoopback(t, srv)
+
+	conn, err := grpcutil.NewClient(
+		grpcutil.ClientConfig{
+			Target:         addr,
+			Environment:    config.EnvironmentLocal,
+			ServiceVersion: "0.7.1",
+			DefaultTimeout: 3 * time.Second,
+		},
+		grpcutil.WithClientTelemetry(rt),
+		grpcutil.WithClientStatsOptions(
+			nil,
+			grpctel.WithFilter(func(info *stats.RPCTagInfo) bool {
+				if info != nil && info.FullMethodName == getJwksMethod {
+					clientFilterSawJwks.Store(true)
+					return false
+				}
+				return true
+			}),
+		),
+	)
+	if err != nil {
+		t.Fatalf("NewClient() error: %v", err)
+	}
+	t.Cleanup(func() {
+		if closeErr := conn.Close(); closeErr != nil {
+			t.Errorf("conn.Close() error: %v", closeErr)
+		}
+	})
+
+	// 1. AuthService.GetJwks is skipped by WithServerStatsOptions,
+	// WithClientStatsOptions, and WithLogOptions: zero spans and zero OK logs.
+	if _, callErr := useradminv1.NewAuthServiceClient(conn).GetJwks(ctx, &useradminv1.GetJwksRequest{}); callErr != nil {
+		t.Fatalf("GetJwks() error: %v", callErr)
+	}
+	if !clientFilterSawJwks.Load() {
+		t.Fatal("expected WithClientStatsOptions filter to inspect GetJwks")
+	}
+	if spans := exporter.GetSpans(); len(spans) != 0 {
+		t.Fatalf("expected 0 spans for filtered GetJwks RPC, got %d", len(spans))
+	}
+	if recorder.Len() != 0 {
+		t.Fatalf("expected 0 log entries for skipped GetJwks RPC, got %d", recorder.Len())
+	}
+
+	// 2. Health.Check is no longer in the overridden skip lists, so both client
+	// and server spans plus the server completion log entry must be emitted.
+	if _, checkErr := healthpb.NewHealthClient(conn).Check(ctx, &healthpb.HealthCheckRequest{}); checkErr != nil {
+		t.Fatalf("Health.Check() error: %v", checkErr)
+	}
+	if !serverFilterSawHealth.Load() {
+		t.Fatal("expected WithServerStatsOptions filter to inspect Health.Check")
+	}
+
+	var sawClientSpan, sawServerSpan bool
+	for _, sp := range exporter.GetSpans() {
+		switch sp.SpanKind {
+		case trace.SpanKindClient:
+			sawClientSpan = true
+		case trace.SpanKindServer:
+			sawServerSpan = true
+		}
+	}
+	if !sawClientSpan || !sawServerSpan {
+		t.Fatalf("expected both client and server spans for Health.Check, got client=%v server=%v", sawClientSpan, sawServerSpan)
+	}
+
+	entries := recorder.MustEntries(t)
+	var sawHealthLog bool
+	for _, entry := range entries {
+		if entry.String("grpc_method") == healthMethod && entry.String("grpc_code") == codes.OK.String() {
+			sawHealthLog = true
+			break
+		}
+	}
+	if !sawHealthLog {
+		t.Fatalf("expected OK server completion log for %s after WithLogOptions override, got %+v", healthMethod, entries)
 	}
 }
