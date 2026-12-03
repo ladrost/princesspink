@@ -624,7 +624,17 @@ const (
 
 // IsValid reports whether s is a defined [EcoTierState].
 func (s EcoTierState) IsValid() bool {
-	return s >= EcoTierStateSleeping && s <= EcoTierStateDraining
+	switch s {
+	case EcoTierStateSleeping,
+		EcoTierStateWakingInfra,
+		EcoTierStateWakingPods,
+		EcoTierStateCatchingUp,
+		EcoTierStateReady,
+		EcoTierStateDraining:
+		return true
+	default:
+		return false
+	}
 }
 
 // EcoScaleDirection identifies the direction of an Eco Modus scale transition.

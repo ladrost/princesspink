@@ -177,3 +177,77 @@ func TestWrapHandlerRecordsErrorAndHelperEdgeCases(t *testing.T) {
 		t.Fatal("NewCarrier(nil) returned nil carrier")
 	}
 }
+
+func TestWithTracerProviderAndTracerNameOptions(t *testing.T) {
+	ctx := context.Background()
+	exporter := tracetest.NewInMemoryExporter()
+
+	rt, err := telemetry.Init(
+		ctx,
+		telemetry.Config{
+			Service: config.ServiceInfo{
+				Name:        "sim-clock",
+				Namespace:   "simulation",
+				Environment: config.EnvironmentLocal,
+			},
+			Telemetry: config.TelemetryConfig{
+				TraceSampleRatio: 1.0,
+				MetricsEnabled:   false,
+			},
+		},
+		config.CurrentBuildInfo(),
+		telemetry.WithSpanExporter(exporter),
+		telemetry.WithSyncSpanProcessor(),
+		telemetry.WithRegisterGlobals(false),
+	)
+	if err != nil {
+		t.Fatalf("telemetry.Init() error: %v", err)
+	}
+	defer func() {
+		if shutErr := rt.Shutdown(ctx); shutErr != nil {
+			t.Errorf("Shutdown() error: %v", shutErr)
+		}
+	}()
+
+	const customScope = "github.com/ladrost/princesspink/services/sim-clock"
+	opts := []natstel.Option{
+		natstel.WithTracerProvider(rt.TracerProvider()),
+		natstel.WithPropagator(rt.Propagator()),
+		natstel.WithTracerName(customScope),
+		natstel.WithTracerName("   "), // blank override must be ignored
+	}
+
+	var publishedMsg *nats.Msg
+	if err := natstel.Publish(
+		ctx,
+		"sim.tick.emitted",
+		nil,
+		func(_ context.Context, hdr nats.Header) error {
+			publishedMsg = &nats.Msg{
+				Subject: "sim.tick.emitted",
+				Header:  hdr,
+			}
+			return nil
+		},
+		opts...,
+	); err != nil {
+		t.Fatalf("Publish() error: %v", err)
+	}
+
+	wrapped := natstel.WrapHandler(func(context.Context, *nats.Msg) error {
+		return nil
+	}, opts...)
+	if err := wrapped(ctx, publishedMsg); err != nil {
+		t.Fatalf("wrapped handler error: %v", err)
+	}
+
+	spans := exporter.GetSpans()
+	if len(spans) != 2 {
+		t.Fatalf("expected 2 spans, got %d", len(spans))
+	}
+	for i, sp := range spans {
+		if sp.InstrumentationScope.Name != customScope {
+			t.Errorf("spans[%d].InstrumentationScope.Name = %q, want %q", i, sp.InstrumentationScope.Name, customScope)
+		}
+	}
+}

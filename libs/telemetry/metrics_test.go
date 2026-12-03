@@ -205,8 +205,26 @@ func TestMetricBuilderRolePresenceEcoWebSocketAndPrometheusOutput(t *testing.T) 
 	if err != nil {
 		t.Fatalf("NewEcoMetrics: %v", err)
 	}
-	if setErr := ecoMetrics.SetTierState(ctx, telemetry.EcoTierStatistics, telemetry.EcoTierStateReady); setErr != nil {
-		t.Fatalf("SetTierState: %v", setErr)
+	for _, state := range []telemetry.EcoTierState{
+		telemetry.EcoTierStateSleeping,
+		telemetry.EcoTierStateWakingInfra,
+		telemetry.EcoTierStateWakingPods,
+		telemetry.EcoTierStateCatchingUp,
+		telemetry.EcoTierStateDraining,
+		telemetry.EcoTierStateReady,
+	} {
+		if !state.IsValid() {
+			t.Fatalf("EcoTierState(%d).IsValid() = false, want true", state)
+		}
+		if setErr := ecoMetrics.SetTierState(ctx, telemetry.EcoTierStatistics, state); setErr != nil {
+			t.Fatalf("SetTierState(%d): %v", state, setErr)
+		}
+	}
+	if invalidState := telemetry.EcoTierState(99); invalidState.IsValid() {
+		t.Fatalf("EcoTierState(99).IsValid() = true, want false")
+	}
+	if setErr := ecoMetrics.SetTierState(ctx, telemetry.EcoTierStatistics, telemetry.EcoTierState(-1)); !errors.Is(setErr, telemetry.ErrInvalidLabelValue) {
+		t.Fatalf("SetTierState(-1) err = %v, want ErrInvalidLabelValue", setErr)
 	}
 	if obsErr := ecoMetrics.ObserveWakeDuration(ctx, telemetry.EcoTierStatistics, telemetry.EcoWakePathWarmNode, 3500*time.Millisecond); obsErr != nil {
 		t.Fatalf("ObserveWakeDuration: %v", obsErr)

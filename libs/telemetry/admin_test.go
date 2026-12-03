@@ -443,3 +443,69 @@ func TestAdminServerCloudMTLSFailFastAndHandshake(t *testing.T) {
 		t.Fatalf("AdminServer.Serve() returned error after Shutdown: %v", err)
 	}
 }
+
+func TestAdminServerWithAdminTLSOption(t *testing.T) {
+	pki := generateTestPKI(t)
+
+	// Cloud mode with WithAdminTLS(..., mtls=true) enables TLS 1.3 + mTLS.
+	cloudProbes := telemetry.NewProbeRegistry(
+		config.ServiceInfo{Name: "user-admin", Namespace: "user-admin", Environment: config.EnvironmentStaging},
+		config.CurrentBuildInfo(),
+	)
+	cloudSrv, err := telemetry.NewAdminServer(
+		telemetry.AdminConfig{
+			Host:           "127.0.0.1",
+			Port:           9090,
+			Environment:    config.EnvironmentStaging,
+			MetricsEnabled: true,
+		},
+		cloudProbes,
+		nil,
+		telemetry.WithAdminAddr("127.0.0.1", 0),
+		telemetry.WithAdminTLS(pki.serverCertFile, pki.serverKeyFile, pki.caCertFile, true),
+	)
+	if err != nil {
+		t.Fatalf("NewAdminServer(WithAdminTLS cloud mTLS) error: %v", err)
+	}
+	if !cloudSrv.TLSEnabled() || !cloudSrv.MTLSEnabled() {
+		t.Fatalf("expected TLSEnabled=true MTLSEnabled=true, got %v %v", cloudSrv.TLSEnabled(), cloudSrv.MTLSEnabled())
+	}
+
+	// Cloud mode with WithAdminTLS(..., mtls=false) must fail fast.
+	if _, cloudErr := telemetry.NewAdminServer(
+		telemetry.AdminConfig{
+			Host:           "127.0.0.1",
+			Port:           9090,
+			Environment:    config.EnvironmentProd,
+			MetricsEnabled: true,
+		},
+		cloudProbes,
+		nil,
+		telemetry.WithAdminTLS(pki.serverCertFile, pki.serverKeyFile, pki.caCertFile, false),
+	); !errors.Is(cloudErr, telemetry.ErrInsecureCloudConfig) {
+		t.Fatalf("NewAdminServer(WithAdminTLS cloud without mTLS) err = %v, want ErrInsecureCloudConfig", cloudErr)
+	}
+
+	// Local mode allows TLS 1.3 without client mTLS via WithAdminTLS(..., mtls=false).
+	localProbes := telemetry.NewProbeRegistry(
+		config.ServiceInfo{Name: "user-admin", Namespace: "user-admin", Environment: config.EnvironmentLocal},
+		config.CurrentBuildInfo(),
+	)
+	localSrv, err := telemetry.NewAdminServer(
+		telemetry.AdminConfig{
+			Host:           "127.0.0.1",
+			Port:           9090,
+			Environment:    config.EnvironmentLocal,
+			MetricsEnabled: true,
+		},
+		localProbes,
+		nil,
+		telemetry.WithAdminTLS(pki.serverCertFile, pki.serverKeyFile, "", false),
+	)
+	if err != nil {
+		t.Fatalf("NewAdminServer(WithAdminTLS local TLS) error: %v", err)
+	}
+	if !localSrv.TLSEnabled() || localSrv.MTLSEnabled() {
+		t.Fatalf("expected TLSEnabled=true MTLSEnabled=false, got %v %v", localSrv.TLSEnabled(), localSrv.MTLSEnabled())
+	}
+}
