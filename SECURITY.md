@@ -40,7 +40,7 @@ To help us triage and reproduce the issue quickly, please include as much of the
 
 ## Supported Versions
 
-PrincessPink is currently in **Phase 0 (Architectural Foundation)**—no production microservice releases have been published yet. Security reports concerning architectural specifications, shared platform designs, build tooling, CI/CD workflows, and upcoming Phase 1+ libraries and services are welcome and actively reviewed.
+PrincessPink is currently in **Phase 1 (Platform Foundation)**—shared Go platform libraries under `libs/` (`uuid`, `config`, `logging`, `telemetry`, `proto`) and Linux-only CI/Qodana workflows (`.github/workflows/ci.yml`) are active on `main`, while no production microservice releases under `services/` have been published yet. Security reports concerning architectural specifications, shared `libs/` packages, build tooling, CI/CD workflows, and upcoming Phase 1+ microservices are welcome and actively reviewed.
 
 Once microservices begin releasing under PrincessPink's **independent per-service Semantic Versioning** model (`services/<service-name>/VERSION` and scoped tags `<service-name>/v<MAJOR.MINOR.PATCH>`; see [`docs/Concept.md`](docs/Concept.md#35-independent-microservice-versioning) and [`ADR-0009`](docs/architecture/ADR-0009-github-actions-ci-cd.md)), security support follows this policy:
 

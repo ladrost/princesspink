@@ -56,7 +56,7 @@ Whether you are proposing a scientific model refinement, writing a shared librar
 
 ## Before You Start
 
-PrincessPink is currently in **Phase 1 (Platform Foundation)** *(Phase 0 — Concept & Architecture complete; see the active Phase 1 Kanban/Scrum Task Board `P1-01`–`P1-19` in [`docs/ROADMAP.md` §6](docs/ROADMAP.md#6-phase-1--platform-foundation-kanban--scrum-task-board) and [`docs/Concept.md`](docs/Concept.md#9-phased-implementation-roadmap))*. Before opening a pull request, familiarize yourself with the project's authoritative documentation:
+PrincessPink is currently in **Phase 1 (Platform Foundation)** *(**8 of 19 tasks complete**: Wave 1A `Makefile` & all five shared `libs/*` modules plus Wave 1B `.github/workflows/ci.yml` & Qodana `#17` are merged on `main`; `P1-09` local Compose stack and Waves 1C–1D `services/user-admin` remain — see the active Phase 1 Kanban/Scrum Task Board `P1-01`–`P1-19` in [`docs/ROADMAP.md` §6](docs/ROADMAP.md#6-phase-1--platform-foundation-kanban--scrum-task-board) and [`docs/Concept.md`](docs/Concept.md#9-phased-implementation-roadmap))*. Before opening a pull request, familiarize yourself with the project's authoritative documentation:
 
 - **[`README.md`](README.md)** — Project overview, architecture summary, and roadmap.
 - **[`docs/DEVELOPER_GUIDE.md`](docs/DEVELOPER_GUIDE.md)** — Hands-on Go 1.27+ software engineering playbook (Linux-only local setup, `go.work`, canonical microservice anatomy, `libs/*` usage, compulsory documentation per [ADR-0014](docs/architecture/ADR-0014-compulsory-go-and-open-source-source-code-documentation.md), persistence/simulation patterns, security/WebSockets, testing, profiling, and release workflows).
@@ -184,7 +184,7 @@ make tidy
 make tidy SERVICE=user-admin
 ```
 
-> **Tip (`SERVICE=<name>` scoping):** Most `Makefile` targets run across all workspace modules by default and accept `SERVICE=<service-name>` to scope execution to a single microservice for fast inner-loop development (for example, `make test-race SERVICE=user-admin` or `make build SERVICE=sim-gamete-surface`).
+> **Tip (`MODULE=<path>` / `SERVICE=<name>` scoping):** Most `Makefile` targets run across all workspace modules by default and accept `MODULE=<libs/name|services/name>` (e.g., `make check MODULE=libs/uuid`) or shorthand `SERVICE=<service-name>` (e.g., `make test-race SERVICE=user-admin`, `make build SERVICE=sim-gamete-surface`) to scope execution to a single module for fast inner-loop development.
 
 ### Scaffolding a New Microservice
 
@@ -239,7 +239,7 @@ Always use the root [`Makefile`](Makefile) targets so your local validation matc
 | `make docker-build` / `make docker-scan` | Build versioned service images and scan for `HIGH`/`CRITICAL` CVEs with Trivy. |
 | `make clean` | Remove build binaries (`bin/`) and coverage artifacts (`.coverage/`). |
 
-*(Until the first Phase 1 Go modules land under `libs/` and `services/`, workspace `Makefile` targets exit cleanly with an informational message; as each module merges, `make` validates all modules automatically.)*
+*(All five shared platform libraries under `libs/`—`config`, `logging`, `proto`, `telemetry`, and `uuid`—are registered in `go.work` and validated automatically by `make check`, `make doc`, and `.github/workflows/ci.yml`; microservice-only targets such as `make build` and `make versions` will activate automatically as `services/user-admin` and subsequent services land under `services/`.)*
 
 ### Layered Testing Strategy
 
@@ -272,6 +272,7 @@ All internal synchronous gRPC RPCs and NATS JetStream event schemas live under `
   make proto-lint
   make proto-breaking
   make proto-gen
+  make proto-gen-check
   ```
 
 - Commit the regenerated Go files under `libs/proto/gen/go/`. CI rejects pull requests with uncommitted or stale generated bindings.
@@ -284,7 +285,7 @@ Before requesting review, run:
 make check
 ```
 
-If you have the Qodana CLI or JetBrains GoLand installed, also run:
+JetBrains Qodana (`qodana.yaml`, `failThreshold: 0`) runs automatically on Linux CI in `.github/workflows/ci.yml`. If you have the Qodana CLI or JetBrains GoLand installed locally, also run:
 
 ```bash
 make qodana

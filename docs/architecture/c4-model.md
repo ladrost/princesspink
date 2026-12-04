@@ -1,7 +1,7 @@
 # PrincessPink — C4 Architecture Model (Levels 1–4)
 
 - **Status:** Authoritative Specification *(Phase 0 Complete — Gate 2 / Issue `#49`, Reconciled via Phase 0 Exit Audit `#54`; defines the hierarchical C4 Architecture Model across Context, Containers, Components, and Code for Phases 1–5)*
-- **Last Updated:** 2026-12-02
+- **Last Updated:** 2026-12-04
 - **License:** [BSD-3-Clause](../../LICENSE)
 - **Companion System Context & Infrastructure Strategy:** [`docs/architecture/system-context.md`](system-context.md)
 - **Authoritative References:** [`docs/Concept.md`](../Concept.md), [`docs/domain/data-models.md`](../domain/data-models.md), [`docs/api/README.md`](../api/README.md), [`docs/api/websockets/websocket-contracts-v1.md`](../api/websockets/websocket-contracts-v1.md), [`docs/SETUP.md`](../SETUP.md), [`docs/ROADMAP.md`](../ROADMAP.md), [`AGENTS.md`](../../AGENTS.md), [`ADR-0001`](ADR-0001-minimum-postgresql-version.md)–[`ADR-0023`](ADR-0023-linux-binaries-only-for-dev-test-and-prod.md)
@@ -545,7 +545,7 @@ Instead of brittle, rapidly outdated box-and-arrow diagrams of every Go struct, 
 
 1. The **Go 1.27+ Multi-Module Workspace (`go.work`)** and `internal/` encapsulation boundary.
 2. The **5 Shared Platform Libraries (`libs/*`)** and **consumer-side Go interfaces**.
-3. The **Contract-First Protobuf, OpenAPI 3.1.0, and WebSocket Specifications (`docs/api/` → `libs/proto/`)** enforced by `buf lint` & `buf breaking`.
+3. The **Contract-First Protobuf, OpenAPI 3.1.0, and WebSocket Specifications (`docs/api/` & `libs/proto/`)** enforced by `buf lint`, `buf breaking`, and `make proto-gen-check`.
 4. The **≥3NF Strictly Acyclic PostgreSQL 18+ and SQLite Physical DDL (`docs/domain/data-models.md`)**.
 
 ### 5.2 Multi-Module Go 1.27+ Workspace Layout (`go.work`)
@@ -687,5 +687,5 @@ To keep PrincessPink's C4 architecture living and trustworthy across Phases 1–
 1. **Adding or Retiring a Microservice or Data Store:** Update the Level 2 Container Diagram (§3.1), Domain Container Catalog (§3.2), and corresponding Bounded Context / Subnet table (`ADR-0012`, `docs/domain/data-models.md`).
 2. **Adding or Modifying a WebSocket (`ADR-0022`):** Register the endpoint in [`docs/api/websockets/websocket-contracts-v1.md`](../api/websockets/websocket-contracts-v1.md) and reflect its `USER_FACING` UI counterpart or `INTERNAL_DATA_TRANSFER` asking-service link in §3.4.
 3. **Introducing an External Cloud Service or Changing Subnets / Eco Tiers:** Update [`system-context.md`](system-context.md) §2.3, §4.2, and §4.4 alongside the relevant ADR (`ADR-0012`, `ADR-0016`, `ADR-0018`).
-4. **Promoting Phase 0 Protobuf Blueprints to Phase 1 `libs/proto/`:** Update §5.4 links when `docs/api/proto/` moves into `libs/proto/` (preserving single source of truth).
+4. **Evolving Protobuf & OpenAPI Contracts:** Keep §5.3–§5.4 synchronized whenever new Protobuf packages are added under `libs/proto/` (promoted from retired Phase 0 `docs/api/proto/` in `P1-06` / `#107`) or new OpenAPI/WebSocket specs are added under `docs/api/`.
 5. **Adding Local Compose Profiles or `Makefile` Targets:** Keep [`system-context.md`](system-context.md) §5.4 aligned with root [`Makefile`](../../Makefile) and `compose.yaml`.
