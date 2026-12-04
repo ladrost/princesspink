@@ -503,7 +503,7 @@ jobs:
               echo "is_fork_pr=true" >> "${GITHUB_OUTPUT}"
               exit 0
             fi
-            echo "::error::secrets.QODANA_TOKEN is required to run jetbrains/qodana-go on main and same-repository pull requests. Configure QODANA_TOKEN in repository Actions secrets from Qodana Cloud."
+            echo "::error::secrets.QODANA_TOKEN is required to run Qodana for Go (qodana-go) on main and same-repository pull requests. Configure QODANA_TOKEN in repository Actions secrets from Qodana Cloud."
             exit 1
           fi
 
@@ -517,11 +517,24 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      - name: Set up Go from go.work
+        id: go
+        if: steps.preflight.outputs.run_scan == 'true'
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.work
+          cache: true
+          cache-dependency-path: |
+            go.work
+            go.work.sum
+            **/go.mod
+            **/go.sum
+
       - name: Run JetBrains Qodana Go static analysis (qodana.yaml)
         if: steps.preflight.outputs.run_scan == 'true'
         uses: JetBrains/qodana-action@ebc36052f1e11cb3d0c02c2de950d70d538d9e30 # v2026.3.2
         with:
-          args: --fail-threshold 0 --print-problems
+          args: --linter qodana-go --within-docker=false --fail-threshold 0 --print-problems
           pr-mode: false
           post-pr-comment: false
           use-annotations: true
@@ -530,11 +543,12 @@ jobs:
           results-dir: ${{ runner.temp }}/qodana/results
           cache-dir: ${{ runner.temp }}/qodana/caches
           use-caches: true
-          primary-cache-key: qodana-2026.3-${{ runner.os }}-${{ runner.arch }}-${{ github.ref }}-${{ hashFiles('qodana.yaml', 'go.work', 'go.work.sum', '**/go.mod', '**/go.sum') }}
-          additional-cache-key: qodana-2026.3-${{ runner.os }}-${{ runner.arch }}-
+          primary-cache-key: qodana-2026.3-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ github.ref }}-${{ hashFiles('qodana.yaml', 'go.work', 'go.work.sum', '**/go.mod', '**/go.sum') }}
+          additional-cache-key: qodana-2026.3-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-
           cache-default-branch-only: true
         env:
           QODANA_TOKEN: ${{ secrets.QODANA_TOKEN }}
+          GOROOT: ${{ steps.go.outputs.GOROOT }}
 
       - name: Check Qodana SARIF report availability
         id: sarif

@@ -447,7 +447,7 @@ doc: ## Render Go package documentation & examples via 'go doc' (or MODULE= / SE
 	done
 
 .PHONY: qodana
-qodana: ## Run JetBrains Qodana Go static analysis using qodana.yaml (or MODULE= / SERVICE=)
+qodana: require-linux-host ## Run JetBrains Qodana Go static analysis using qodana.yaml (or MODULE= / SERVICE=)
 	@if [ -z "$(TARGET_MODULES)" ]; then \
 		echo "No Go modules found under libs/ or services/."; \
 		exit 0; \
@@ -457,12 +457,13 @@ qodana: ## Run JetBrains Qodana Go static analysis using qodana.yaml (or MODULE=
 		exit 1; \
 	fi; \
 	command -v $(QODANA) >/dev/null 2>&1 || { echo "Error: $(QODANA) CLI is not installed (see https://www.jetbrains.com/help/qodana/qodana-cli.html)." >&2; exit 1; }; \
+	goroot="$$($(GO) env GOROOT)"; \
 	if [ -n "$(SCOPE_MODULE)" ]; then \
 		echo "==> [qodana] $(SCOPE_MODULE)"; \
-		$(QODANA) scan --only-directory "$(SCOPE_MODULE)" --fail-threshold 0 --print-problems $(QODANA_FLAGS); \
+		GOROOT="$$goroot" $(QODANA) scan --only-directory "$(SCOPE_MODULE)" --fail-threshold 0 --print-problems $(QODANA_FLAGS); \
 	else \
 		echo "==> [qodana] workspace"; \
-		$(QODANA) scan --fail-threshold 0 --print-problems $(QODANA_FLAGS); \
+		GOROOT="$$goroot" $(QODANA) scan --fail-threshold 0 --print-problems $(QODANA_FLAGS); \
 	fi
 
 .PHONY: vuln
