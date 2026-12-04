@@ -146,7 +146,7 @@ func (c WebSocketConfig) Validate() error {
 	}
 	for _, origin := range c.AllowedOrigins {
 		trimmed := strings.TrimSpace(origin)
-		if trimmed == "*" || strings.Contains(trimmed, "*") {
+		if strings.Contains(trimmed, "*") {
 			// Wildcard origins are validated strictly in ValidateForEnvironment;
 			// allow syntax pass here only when exact "*" is checked in cloud.
 			continue

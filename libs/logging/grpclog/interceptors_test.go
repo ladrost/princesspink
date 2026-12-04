@@ -4,7 +4,6 @@ package grpclog_test
 
 import (
 	"context"
-	"log/slog"
 	"testing"
 
 	"go.opentelemetry.io/otel/trace"
@@ -281,7 +280,4 @@ func TestInjectOutgoingMetadataRoundTripAndPreserveExistingSpan(t *testing.T) {
 	}); callErr != nil {
 		t.Fatalf("nilStream returned error: %v", callErr)
 	}
-
-	// Ensure unused slog import isn't needed while confirming slog.Level types stay aligned.
-	_ = slog.LevelInfo
 }

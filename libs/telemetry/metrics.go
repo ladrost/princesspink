@@ -26,20 +26,39 @@ const (
 	maxLowCardinalityTokenLen = 64
 )
 
-// Standard bounded label keys used across PrincessPink's low-cardinality
-// Prometheus metrics (ADR-0004, ADR-0018, ADR-0022).
 const (
-	LabelRole          = "role"
-	LabelTier          = "tier"
-	LabelWakePath      = "wake_path"
-	LabelDirection     = "direction"
-	LabelTrigger       = "trigger"
-	LabelWSClass       = "ws_class"
-	LabelReason        = "reason"
-	LabelCode          = "code"
+	// LabelRole is the bounded metric label key for the authenticated platform role.
+	LabelRole = "role"
+
+	// LabelTier is the bounded metric label key for the Eco Modus service tier.
+	LabelTier = "tier"
+
+	// LabelWakePath is the bounded metric label key for the Eco Modus wake path.
+	LabelWakePath = "wake_path"
+
+	// LabelDirection is the bounded metric label key for scale or traffic direction.
+	LabelDirection = "direction"
+
+	// LabelTrigger is the bounded metric label key for the event that triggered a transition.
+	LabelTrigger = "trigger"
+
+	// LabelWSClass is the bounded metric label key for the ADR-0022 WebSocket classification.
+	LabelWSClass = "ws_class"
+
+	// LabelReason is the bounded metric label key for a bounded rejection or transition reason.
+	LabelReason = "reason"
+
+	// LabelCode is the bounded metric label key for a protocol or WebSocket close code.
+	LabelCode = "code"
+
+	// LabelTargetService is the bounded metric label key for a downstream microservice name.
 	LabelTargetService = "target_service"
-	LabelGRPCCode      = "grpc_code"
-	LabelDegraded      = "degraded"
+
+	// LabelGRPCCode is the bounded metric label key for the gRPC status code.
+	LabelGRPCCode = "grpc_code"
+
+	// LabelDegraded is the bounded metric label key indicating degraded fan-out behavior.
+	LabelDegraded = "degraded"
 )
 
 // forbiddenLabelSet lists canonical normalized label keys prohibited on
@@ -187,7 +206,7 @@ func validateSnakeSegment(field, s string) error {
 		return fmt.Errorf("%w: %s %q must not end with an underscore", ErrInvalidMetricName, field, s)
 	}
 	prevUnderscore := false
-	for i := 0; i < len(s); i++ {
+	for i := range len(s) {
 		ch := s[i]
 		isLower := ch >= 'a' && ch <= 'z'
 		isDigit := ch >= '0' && ch <= '9'

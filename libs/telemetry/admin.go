@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"os"
@@ -237,9 +238,7 @@ func (p *ProbeRegistry) CheckReadiness(ctx context.Context) (bool, string, map[s
 
 	p.mu.RLock()
 	snapshot := make(map[string]CheckFunc, len(p.checks))
-	for name, fn := range p.checks {
-		snapshot[name] = fn
-	}
+	maps.Copy(snapshot, p.checks)
 	p.mu.RUnlock()
 
 	if len(snapshot) == 0 {

@@ -53,10 +53,12 @@ type headerCarrier struct {
 	header nats.Header
 }
 
+// Get implements [propagation.TextMapCarrier] using case-insensitive header lookup.
 func (c headerCarrier) Get(key string) string {
 	return lookupHeader(c.header, key)
 }
 
+// Set implements [propagation.TextMapCarrier] by storing value under key when the header map is non-nil.
 func (c headerCarrier) Set(key, value string) {
 	if c.header == nil {
 		return
@@ -64,6 +66,7 @@ func (c headerCarrier) Set(key, value string) {
 	c.header.Set(key, value)
 }
 
+// Keys implements [propagation.TextMapCarrier] by listing all keys present in the header map.
 func (c headerCarrier) Keys() []string {
 	keys := make([]string, 0, len(c.header))
 	for k := range c.header {

@@ -6,9 +6,11 @@
 #     shared libs/**, go.work, Makefile, .golangci.yml, qodana.yaml, or
 #     .github/workflows/** -> full-workspace parallel fan-out across all modules).
 #   - Layered Go quality gates (fmt-check, vet, doc, lint, test-race, build, vuln),
-#     Protobuf contract gates (proto-lint, proto-breaking against main, proto-gen-check),
-#     deterministic simulation cohort tests (test-sim), and Linux Docker/Testcontainers
-#     integration tests (test-integration with postgres:18-alpine & NATS JetStream).
+#     JetBrains Qodana Go static analysis (qodana.yaml, failThreshold: 0) with scoped
+#     SARIF Code Scanning upload, Protobuf contract gates (proto-lint, proto-breaking
+#     against main, proto-gen-check), deterministic simulation cohort tests (test-sim),
+#     and Linux Docker/Testcontainers integration tests (test-integration with
+#     postgres:18-alpine & NATS JetStream).
 
 name: CI
 
@@ -469,11 +471,98 @@ jobs:
       - name: Run Linux Testcontainers integration tests
         run: make test-integration "${SCOPE_ARG}"
 
+  qodana:
+    name: Qodana Go
+    needs:
+      - changes
+    if: needs.changes.outputs.has_modules == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - name: Evaluate Qodana token & fork PR policy
+        id: preflight
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          BASE_REPO: ${{ github.repository }}
+          HAS_QODANA_TOKEN: ${{ secrets.QODANA_TOKEN != '' }}
+        run: |
+          set -euo pipefail
+          is_fork_pr="false"
+          if [ "${EVENT_NAME}" = "pull_request" ] && [ "${PR_HEAD_REPO}" != "${BASE_REPO}" ]; then
+            is_fork_pr="true"
+          fi
+
+          if [ "${HAS_QODANA_TOKEN}" != "true" ]; then
+            if [ "${is_fork_pr}" = "true" ]; then
+              echo "::notice::Skipping Qodana Go scan and SARIF upload on fork pull request because secrets.QODANA_TOKEN and security-events: write are unavailable to untrusted fork workflows."
+              echo "run_scan=false" >> "${GITHUB_OUTPUT}"
+              echo "is_fork_pr=true" >> "${GITHUB_OUTPUT}"
+              exit 0
+            fi
+            echo "::error::secrets.QODANA_TOKEN is required to run jetbrains/qodana-go on main and same-repository pull requests. Configure QODANA_TOKEN in repository Actions secrets from Qodana Cloud."
+            exit 1
+          fi
+
+          echo "run_scan=true" >> "${GITHUB_OUTPUT}"
+          echo "is_fork_pr=${is_fork_pr}" >> "${GITHUB_OUTPUT}"
+
+      - name: Checkout repository
+        if: steps.preflight.outputs.run_scan == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Run JetBrains Qodana Go static analysis (qodana.yaml)
+        if: steps.preflight.outputs.run_scan == 'true'
+        uses: JetBrains/qodana-action@ebc36052f1e11cb3d0c02c2de950d70d538d9e30 # v2026.3.2
+        with:
+          args: --fail-threshold 0 --print-problems
+          pr-mode: false
+          post-pr-comment: false
+          use-annotations: true
+          push-fixes: none
+          upload-result: false
+          results-dir: ${{ runner.temp }}/qodana/results
+          cache-dir: ${{ runner.temp }}/qodana/caches
+          use-caches: true
+          primary-cache-key: qodana-2026.3-${{ runner.os }}-${{ runner.arch }}-${{ github.ref }}-${{ hashFiles('qodana.yaml', 'go.work', 'go.work.sum', '**/go.mod', '**/go.sum') }}
+          additional-cache-key: qodana-2026.3-${{ runner.os }}-${{ runner.arch }}-
+          cache-default-branch-only: true
+        env:
+          QODANA_TOKEN: ${{ secrets.QODANA_TOKEN }}
+
+      - name: Check Qodana SARIF report availability
+        id: sarif
+        if: always() && steps.preflight.outputs.run_scan == 'true' && steps.preflight.outputs.is_fork_pr != 'true'
+        run: |
+          set -euo pipefail
+          sarif_path="${RUNNER_TEMP}/qodana/results/qodana.sarif.json"
+          if [ -s "${sarif_path}" ]; then
+            echo "exists=true" >> "${GITHUB_OUTPUT}"
+            echo "path=${sarif_path}" >> "${GITHUB_OUTPUT}"
+          else
+            echo "::warning::Qodana did not produce a non-empty SARIF report at ${sarif_path}; skipping Code Scanning upload."
+            echo "exists=false" >> "${GITHUB_OUTPUT}"
+          fi
+
+      - name: Upload Qodana SARIF report to GitHub Code Scanning
+        if: always() && steps.sarif.outputs.exists == 'true'
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          sarif_file: ${{ steps.sarif.outputs.path }}
+          category: qodana-go
+
   ci:
     name: CI
     needs:
       - changes
       - go-check
+      - qodana
       - proto
       - test-sim
       - test-integration
@@ -485,6 +574,7 @@ jobs:
         env:
           CHANGES_RESULT: ${{ needs.changes.result }}
           GO_CHECK_RESULT: ${{ needs.go-check.result }}
+          QODANA_RESULT: ${{ needs.qodana.result }}
           PROTO_RESULT: ${{ needs.proto.result }}
           TEST_SIM_RESULT: ${{ needs.test-sim.result }}
           TEST_INTEGRATION_RESULT: ${{ needs.test-integration.result }}
@@ -517,6 +607,7 @@ jobs:
           }
 
           check_gate "go-check" "${HAS_MODULES}" "${GO_CHECK_RESULT}"
+          check_gate "qodana" "${HAS_MODULES}" "${QODANA_RESULT}"
           check_gate "proto" "${RUN_PROTO}" "${PROTO_RESULT}"
           check_gate "test-sim" "${HAS_SIM_MODULES}" "${TEST_SIM_RESULT}"
           check_gate "test-integration" "${HAS_INTEGRATION_MODULES}" "${TEST_INTEGRATION_RESULT}"

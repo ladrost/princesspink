@@ -92,6 +92,7 @@ func defaultConfig(opts ...Option) interceptorConfig {
 // injection without importing libs/telemetry.
 type metadataCarrier metadata.MD
 
+// Get implements [propagation.TextMapCarrier] by returning the first metadata value for key.
 func (c metadataCarrier) Get(key string) string {
 	vals := metadata.MD(c).Get(key)
 	if len(vals) == 0 {
@@ -100,10 +101,12 @@ func (c metadataCarrier) Get(key string) string {
 	return vals[0]
 }
 
+// Set implements [propagation.TextMapCarrier] by writing value under the lowercase metadata key.
 func (c metadataCarrier) Set(key, value string) {
 	metadata.MD(c).Set(strings.ToLower(key), value)
 }
 
+// Keys implements [propagation.TextMapCarrier] by listing all keys present in the metadata map.
 func (c metadataCarrier) Keys() []string {
 	keys := make([]string, 0, len(c))
 	for k := range c {
@@ -279,6 +282,7 @@ type wrappedServerStream struct {
 	ctx context.Context
 }
 
+// Context implements [grpc.ServerStream] by returning the interceptor-enriched context.
 func (w *wrappedServerStream) Context() context.Context {
 	return w.ctx
 }

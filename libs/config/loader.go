@@ -289,8 +289,7 @@ func shouldRecurseStruct(t reflect.Type) bool {
 }
 
 func structHasAnyEnv(opts loadOptions, rt reflect.Type, prefix string) bool {
-	for i := range rt.NumField() {
-		sf := rt.Field(i)
+	for sf := range rt.Fields() {
 		if !isTraversableField(sf) {
 			continue
 		}
@@ -410,7 +409,7 @@ func assignFieldValue(fv reflect.Value, rawVal, envName, sep string) error {
 	}
 
 	if fv.CanAddr() {
-		if unmarshaler, ok := fv.Addr().Interface().(encoding.TextUnmarshaler); ok {
+		if unmarshaler, ok := reflect.TypeAssert[encoding.TextUnmarshaler](fv.Addr()); ok {
 			if err := unmarshaler.UnmarshalText([]byte(rawVal)); err != nil {
 				return fmt.Errorf("%w: %s: %w", ErrInvalidValue, envName, err)
 			}
@@ -507,13 +506,13 @@ func detectEnvironment(opts loadOptions, rv reflect.Value) (Environment, error) 
 func findEnvironmentInStruct(rv reflect.Value) (Environment, bool) {
 	rt := rv.Type()
 	if rt == serviceInfoType {
-		if info, ok := rv.Interface().(ServiceInfo); ok && info.Environment != "" {
+		if info, ok := reflect.TypeAssert[ServiceInfo](rv); ok && info.Environment != "" {
 			return info.Environment, true
 		}
 		return "", false
 	}
 	if rt == environmentType {
-		if env, ok := rv.Interface().(Environment); ok && env != "" {
+		if env, ok := reflect.TypeAssert[Environment](rv); ok && env != "" {
 			return env, true
 		}
 		return "", false
@@ -596,8 +595,7 @@ func isPromotedMethod(structType reflect.Type, methodName string) bool {
 	}
 
 	hasAnonymousProvider := false
-	for i := range structType.NumField() {
-		sf := structType.Field(i)
+	for sf := range structType.Fields() {
 		if !sf.Anonymous {
 			continue
 		}

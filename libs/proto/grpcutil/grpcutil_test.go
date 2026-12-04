@@ -637,7 +637,9 @@ func TestCloudMTLSEnforcementRejectsInsecureConfigsAndCredentials(t *testing.T) 
 					tc.opts...,
 				)
 				if err == nil {
-					_ = conn.Close() //nolint:errcheck // Only reached on test failure path.
+					if closeErr := conn.Close(); closeErr != nil {
+						t.Errorf("conn.Close() error: %v", closeErr)
+					}
 					t.Fatalf("NewClient(%s, %s) succeeded, want ErrInsecureCloudConfig", env, tc.name)
 				}
 				if !errors.Is(err, grpcutil.ErrInsecureCloudConfig) {
@@ -1621,17 +1623,18 @@ func TestConfigValidationAndStandaloneHelpers(t *testing.T) {
 	}
 
 	// Nil contexts and blank/invalid values are handled safely without panicking.
-	if _, okCorr := grpcutil.CorrelationIDFromContext(nil); okCorr { //nolint:staticcheck // Deliberately verifying nil-context resilience.
+	var nilCtx context.Context
+	if _, okCorr := grpcutil.CorrelationIDFromContext(nilCtx); okCorr {
 		t.Error("expected CorrelationIDFromContext(nil) == false")
 	}
-	if _, okVer := grpcutil.ServiceVersionFromContext(nil); okVer { //nolint:staticcheck // Deliberately verifying nil-context resilience.
+	if _, okVer := grpcutil.ServiceVersionFromContext(nilCtx); okVer {
 		t.Error("expected ServiceVersionFromContext(nil) == false")
 	}
 	blankVerCtx := grpcutil.WithServiceVersion(t.Context(), "   ")
 	if _, okVer := grpcutil.ServiceVersionFromContext(blankVerCtx); okVer {
 		t.Error("expected blank WithServiceVersion to be ignored")
 	}
-	nilOutCtx := grpcutil.InjectOutgoingMetadata(nil, "0.1.0") //nolint:staticcheck // Deliberately verifying nil-context resilience.
+	nilOutCtx := grpcutil.InjectOutgoingMetadata(nilCtx, "0.1.0")
 	if md, hasMD := metadata.FromOutgoingContext(nilOutCtx); !hasMD || len(md.Get(grpcutil.MetadataCorrelationID)) == 0 {
 		t.Errorf("expected InjectOutgoingMetadata(nil) to attach correlation_id, got %v", md)
 	}

@@ -94,6 +94,7 @@ func (s *deadlineClientStream) release() {
 	s.cancelOnce.Do(s.cancel)
 }
 
+// RecvMsg implements [grpc.ClientStream] and releases the derived deadline timer on stream error.
 func (s *deadlineClientStream) RecvMsg(m any) error {
 	err := s.ClientStream.RecvMsg(m)
 	if err != nil {
@@ -102,6 +103,7 @@ func (s *deadlineClientStream) RecvMsg(m any) error {
 	return err
 }
 
+// SendMsg implements [grpc.ClientStream] and releases the derived deadline timer on stream error.
 func (s *deadlineClientStream) SendMsg(m any) error {
 	err := s.ClientStream.SendMsg(m)
 	if err != nil {
