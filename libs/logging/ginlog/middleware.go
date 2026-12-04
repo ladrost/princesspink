@@ -138,7 +138,7 @@ func Middleware(logger *slog.Logger, opts ...Option) gin.HandlerFunc {
 		status := c.Writer.Status()
 		route := c.FullPath()
 		rawPath := ""
-		if c.Request != nil && c.Request.URL != nil {
+		if c.Request.URL != nil {
 			rawPath = c.Request.URL.Path
 		}
 

@@ -212,7 +212,7 @@ func (u UUID) String() string {
 
 // Bytes returns a copy of the 16-byte big-endian RFC 9562 representation.
 func (u UUID) Bytes() [16]byte {
-	return [16]byte(u.raw)
+	return u.raw
 }
 
 // IsNil reports whether u is the all-zero [Nil] UUID.

@@ -190,7 +190,7 @@ func TestMetricBuilderRolePresenceEcoWebSocketAndPrometheusOutput(t *testing.T) 
 	if err != nil {
 		t.Fatalf("NewRolePresenceMetrics: %v", err)
 	}
-	if setErr := roleMetrics.SetActiveSessions(ctx, telemetry.Role("UNKNOWN"), 1); !errors.Is(setErr, telemetry.ErrInvalidLabelValue) {
+	if setErr := roleMetrics.SetActiveSessions(ctx, "UNKNOWN", 1); !errors.Is(setErr, telemetry.ErrInvalidLabelValue) {
 		t.Fatalf("SetActiveSessions(UNKNOWN) err = %v, want ErrInvalidLabelValue", setErr)
 	}
 	if setErr := roleMetrics.SetActiveSessions(ctx, telemetry.RoleScientist, -1); !errors.Is(setErr, telemetry.ErrInvalidLabelValue) {
@@ -223,7 +223,7 @@ func TestMetricBuilderRolePresenceEcoWebSocketAndPrometheusOutput(t *testing.T) 
 	if invalidState := telemetry.EcoTierState(99); invalidState.IsValid() {
 		t.Fatalf("EcoTierState(99).IsValid() = true, want false")
 	}
-	if setErr := ecoMetrics.SetTierState(ctx, telemetry.EcoTierStatistics, telemetry.EcoTierState(-1)); !errors.Is(setErr, telemetry.ErrInvalidLabelValue) {
+	if setErr := ecoMetrics.SetTierState(ctx, telemetry.EcoTierStatistics, -1); !errors.Is(setErr, telemetry.ErrInvalidLabelValue) {
 		t.Fatalf("SetTierState(-1) err = %v, want ErrInvalidLabelValue", setErr)
 	}
 	if obsErr := ecoMetrics.ObserveWakeDuration(ctx, telemetry.EcoTierStatistics, telemetry.EcoWakePathWarmNode, 3500*time.Millisecond); obsErr != nil {
@@ -238,7 +238,7 @@ func TestMetricBuilderRolePresenceEcoWebSocketAndPrometheusOutput(t *testing.T) 
 	if setErr := ecoMetrics.SetActiveRunningGroups(ctx, 2); setErr != nil {
 		t.Fatalf("SetActiveRunningGroups: %v", setErr)
 	}
-	if setErr := ecoMetrics.SetTierState(ctx, telemetry.EcoTier("bogus"), telemetry.EcoTierStateReady); !errors.Is(setErr, telemetry.ErrInvalidLabelValue) {
+	if setErr := ecoMetrics.SetTierState(ctx, "bogus", telemetry.EcoTierStateReady); !errors.Is(setErr, telemetry.ErrInvalidLabelValue) {
 		t.Fatalf("SetTierState(bogus) err = %v, want ErrInvalidLabelValue", setErr)
 	}
 
@@ -247,7 +247,7 @@ func TestMetricBuilderRolePresenceEcoWebSocketAndPrometheusOutput(t *testing.T) 
 	if err != nil {
 		t.Fatalf("NewWebSocketMetrics(chat): %v", err)
 	}
-	if wsErr := wsMetrics.ConnectionOpened(ctx, config.WebSocketClass("invalid")); !errors.Is(wsErr, telemetry.ErrInvalidLabelValue) {
+	if wsErr := wsMetrics.ConnectionOpened(ctx, "invalid"); !errors.Is(wsErr, telemetry.ErrInvalidLabelValue) {
 		t.Fatalf("ConnectionOpened(invalid) err = %v, want ErrInvalidLabelValue", wsErr)
 	}
 	if wsErr := wsMetrics.ConnectionOpened(ctx, config.WebSocketClassUserFacing); wsErr != nil {

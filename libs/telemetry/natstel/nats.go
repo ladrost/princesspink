@@ -102,7 +102,7 @@ func NewCarrier(header nats.Header) telemetry.NATSHeaderCarrier {
 // the populated [nats.Header]. If header is nil, a new header map is allocated.
 func Inject(ctx context.Context, header nats.Header, opts ...Option) nats.Header {
 	cfg := resolveConfig(opts...)
-	return nats.Header(telemetry.InjectNATSHeaders(ctx, header, cfg.propagator))
+	return telemetry.InjectNATSHeaders(ctx, header, cfg.propagator)
 }
 
 // Extract reads W3C Trace Context and Baggage from header into a derived

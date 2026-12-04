@@ -143,13 +143,12 @@ func extractContextAttrs(ctx context.Context) []slog.Attr {
 
 	// Use trace.SpanFromContext directly from go.opentelemetry.io/otel/trace so
 	// libs/logging never imports libs/telemetry and stays cycle-free.
-	if sc := trace.SpanFromContext(ctx).SpanContext(); sc.IsValid() || sc.HasTraceID() || sc.HasSpanID() {
-		if sc.HasTraceID() {
-			attrs = append(attrs, slog.String(FieldTraceID, sc.TraceID().String()))
-		}
-		if sc.HasSpanID() {
-			attrs = append(attrs, slog.String(FieldSpanID, sc.SpanID().String()))
-		}
+	sc := trace.SpanFromContext(ctx).SpanContext()
+	if sc.HasTraceID() {
+		attrs = append(attrs, slog.String(FieldTraceID, sc.TraceID().String()))
+	}
+	if sc.HasSpanID() {
+		attrs = append(attrs, slog.String(FieldSpanID, sc.SpanID().String()))
 	}
 
 	if id, ok := CorrelationIDFromContext(ctx); ok {

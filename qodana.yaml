@@ -3,7 +3,15 @@
 # Docs: https://www.jetbrains.com/help/qodana/configuration-reference.html
 version: "1.0"
 
-linter: jetbrains/qodana-go:latest
+# Run Qodana for Go in native mode so analysis uses the Go 1.27+ toolchain
+# declared in go.work (installed via actions/setup-go in CI and natively on
+# Linux developer hosts per ADR-0023) instead of an older Go SDK bundled in
+# the Docker container image.
+linter: qodana-go
+withinDocker: false
+
+# Pre-fetch Go multi-module workspace dependencies (go.work) before indexing.
+bootstrap: go mod download
 
 failThreshold: 0
 
@@ -17,6 +25,43 @@ profile:
       enabled: true
     - inspection: GoCommentLeadingSpace
       enabled: true
+    # Weekly Go module updates are governed by .github/dependabot.yml and
+    # reachable CVEs are gated by govulncheck (make vuln); failThreshold: 0
+    # must not break CI on non-security upstream releases.
+    - inspection: VgoDependencyUpdateAvailable
+      enabled: false
+    # Shared platform libraries under libs/ intentionally export public APIs
+    # consumed by services/ and future phases; keep unused-export checks active
+    # on services/ while golangci-lint's `unused` enforces dead-code removal on
+    # unexported symbols across libs/.
+    - inspection: GoUnusedExportedFunction
+      ignore:
+        - "libs/**"
+    - inspection: GoUnusedExportedType
+      ignore:
+        - "libs/**"
+    - inspection: GoUnusedConst
+      ignore:
+        - "libs/**"
+    - inspection: GoUnusedGlobalVariable
+      ignore:
+        - "libs/**"
+    - inspection: GoUnnecessarilyExportedIdentifiers
+      ignore:
+        - "libs/**"
+    # Idiomatic Go value types (like stdlib time.Time / netip.Addr) must define
+    # value receivers for String/LogValue/Value/Marshal* and pointer receivers
+    # for Scan/Unmarshal*.
+    - inspection: GoMixedReceiverTypes
+      ignore:
+        - "libs/uuid/uuid.go"
+        - "libs/uuid/domain.go"
+        - "libs/config/secret.go"
+        - "libs/config/environment.go"
+        - "libs/config/blocks.go"
+        - "libs/config/transport.go"
+    # Keep ALL-group exclusions last so they override every enabled inspection
+    # (including the compulsory ADR-0014 doc inspections above).
     - group: ALL
       ignore:
         - "libs/proto/gen"

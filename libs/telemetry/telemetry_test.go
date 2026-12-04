@@ -4,19 +4,10 @@ package telemetry_test
 
 import (
 	"context"
-	"crypto/ecdsa"
-	"crypto/elliptic"
-	"crypto/rand"
-	"crypto/x509"
-	"crypto/x509/pkix"
-	"encoding/pem"
 	"errors"
 	"math"
-	"math/big"
-	"net"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -29,131 +20,9 @@ import (
 	"go.opentelemetry.io/otel/trace"
 
 	"github.com/ladrost/princesspink/libs/config"
+	"github.com/ladrost/princesspink/libs/config/configtest"
 	"github.com/ladrost/princesspink/libs/telemetry"
 )
-
-type testPKI struct {
-	caCertFile     string
-	serverCertFile string
-	serverKeyFile  string
-	clientCertFile string
-	clientKeyFile  string
-	otherCAFile    string
-	otherCertFile  string
-	otherKeyFile   string
-}
-
-func generateTestPKI(t *testing.T) testPKI {
-	t.Helper()
-
-	dir := t.TempDir()
-
-	caCert, caKey, caPEM := createTestCA(t, "PrincessPink Test CA")
-	otherCACert, otherCAKey, otherCAPEM := createTestCA(t, "Untrusted Test CA")
-
-	serverCertPEM, serverKeyPEM := createSignedCert(t, caCert, caKey, "localhost", []string{"localhost"}, []net.IP{net.ParseIP("127.0.0.1")}, x509.ExtKeyUsageServerAuth)
-	clientCertPEM, clientKeyPEM := createSignedCert(t, caCert, caKey, "telemetry-client", nil, nil, x509.ExtKeyUsageClientAuth)
-	otherCertPEM, otherKeyPEM := createSignedCert(t, otherCACert, otherCAKey, "untrusted-client", nil, nil, x509.ExtKeyUsageClientAuth)
-
-	writeFile := func(name string, data []byte) string {
-		t.Helper()
-		path := filepath.Join(dir, name)
-		if err := os.WriteFile(path, data, 0o600); err != nil {
-			t.Fatalf("write %s: %v", name, err)
-		}
-		return path
-	}
-
-	return testPKI{
-		caCertFile:     writeFile("ca.crt", caPEM),
-		serverCertFile: writeFile("server.crt", serverCertPEM),
-		serverKeyFile:  writeFile("server.key", serverKeyPEM),
-		clientCertFile: writeFile("client.crt", clientCertPEM),
-		clientKeyFile:  writeFile("client.key", clientKeyPEM),
-		otherCAFile:    writeFile("other-ca.crt", otherCAPEM),
-		otherCertFile:  writeFile("other-client.crt", otherCertPEM),
-		otherKeyFile:   writeFile("other-client.key", otherKeyPEM),
-	}
-}
-
-func createTestCA(t *testing.T, commonName string) (*x509.Certificate, *ecdsa.PrivateKey, []byte) {
-	t.Helper()
-
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		t.Fatalf("generate CA key: %v", err)
-	}
-	serial, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 62))
-	if err != nil {
-		t.Fatalf("generate CA serial: %v", err)
-	}
-
-	tmpl := &x509.Certificate{
-		SerialNumber:          serial,
-		Subject:               pkix.Name{CommonName: commonName},
-		NotBefore:             time.Now().Add(-time.Hour),
-		NotAfter:              time.Now().Add(24 * time.Hour),
-		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageCRLSign,
-		BasicConstraintsValid: true,
-		IsCA:                  true,
-	}
-
-	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
-	if err != nil {
-		t.Fatalf("create CA cert: %v", err)
-	}
-	cert, err := x509.ParseCertificate(der)
-	if err != nil {
-		t.Fatalf("parse CA cert: %v", err)
-	}
-	certPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
-	return cert, key, certPEM
-}
-
-func createSignedCert(
-	t *testing.T,
-	caCert *x509.Certificate,
-	caKey *ecdsa.PrivateKey,
-	commonName string,
-	dnsNames []string,
-	ips []net.IP,
-	extUsage x509.ExtKeyUsage,
-) ([]byte, []byte) {
-	t.Helper()
-
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		t.Fatalf("generate leaf key: %v", err)
-	}
-	serial, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 62))
-	if err != nil {
-		t.Fatalf("generate leaf serial: %v", err)
-	}
-
-	tmpl := &x509.Certificate{
-		SerialNumber: serial,
-		Subject:      pkix.Name{CommonName: commonName},
-		NotBefore:    time.Now().Add(-time.Hour),
-		NotAfter:     time.Now().Add(24 * time.Hour),
-		KeyUsage:     x509.KeyUsageDigitalSignature,
-		ExtKeyUsage:  []x509.ExtKeyUsage{extUsage},
-		DNSNames:     dnsNames,
-		IPAddresses:  ips,
-	}
-
-	der, err := x509.CreateCertificate(rand.Reader, tmpl, caCert, &key.PublicKey, caKey)
-	if err != nil {
-		t.Fatalf("create leaf cert: %v", err)
-	}
-	keyDER, err := x509.MarshalECPrivateKey(key)
-	if err != nil {
-		t.Fatalf("marshal leaf key: %v", err)
-	}
-
-	certPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
-	keyPEM := pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER})
-	return certPEM, keyPEM
-}
 
 func resourceAttrMap(attrs []attribute.KeyValue) map[string]string {
 	out := make(map[string]string, len(attrs))
@@ -381,7 +250,7 @@ func TestShutdownEnforcesBoundedTimeout(t *testing.T) {
 }
 
 func TestInitCloudFailFastRejectsInsecureOTLPAndMetrics(t *testing.T) {
-	pki := generateTestPKI(t)
+	pki := configtest.NewTestPKI(t, "telemetry-client")
 
 	validCloudTelemetry := func() config.TelemetryConfig {
 		return config.TelemetryConfig{
@@ -390,9 +259,9 @@ func TestInitCloudFailFastRejectsInsecureOTLPAndMetrics(t *testing.T) {
 			OTLPTLSEnabled:            true,
 			OTLPMTLSEnabled:           true,
 			OTLPTLSMinVersion:         "1.3",
-			OTLPTLSCertFile:           pki.clientCertFile,
-			OTLPTLSKeyFile:            pki.clientKeyFile,
-			OTLPTLSCAFile:             pki.caCertFile,
+			OTLPTLSCertFile:           pki.ClientCertFile,
+			OTLPTLSKeyFile:            pki.ClientKeyFile,
+			OTLPTLSCAFile:             pki.CACertFile,
 			OTLPTLSInsecureSkipVerify: false,
 			TraceSampleRatio:          0.25,
 			MetricsEnabled:            true,
@@ -509,7 +378,7 @@ func TestInitCloudFailFastRejectsInsecureOTLPAndMetrics(t *testing.T) {
 }
 
 func TestInitCloudValidMTLSOTLPAndLocalInsecureOTLP(t *testing.T) {
-	pki := generateTestPKI(t)
+	pki := configtest.NewTestPKI(t, "telemetry-client")
 	ctx := context.Background()
 
 	for _, endpoint := range []string{
@@ -531,9 +400,9 @@ func TestInitCloudValidMTLSOTLPAndLocalInsecureOTLP(t *testing.T) {
 						OTLPTLSEnabled:    true,
 						OTLPMTLSEnabled:   true,
 						OTLPTLSMinVersion: "1.3",
-						OTLPTLSCertFile:   pki.clientCertFile,
-						OTLPTLSKeyFile:    pki.clientKeyFile,
-						OTLPTLSCAFile:     pki.caCertFile,
+						OTLPTLSCertFile:   pki.ClientCertFile,
+						OTLPTLSKeyFile:    pki.ClientKeyFile,
+						OTLPTLSCAFile:     pki.CACertFile,
 						TraceSampleRatio:  0.2,
 						MetricsEnabled:    true,
 						MetricsTLSEnabled: true,
@@ -604,8 +473,8 @@ func TestInitCloudValidMTLSOTLPAndLocalInsecureOTLP(t *testing.T) {
 					OTLPMTLSEnabled:   true,
 					OTLPTLSMinVersion: "1.3",
 					OTLPTLSCertFile:   filepath.Join(t.TempDir(), "missing.crt"),
-					OTLPTLSKeyFile:    pki.clientKeyFile,
-					OTLPTLSCAFile:     pki.caCertFile,
+					OTLPTLSKeyFile:    pki.ClientKeyFile,
+					OTLPTLSCAFile:     pki.CACertFile,
 					TraceSampleRatio:  1.0,
 					MetricsEnabled:    true,
 					MetricsTLSEnabled: true,
@@ -628,7 +497,7 @@ func TestInitRejectsInvalidConfigAndOptions(t *testing.T) {
 		telemetry.Config{
 			Service: config.ServiceInfo{
 				Name:        "",
-				Environment: config.Environment("invalid"),
+				Environment: "invalid",
 			},
 			Telemetry: config.TelemetryConfig{
 				OTLPEndpoint:      "ftp://collector:4317",

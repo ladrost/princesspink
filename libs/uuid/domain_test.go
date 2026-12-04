@@ -41,142 +41,75 @@ type domainIDSpec struct {
 	checkNilPtrOp func(t *testing.T)
 }
 
+type domainIDValue[T any] interface {
+	comparable
+	UUID() uuid.UUID
+	IsNil() bool
+	IsZero() bool
+	Validate() error
+	Bytes() [16]byte
+	PgUUID() pgtype.UUID
+	SQLiteText() (string, error)
+	SQLiteBlob() ([]byte, error)
+	Compare(T) int
+}
+
+type domainIDPointer[T any] interface {
+	*T
+	sql.Scanner
+	pgtype.UUIDScanner
+	encoding.TextUnmarshaler
+	json.Unmarshaler
+	encoding.BinaryUnmarshaler
+}
+
+func makeDomainSpec[T domainIDValue[T], P domainIDPointer[T]](
+	name string,
+	newID func() (T, error),
+	parse func(string) (T, error),
+	mustParse func(string) T,
+	fromUUID func(uuid.UUID) (T, error),
+	fromBytes func([]byte) (T, error),
+	fromPgUUID func(pgtype.UUID) (T, error),
+) domainIDSpec {
+	return domainIDSpec{
+		name:       name,
+		newID:      func() (any, error) { return newID() },
+		parse:      func(s string) (any, error) { return parse(s) },
+		mustParse:  func(s string) any { return mustParse(s) },
+		fromUUID:   func(u uuid.UUID) (any, error) { return fromUUID(u) },
+		fromBytes:  func(b []byte) (any, error) { return fromBytes(b) },
+		fromPgUUID: func(v pgtype.UUID) (any, error) { return fromPgUUID(v) },
+		zero: func() any {
+			var zero T
+			return zero
+		},
+		newPtr:     func() any { return new(T) },
+		toUUID:     func(v any) uuid.UUID { return mustAssert[T](v).UUID() },
+		isNil:      func(v any) bool { return mustAssert[T](v).IsNil() },
+		isZero:     func(v any) bool { return mustAssert[T](v).IsZero() },
+		validate:   func(v any) error { return mustAssert[T](v).Validate() },
+		bytes:      func(v any) [16]byte { return mustAssert[T](v).Bytes() },
+		pgUUID:     func(v any) pgtype.UUID { return mustAssert[T](v).PgUUID() },
+		sqliteText: func(v any) (string, error) { return mustAssert[T](v).SQLiteText() },
+		sqliteBlob: func(v any) ([]byte, error) { return mustAssert[T](v).SQLiteBlob() },
+		compare:    func(a, b any) int { return mustAssert[T](a).Compare(mustAssert[T](b)) },
+		deref:      func(p any) any { return *mustAssert[*T](p) },
+		checkNilPtrOp: func(t *testing.T) {
+			t.Helper()
+			var p P
+			assertNilPtrErrors(t, p)
+		},
+	}
+}
+
 func allDomainSpecs() []domainIDSpec {
 	return []domainIDSpec{
-		{
-			name:       "CharacterID",
-			newID:      func() (any, error) { return uuid.NewCharacterID() },
-			parse:      func(s string) (any, error) { return uuid.ParseCharacterID(s) },
-			mustParse:  func(s string) any { return uuid.MustParseCharacterID(s) },
-			fromUUID:   func(u uuid.UUID) (any, error) { return uuid.CharacterIDFromUUID(u) },
-			fromBytes:  func(b []byte) (any, error) { return uuid.CharacterIDFromBytes(b) },
-			fromPgUUID: func(v pgtype.UUID) (any, error) { return uuid.CharacterIDFromPgUUID(v) },
-			zero:       func() any { return uuid.CharacterID{} },
-			newPtr:     func() any { return new(uuid.CharacterID) },
-			toUUID:     func(v any) uuid.UUID { return mustAssert[uuid.CharacterID](v).UUID() },
-			isNil:      func(v any) bool { return mustAssert[uuid.CharacterID](v).IsNil() },
-			isZero:     func(v any) bool { return mustAssert[uuid.CharacterID](v).IsZero() },
-			validate:   func(v any) error { return mustAssert[uuid.CharacterID](v).Validate() },
-			bytes:      func(v any) [16]byte { return mustAssert[uuid.CharacterID](v).Bytes() },
-			pgUUID:     func(v any) pgtype.UUID { return mustAssert[uuid.CharacterID](v).PgUUID() },
-			sqliteText: func(v any) (string, error) { return mustAssert[uuid.CharacterID](v).SQLiteText() },
-			sqliteBlob: func(v any) ([]byte, error) { return mustAssert[uuid.CharacterID](v).SQLiteBlob() },
-			compare:    func(a, b any) int { return mustAssert[uuid.CharacterID](a).Compare(mustAssert[uuid.CharacterID](b)) },
-			deref:      func(p any) any { return *mustAssert[*uuid.CharacterID](p) },
-			checkNilPtrOp: func(t *testing.T) {
-				t.Helper()
-				var p *uuid.CharacterID
-				assertNilPtrErrors(t, p)
-			},
-		},
-		{
-			name:       "UserID",
-			newID:      func() (any, error) { return uuid.NewUserID() },
-			parse:      func(s string) (any, error) { return uuid.ParseUserID(s) },
-			mustParse:  func(s string) any { return uuid.MustParseUserID(s) },
-			fromUUID:   func(u uuid.UUID) (any, error) { return uuid.UserIDFromUUID(u) },
-			fromBytes:  func(b []byte) (any, error) { return uuid.UserIDFromBytes(b) },
-			fromPgUUID: func(v pgtype.UUID) (any, error) { return uuid.UserIDFromPgUUID(v) },
-			zero:       func() any { return uuid.UserID{} },
-			newPtr:     func() any { return new(uuid.UserID) },
-			toUUID:     func(v any) uuid.UUID { return mustAssert[uuid.UserID](v).UUID() },
-			isNil:      func(v any) bool { return mustAssert[uuid.UserID](v).IsNil() },
-			isZero:     func(v any) bool { return mustAssert[uuid.UserID](v).IsZero() },
-			validate:   func(v any) error { return mustAssert[uuid.UserID](v).Validate() },
-			bytes:      func(v any) [16]byte { return mustAssert[uuid.UserID](v).Bytes() },
-			pgUUID:     func(v any) pgtype.UUID { return mustAssert[uuid.UserID](v).PgUUID() },
-			sqliteText: func(v any) (string, error) { return mustAssert[uuid.UserID](v).SQLiteText() },
-			sqliteBlob: func(v any) ([]byte, error) { return mustAssert[uuid.UserID](v).SQLiteBlob() },
-			compare:    func(a, b any) int { return mustAssert[uuid.UserID](a).Compare(mustAssert[uuid.UserID](b)) },
-			deref:      func(p any) any { return *mustAssert[*uuid.UserID](p) },
-			checkNilPtrOp: func(t *testing.T) {
-				t.Helper()
-				var p *uuid.UserID
-				assertNilPtrErrors(t, p)
-			},
-		},
-		{
-			name:       "GroupID",
-			newID:      func() (any, error) { return uuid.NewGroupID() },
-			parse:      func(s string) (any, error) { return uuid.ParseGroupID(s) },
-			mustParse:  func(s string) any { return uuid.MustParseGroupID(s) },
-			fromUUID:   func(u uuid.UUID) (any, error) { return uuid.GroupIDFromUUID(u) },
-			fromBytes:  func(b []byte) (any, error) { return uuid.GroupIDFromBytes(b) },
-			fromPgUUID: func(v pgtype.UUID) (any, error) { return uuid.GroupIDFromPgUUID(v) },
-			zero:       func() any { return uuid.GroupID{} },
-			newPtr:     func() any { return new(uuid.GroupID) },
-			toUUID:     func(v any) uuid.UUID { return mustAssert[uuid.GroupID](v).UUID() },
-			isNil:      func(v any) bool { return mustAssert[uuid.GroupID](v).IsNil() },
-			isZero:     func(v any) bool { return mustAssert[uuid.GroupID](v).IsZero() },
-			validate:   func(v any) error { return mustAssert[uuid.GroupID](v).Validate() },
-			bytes:      func(v any) [16]byte { return mustAssert[uuid.GroupID](v).Bytes() },
-			pgUUID:     func(v any) pgtype.UUID { return mustAssert[uuid.GroupID](v).PgUUID() },
-			sqliteText: func(v any) (string, error) { return mustAssert[uuid.GroupID](v).SQLiteText() },
-			sqliteBlob: func(v any) ([]byte, error) { return mustAssert[uuid.GroupID](v).SQLiteBlob() },
-			compare:    func(a, b any) int { return mustAssert[uuid.GroupID](a).Compare(mustAssert[uuid.GroupID](b)) },
-			deref:      func(p any) any { return *mustAssert[*uuid.GroupID](p) },
-			checkNilPtrOp: func(t *testing.T) {
-				t.Helper()
-				var p *uuid.GroupID
-				assertNilPtrErrors(t, p)
-			},
-		},
-		{
-			name:       "WorldServerID",
-			newID:      func() (any, error) { return uuid.NewWorldServerID() },
-			parse:      func(s string) (any, error) { return uuid.ParseWorldServerID(s) },
-			mustParse:  func(s string) any { return uuid.MustParseWorldServerID(s) },
-			fromUUID:   func(u uuid.UUID) (any, error) { return uuid.WorldServerIDFromUUID(u) },
-			fromBytes:  func(b []byte) (any, error) { return uuid.WorldServerIDFromBytes(b) },
-			fromPgUUID: func(v pgtype.UUID) (any, error) { return uuid.WorldServerIDFromPgUUID(v) },
-			zero:       func() any { return uuid.WorldServerID{} },
-			newPtr:     func() any { return new(uuid.WorldServerID) },
-			toUUID:     func(v any) uuid.UUID { return mustAssert[uuid.WorldServerID](v).UUID() },
-			isNil:      func(v any) bool { return mustAssert[uuid.WorldServerID](v).IsNil() },
-			isZero:     func(v any) bool { return mustAssert[uuid.WorldServerID](v).IsZero() },
-			validate:   func(v any) error { return mustAssert[uuid.WorldServerID](v).Validate() },
-			bytes:      func(v any) [16]byte { return mustAssert[uuid.WorldServerID](v).Bytes() },
-			pgUUID:     func(v any) pgtype.UUID { return mustAssert[uuid.WorldServerID](v).PgUUID() },
-			sqliteText: func(v any) (string, error) { return mustAssert[uuid.WorldServerID](v).SQLiteText() },
-			sqliteBlob: func(v any) ([]byte, error) { return mustAssert[uuid.WorldServerID](v).SQLiteBlob() },
-			compare: func(a, b any) int {
-				return mustAssert[uuid.WorldServerID](a).Compare(mustAssert[uuid.WorldServerID](b))
-			},
-			deref: func(p any) any { return *mustAssert[*uuid.WorldServerID](p) },
-			checkNilPtrOp: func(t *testing.T) {
-				t.Helper()
-				var p *uuid.WorldServerID
-				assertNilPtrErrors(t, p)
-			},
-		},
-		{
-			name:       "CorrelationID",
-			newID:      func() (any, error) { return uuid.NewCorrelationID() },
-			parse:      func(s string) (any, error) { return uuid.ParseCorrelationID(s) },
-			mustParse:  func(s string) any { return uuid.MustParseCorrelationID(s) },
-			fromUUID:   func(u uuid.UUID) (any, error) { return uuid.CorrelationIDFromUUID(u) },
-			fromBytes:  func(b []byte) (any, error) { return uuid.CorrelationIDFromBytes(b) },
-			fromPgUUID: func(v pgtype.UUID) (any, error) { return uuid.CorrelationIDFromPgUUID(v) },
-			zero:       func() any { return uuid.CorrelationID{} },
-			newPtr:     func() any { return new(uuid.CorrelationID) },
-			toUUID:     func(v any) uuid.UUID { return mustAssert[uuid.CorrelationID](v).UUID() },
-			isNil:      func(v any) bool { return mustAssert[uuid.CorrelationID](v).IsNil() },
-			isZero:     func(v any) bool { return mustAssert[uuid.CorrelationID](v).IsZero() },
-			validate:   func(v any) error { return mustAssert[uuid.CorrelationID](v).Validate() },
-			bytes:      func(v any) [16]byte { return mustAssert[uuid.CorrelationID](v).Bytes() },
-			pgUUID:     func(v any) pgtype.UUID { return mustAssert[uuid.CorrelationID](v).PgUUID() },
-			sqliteText: func(v any) (string, error) { return mustAssert[uuid.CorrelationID](v).SQLiteText() },
-			sqliteBlob: func(v any) ([]byte, error) { return mustAssert[uuid.CorrelationID](v).SQLiteBlob() },
-			compare: func(a, b any) int {
-				return mustAssert[uuid.CorrelationID](a).Compare(mustAssert[uuid.CorrelationID](b))
-			},
-			deref: func(p any) any { return *mustAssert[*uuid.CorrelationID](p) },
-			checkNilPtrOp: func(t *testing.T) {
-				t.Helper()
-				var p *uuid.CorrelationID
-				assertNilPtrErrors(t, p)
-			},
-		},
+		makeDomainSpec[uuid.CharacterID, *uuid.CharacterID]("CharacterID", uuid.NewCharacterID, uuid.ParseCharacterID, uuid.MustParseCharacterID, uuid.CharacterIDFromUUID, uuid.CharacterIDFromBytes, uuid.CharacterIDFromPgUUID),
+		makeDomainSpec[uuid.UserID, *uuid.UserID]("UserID", uuid.NewUserID, uuid.ParseUserID, uuid.MustParseUserID, uuid.UserIDFromUUID, uuid.UserIDFromBytes, uuid.UserIDFromPgUUID),
+		makeDomainSpec[uuid.GroupID, *uuid.GroupID]("GroupID", uuid.NewGroupID, uuid.ParseGroupID, uuid.MustParseGroupID, uuid.GroupIDFromUUID, uuid.GroupIDFromBytes, uuid.GroupIDFromPgUUID),
+		makeDomainSpec[uuid.WorldServerID, *uuid.WorldServerID]("WorldServerID", uuid.NewWorldServerID, uuid.ParseWorldServerID, uuid.MustParseWorldServerID, uuid.WorldServerIDFromUUID, uuid.WorldServerIDFromBytes, uuid.WorldServerIDFromPgUUID),
+		makeDomainSpec[uuid.CorrelationID, *uuid.CorrelationID]("CorrelationID", uuid.NewCorrelationID, uuid.ParseCorrelationID, uuid.MustParseCorrelationID, uuid.CorrelationIDFromUUID, uuid.CorrelationIDFromBytes, uuid.CorrelationIDFromPgUUID),
 	}
 }
 

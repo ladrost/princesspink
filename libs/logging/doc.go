@@ -41,7 +41,8 @@
 //     (avoiding any import cycle with libs/telemetry);
 //   - correlation_id, user_uuid, group_id, character_uuid, and world_server_id
 //     stored via [WithCorrelationID], [WithUserID], [WithGroupID],
-//     [WithCharacterID], [WithWorldServerID], or [WithDomainContext].
+//     [WithCharacterID], [WithWorldServerID], or [WithDomainContext] (and
+//     extracted together via [DomainContextFromContext]).
 //
 // # Mandatory PII and Secret Redaction
 //

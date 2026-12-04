@@ -4,7 +4,6 @@ package grpclog_test
 
 import (
 	"context"
-	"log/slog"
 	"testing"
 
 	"go.opentelemetry.io/otel/trace"
@@ -207,20 +206,15 @@ func TestInjectOutgoingMetadataRoundTripAndPreserveExistingSpan(t *testing.T) {
 		TraceFlags: trace.FlagsSampled,
 	})
 
-	corrID := uuid.MustParseCorrelationID("0193a8b2-c4d5-7e6f-8a9b-0c1d2e3f4a5b")
-	userID := uuid.MustParseUserID("0193a8b2-c4d5-7e6f-8a9b-0c1d2e3f4a5c")
-	groupID := uuid.MustParseGroupID("0193a8b2-c4d5-7e6f-8a9b-0c1d2e3f4a5d")
-	charID := uuid.MustParseCharacterID("0193a8b2-c4d5-7e6f-8a9b-0c1d2e3f4a5e")
-	worldID := uuid.MustParseWorldServerID("0193a8b2-c4d5-7e6f-8a9b-0c1d2e3f4a5f")
-
+	wantDC := logging.DomainContext{
+		CorrelationID: uuid.MustParseCorrelationID("0193a8b2-c4d5-7e6f-8a9b-0c1d2e3f4a5b"),
+		UserID:        uuid.MustParseUserID("0193a8b2-c4d5-7e6f-8a9b-0c1d2e3f4a5c"),
+		GroupID:       uuid.MustParseGroupID("0193a8b2-c4d5-7e6f-8a9b-0c1d2e3f4a5d"),
+		CharacterID:   uuid.MustParseCharacterID("0193a8b2-c4d5-7e6f-8a9b-0c1d2e3f4a5e"),
+		WorldServerID: uuid.MustParseWorldServerID("0193a8b2-c4d5-7e6f-8a9b-0c1d2e3f4a5f"),
+	}
 	srcCtx := trace.ContextWithSpanContext(t.Context(), sc)
-	srcCtx = logging.WithDomainContext(srcCtx, logging.DomainContext{
-		CorrelationID: corrID,
-		UserID:        userID,
-		GroupID:       groupID,
-		CharacterID:   charID,
-		WorldServerID: worldID,
-	})
+	srcCtx = logging.WithDomainContext(srcCtx, wantDC)
 
 	outCtx := grpclog.InjectOutgoingMetadata(srcCtx)
 	outMD, ok := metadata.FromOutgoingContext(outCtx)
@@ -236,20 +230,8 @@ func TestInjectOutgoingMetadataRoundTripAndPreserveExistingSpan(t *testing.T) {
 	if gotSC.TraceID() != traceID || gotSC.SpanID() != spanID {
 		t.Errorf("round-tripped span context = (%s, %s), want (%s, %s)", gotSC.TraceID(), gotSC.SpanID(), traceID, spanID)
 	}
-	if got, _ := logging.CorrelationIDFromContext(enriched); got != corrID {
-		t.Errorf("correlation_id = %s, want %s", got, corrID)
-	}
-	if got, _ := logging.UserIDFromContext(enriched); got != userID {
-		t.Errorf("user_uuid = %s, want %s", got, userID)
-	}
-	if got, _ := logging.GroupIDFromContext(enriched); got != groupID {
-		t.Errorf("group_id = %s, want %s", got, groupID)
-	}
-	if got, _ := logging.CharacterIDFromContext(enriched); got != charID {
-		t.Errorf("character_uuid = %s, want %s", got, charID)
-	}
-	if got, _ := logging.WorldServerIDFromContext(enriched); got != worldID {
-		t.Errorf("world_server_id = %s, want %s", got, worldID)
+	if gotDC := logging.DomainContextFromContext(enriched); gotDC != wantDC {
+		t.Errorf("domain context = %+v, want %+v", gotDC, wantDC)
 	}
 
 	// Verify an already-active local span is NOT overwritten by incoming metadata.
@@ -281,7 +263,4 @@ func TestInjectOutgoingMetadataRoundTripAndPreserveExistingSpan(t *testing.T) {
 	}); callErr != nil {
 		t.Fatalf("nilStream returned error: %v", callErr)
 	}
-
-	// Ensure unused slog import isn't needed while confirming slog.Level types stay aligned.
-	_ = slog.LevelInfo
 }

@@ -193,6 +193,7 @@ type wrappedServerStream struct {
 	ctx context.Context
 }
 
+// Context implements [grpc.ServerStream] by returning the interceptor-enriched context.
 func (w *wrappedServerStream) Context() context.Context {
 	return w.ctx
 }

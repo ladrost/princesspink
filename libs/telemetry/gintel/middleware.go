@@ -13,16 +13,15 @@ import (
 	"go.opentelemetry.io/otel/trace"
 
 	"github.com/ladrost/princesspink/libs/telemetry"
+	"github.com/ladrost/princesspink/libs/telemetry/internal/otelopts"
 )
 
 const unmatchedRouteLabel = "unmatched"
 
 type middlewareConfig struct {
-	tracerProvider trace.TracerProvider
-	meterProvider  metric.MeterProvider
-	propagator     propagation.TextMapPropagator
-	skipPaths      map[string]struct{}
-	extraFilters   []otelgin.Filter
+	providers    otelopts.Providers
+	skipPaths    map[string]struct{}
+	extraFilters []otelgin.Filter
 }
 
 // Option customizes [Middleware].
@@ -35,9 +34,9 @@ func WithRuntime(rt *telemetry.Runtime) Option {
 		if rt == nil {
 			return
 		}
-		cfg.tracerProvider = rt.TracerProvider()
-		cfg.meterProvider = rt.MeterProvider()
-		cfg.propagator = rt.Propagator()
+		cfg.providers.TracerProvider = rt.TracerProvider()
+		cfg.providers.MeterProvider = rt.MeterProvider()
+		cfg.providers.Propagator = rt.Propagator()
 	}
 }
 
@@ -45,7 +44,7 @@ func WithRuntime(rt *telemetry.Runtime) Option {
 func WithTracerProvider(tp trace.TracerProvider) Option {
 	return func(cfg *middlewareConfig) {
 		if tp != nil {
-			cfg.tracerProvider = tp
+			cfg.providers.TracerProvider = tp
 		}
 	}
 }
@@ -54,7 +53,7 @@ func WithTracerProvider(tp trace.TracerProvider) Option {
 func WithMeterProvider(mp metric.MeterProvider) Option {
 	return func(cfg *middlewareConfig) {
 		if mp != nil {
-			cfg.meterProvider = mp
+			cfg.providers.MeterProvider = mp
 		}
 	}
 }
@@ -64,7 +63,7 @@ func WithMeterProvider(mp metric.MeterProvider) Option {
 func WithPropagator(prop propagation.TextMapPropagator) Option {
 	return func(cfg *middlewareConfig) {
 		if prop != nil {
-			cfg.propagator = prop
+			cfg.providers.Propagator = prop
 		}
 	}
 }
@@ -112,16 +111,13 @@ func Middleware(serviceName string, opts ...Option) gin.HandlerFunc {
 		}
 	}
 
-	otelOpts := make([]otelgin.Option, 0, 5+len(cfg.extraFilters))
-	if cfg.tracerProvider != nil {
-		otelOpts = append(otelOpts, otelgin.WithTracerProvider(cfg.tracerProvider))
-	}
-	if cfg.meterProvider != nil {
-		otelOpts = append(otelOpts, otelgin.WithMeterProvider(cfg.meterProvider))
-	}
-	if cfg.propagator != nil {
-		otelOpts = append(otelOpts, otelgin.WithPropagators(cfg.propagator))
-	}
+	otelOpts := otelopts.Append(
+		make([]otelgin.Option, 0, 5+len(cfg.extraFilters)),
+		cfg.providers,
+		otelgin.WithTracerProvider,
+		otelgin.WithMeterProvider,
+		otelgin.WithPropagators,
+	)
 	if len(cfg.skipPaths) > 0 {
 		skip := cfg.skipPaths
 		otelOpts = append(otelOpts, otelgin.WithFilter(func(req *http.Request) bool {
