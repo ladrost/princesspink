@@ -1,7 +1,7 @@
 # PrincessPink — Developer Guide
 
-- **Status:** Authoritative Engineering Guide *(Phase 0 Complete — Gate 5 / Issue `#39`, Reconciled via Phase 0 Exit Audit `#54`; active playbook across Phases 1–5)*
-- **Last Updated:** 2026-12-02
+- **Status:** Authoritative Engineering Guide *(Phase 1 — Platform Foundation In Progress: `Makefile`, all five `libs/*` modules, and Linux CI/Qodana complete; active playbook across Phases 1–5)*
+- **Last Updated:** 2026-12-04
 - **License:** [BSD-3-Clause](../LICENSE)
 - **Go Baseline:** Go **1.27+** (`toolchain go1.27.4` in [`go.work`](../go.work), [`ADR-0011`](architecture/ADR-0011-go-as-sole-programming-language.md))
 - **Target OS & Binaries:** **Linux binaries exclusively** (`GOOS=linux`, `CGO_ENABLED=0`, `linux/amd64` & `linux/arm64` across Dev, Test & Prod; [`ADR-0023`](architecture/ADR-0023-linux-binaries-only-for-dev-test-and-prod.md))
@@ -160,7 +160,7 @@ make check
 make doc
 ```
 
-> **Phase 1 Kickoff Note:** PrincessPink has completed Phase 0 and entered **Phase 1 — Platform Foundation** (`docs/ROADMAP.md` §6, `P1-01`–`P1-19`). Before the first Go modules land under `libs/` and `services/`, workspace `Makefile` targets exit cleanly with an informational message; as each Phase 1 module (`libs/*` and `services/user-admin`) merges, the exact same commands validate every module automatically.
+> **Phase 1 Progress Note:** PrincessPink is in **Phase 1 — Platform Foundation** ([`docs/ROADMAP.md` §6](ROADMAP.md#6-phase-1--platform-foundation-kanban--scrum-task-board), **8 of 19 tasks complete**). All five shared platform modules under `libs/` (`uuid`, `config`, `logging`, `telemetry`, `proto`), root `Makefile` `MODULE=`/`SERVICE=` scoping, and Linux-only GitHub Actions CI with JetBrains Qodana (`.github/workflows/ci.yml`) are merged on `main` and validated automatically by `make check`, `make doc`, `make proto-lint`, and `make proto-gen-check`; remaining Phase 1 tasks deliver `compose.yaml` (`P1-09` / `#109`), `services/user-admin` (`P1-10`–`P1-16`), service doc templates (`P1-17` / `#16`), release/security workflows (`P1-18` / `#117`), and the Go upgrade checklist (`P1-19` / `#75`).
 
 #### Multi-Module Workspace (`go.work`) Rules
 
@@ -170,7 +170,7 @@ PrincessPink has **no root `go.mod`**. Every shared library (`libs/<name>/go.mod
 # After creating or renaming any module under libs/ or services/:
 make work-use       # Runs `go work use` across all discovered libs/* and services/*
 make work-sync      # Synchronizes minimal version selection (MVS) across workspace go.mod files
-make tidy           # Tidies go.mod / go.sum across all modules (or SERVICE=<name>)
+make tidy           # Tidies go.mod / go.sum across all modules (or MODULE=<path> / SERVICE=<name>)
 make deps           # Downloads and verifies module checksums (`go mod verify`)
 ```
 
@@ -213,7 +213,7 @@ make dev-down                              # Stop containers while preserving vo
 
 Go releases two major versions per year (February and August) and supports the two most recent releases under the [Go Security Policy](https://go.dev/security/policy). PrincessPink stays current with Go 1.27+ rather than accumulating multi-year runtime debt.
 
-> **Upcoming Phase 1 Deliverable ([Issue `#75`](https://github.com/ladrost/princesspink/issues/75)):** Once Phase 1 introduces real `libs/*/go.mod`, `services/*/go.mod`, multi-stage `Dockerfile`s, and `.github/workflows/*.yml`, the repository will publish and validate the dedicated **Semi-Annual Go Version Upgrade Checklist** covering atomic updates to `go.work`, all module `go.mod` directives, Docker builder base images (`golang:1.27-*`), `.github/workflows/` Go/`golangci-lint`/Qodana pins, `.golangci.yml`, `qodana.yaml`, `make check`, `make qodana`, `make test-sim`, `make test-integration`, and documentation.
+> **Upcoming Phase 1 Deliverable (`P1-19` / [Issue `#75`](https://github.com/ladrost/princesspink/issues/75)):** Now that Phase 1 has established real `libs/*/go.mod` modules, `.github/workflows/ci.yml`, and `.github/dependabot.yml` (with `services/user-admin/go.mod`, multi-stage `Dockerfile`, and `release-service.yml`/`security.yml` landing in Waves 1C–1D), task `P1-19` will publish and dry-run validate the dedicated **Semi-Annual Go Version Upgrade Checklist** (`docs/GO_UPGRADE_CHECKLIST.md`) covering atomic updates to `go.work`, all module `go.mod` directives, Docker builder base images (`golang:1.27-*`), `.github/workflows/` Go/`golangci-lint`/Qodana pins, `.golangci.yml`, `qodana.yaml`, `make check`, `make qodana`, `make test-sim`, `make test-integration`, and documentation.
 
 ---
 
@@ -227,7 +227,7 @@ princesspink/                                  # Multi-module Go 1.27+ workspace
 ├── Makefile                                   # Linux-only (GOOS=linux, CGO_ENABLED=0) build/test/lint/Compose CLI
 ├── .golangci.yml                              # golangci-lint v2 (ADR-0014 docs, gosec, sloglint, spancheck, protogetter)
 ├── qodana.yaml                                # JetBrains Qodana Go static analysis & doc inspection profile
-├── .github/                                   # Linux-only CI/CD workflows (Phase 1+) & PR/Issue templates
+├── .github/                                   # Linux-only CI/CD (ci.yml + Qodana active), dependabot.yml & templates
 ├── docs/                                      # Authoritative architecture, domain, API, setup, roadmap & dev docs
 ├── libs/                                      # 5 mandatory shared platform modules (ZERO service business logic)
 │   ├── logging/                               # ADR-0003: log/slog JSON ContextHandler, PII ReplaceAttr, middleware
@@ -837,7 +837,7 @@ Every microservice must use PrincessPink's five shared libraries under `libs/` r
 
 ### 6.3 gRPC, Protocol Buffers & `buf` Workflow (`libs/proto`, `ADR-0005`)
 
-- **Phase 0 → Phase 1 Promotion Rule ([`docs/api/README.md` §1.1](api/README.md#11-phase-0--phase-1-single-source-of-truth-promotion-rule)):** Phase 0 blueprints live in `docs/api/proto/`. When Phase 1 initializes `libs/proto/`, **move** (never duplicate) those `.proto` files and `buf.yaml` into `libs/proto/`.
+- **Single Source of Truth ([`docs/api/README.md` §1.1](api/README.md#11-phase-0--phase-1-single-source-of-truth-promotion-rule)):** Completed in Phase 1 (`P1-06` / `#107`)—all authoritative `.proto` files, `buf.yaml`, `buf.gen.yaml`, committed Go bindings (`gen/go/`), and `grpcutil` live exclusively under [`libs/proto/`](../libs/proto/) (retired Phase 0 `docs/api/proto/` blueprints were deleted).
 - **Contract Evolution Rules:**
   - Package `princesspink.<domain>.v1` evolves **additively only**—never renumber, retype, or remove fields; reserve retired numbers and names (`reserved 7; reserved "old_field";`); create `v2` for breaking changes.
   - Every RPC `Foo` takes dedicated `FooRequest` and returns `FooResponse` (never `google.protobuf.Empty`).
@@ -849,6 +849,7 @@ Every microservice must use PrincessPink's five shared libraries under `libs/` r
 make proto-lint      # Enforces buf STANDARD + COMMENTS (ADR-0014)
 make proto-breaking  # Verifies wire & Go compatibility against main
 make proto-gen       # Regenerates libs/proto/gen/go/ (MUST be committed!)
+make proto-gen-check # Verifies zero uncommitted diffs under libs/proto/gen/go/
 ```
 
 - Always build gRPC servers and clients through `libs/proto/grpcutil` so mandatory cloud **mTLS (TLS 1.3)**, `otelgrpc`, `slog` interceptors, panic recovery, default deadlines, and `grpc.health.v1.Health` apply uniformly.
@@ -976,7 +977,7 @@ Before modifying any character, lineage, transfer, simulation, gamification, or 
 | Domain Area | Hard Engineering Invariant | Authoritative Spec |
 | :--- | :--- | :--- |
 | **Immutable Life History (`REPLAY_IMMUTABLE`)** | Append-only `character_attribute_history` (`REVOKE UPDATE, DELETE`). Once `life_simulation_status == COMPLETED`, reject all manual/Player/GM edits, male edits, non-pregnancy edits, and `date_of_death` edits. Only validated reappearance pregnancies (`ValidateFemaleBiologicalWindow`, 6 gates) may append allow-listed pregnancy-mutable maternal keys across `[started_at_sim, recovery_end_sim]` (+ persistent `rh_sensitized`). | [`Concept.md` §2.8](Concept.md), [`data-models.md` §5.4](domain/data-models.md) |
-| **Strict 2-Character Simulation Initiation** | **Always strictly 1 `MALE` + 1 `FEMALE`** via two scalar UUID fields (never an array; never 1 or >2). Both characters must be **adults (`>= 18` simulated years)**, simultaneously alive, biologically fertile (`fertility_score > 0`), and willing (`DP > 0`). Inside Groups: managing `GAME_MASTER` only. `PLAYER_STANDALONE`: mutual owner of BOTH characters, BOTH outside all non-`ARCHIVED` Groups, `T_sim` strictly outside ALL `[entry_sim_date, exit_sim_date]` Group timelines of both characters. | [`Concept.md` §2.10](Concept.md#210-simulation-initiation-group-timeline-isolation--two-character-pair-rules), [`group.proto`](api/proto/princesspink/useradmin/v1/group.proto) |
+| **Strict 2-Character Simulation Initiation** | **Always strictly 1 `MALE` + 1 `FEMALE`** via two scalar UUID fields (never an array; never 1 or >2). Both characters must be **adults (`>= 18` simulated years)**, simultaneously alive, biologically fertile (`fertility_score > 0`), and willing (`DP > 0`). Inside Groups: managing `GAME_MASTER` only. `PLAYER_STANDALONE`: mutual owner of BOTH characters, BOTH outside all non-`ARCHIVED` Groups, `T_sim` strictly outside ALL `[entry_sim_date, exit_sim_date]` Group timelines of both characters. | [`Concept.md` §2.10](Concept.md#210-simulation-initiation-group-timeline-isolation--two-character-pair-rules), [`group.proto`](../libs/proto/princesspink/useradmin/v1/group.proto) |
 | **Desire Points (`DP`) & Zero-Erection Lock** | Adult (`>= 18` yrs) post-pubertal pool `Current / Max DP` (`0 / 0` `PRE_PUBERTAL` child/minor lock), evaluated authoritatively inside `character-registry`. At `0 DP` (`SATISFIED`), unconditionally block ALL intercourse/simulation starts (`codes.FailedPrecondition`). At `0 DP` or male refractory lockout, `effective_erection_quality = 0` (`erection_achievable = false`), **never bypassed even by `VIAGRA`**. Isolate `REPLAY_IMMUTABLE` depletion in `group_desire_checkpoints`. | [`ADR-0020`](architecture/ADR-0020-character-desire-points-and-biological-recovery.md) |
 | **Clinical Female Breast Size & Portrait Isolation** | Neutral clinical text/metrics only; hard `PRE_PUBERTAL` (`0 mL`) & under-18 attraction child-safety lock. **`portrait-renderer` and `attr-portrait-traits` must NEVER receive breast fields.** Gestational mastalgia feeds `ADR-0020` `comfort_factor`; male visual affinity never bypasses `0 DP` / refractory lockout; `breast_cancer_genetic_risk` hidden in `REALISTIC_FOG`. | [`ADR-0021`](architecture/ADR-0021-female-breast-size-clinical-appearance-pregnancy-desire-and-mortality.md) |
 | **Lineage Cross-Owner Redaction** | Project every lineage node server-side inside `character-registry` via compile-time Protobuf `oneof`: clickable `OwnedLineageNode` vs. non-clickable **`RedactedLineageNode` containing ONLY `(uuid, name, date_of_birth)`**—zero portraits, death date, gender, blood type, owner ID, or stats. Partition caches strictly by `viewer_user_id`. | [`Concept.md` §2.12](Concept.md#212-player-character-lineage-interactive-family-tree-cross-owner-redaction--uiux) |
@@ -1041,7 +1042,7 @@ All test and benchmark suites execute **strictly as Linux binaries** (`require-l
 | :--- | :--- | :--- | :--- |
 | **1. Unit & Example Tests** | *(none)* | `make test`, `make test-race`, `make test-cover` | Fast, deterministic, race-checked (`-race -count=1`) tests for `domain/`, `service/`, `transport/`, RBAC, validation, negative edge cases, and runnable `Example*` doc tests (`libs/`). |
 | **2. Deterministic Simulation Tests** | `//go:build simulation` | `make test-sim` | Fixed-seed (`math/rand/v2`) population cohort tests verifying Mendelian ABO/RhD & ~50/50 sex ratios, gamete surface-fit selection, fertility bounds, `0 DP` / refractory locks, mastalgia/breast-cancer hazards, prenatal-loss curves, `FEMALE_ORGASM` (`VAGINAL` vs. `CLITORAL`), `REPLAY_IMMUTABLE` consistency, and `k >= 10` disclosure control. |
-| **3. Contract Tests** | *(buf / YAML)* | `make proto-lint`, `make proto-breaking` | Verifies `.proto` `STANDARD` + `COMMENTS` hygiene, wire/source backward compatibility against `main`, clean committed `libs/proto/gen/go/`, and valid OpenAPI 3.1.0 specs. |
+| **3. Contract Tests** | *(buf / YAML)* | `make proto-lint`, `make proto-breaking`, `make proto-gen-check` | Verifies `.proto` `STANDARD` + `COMMENTS` hygiene, wire/source backward compatibility against `main`, clean committed `libs/proto/gen/go/`, and valid OpenAPI 3.1.0 specs. |
 | **4. Integration Tests** | `//go:build integration` | `make test-integration` | Containerized Testcontainers suites using **`postgres:18-alpine`** and **NATS JetStream** verifying SQL migrations, `uuidv7()`, `RETURNING OLD, NEW`, transactional outbox, double-run setup idempotency (`ADR-0017`), RBAC/cross-owner isolation, and SQLite WAL flush. |
 | **5. Fuzzing & Benchmarks** | *(std `Fuzz*` / `Benchmark*`)* | `go test -fuzz=...`, `make bench` | Fuzz parsers (UUIDv7, `dd/MM/YYYY` `SimDate`, Markdown sanitizer, WebSocket frames); benchmark allocation-heavy gamete loops and `sheet-aggregator` fan-out (`-benchmem`). |
 
@@ -1132,6 +1133,7 @@ Run the complete local CI gate before every pull request:
 
 ```bash
 make check                 # fmt-check -> vet -> lint -> test-race -> vuln
+make check MODULE=libs/uuid # Fast scoped gate for a single shared library
 make check SERVICE=<name>  # Fast scoped gate for a single microservice
 make doc                   # Verify rendered `go doc -all -ex` across modules
 make qodana                # JetBrains Qodana Go static analysis (failThreshold: 0)
@@ -1150,7 +1152,7 @@ make docker-scan           # Trivy scan on built Linux images (HIGH, CRITICAL)
 
 #### JetBrains Qodana ([`qodana.yaml`](../qodana.yaml))
 
-Qodana (`jetbrains/qodana-go`, `qodana.recommended`, `failThreshold: 0`) complements `golangci-lint` with deep cross-file IDE dataflow, nil-dereference, unused-symbol, concurrency, and explicit Go doc inspections (`GoExportedElementShouldHaveComment`, `GoCommentStart`, `GoCommentLeadingSpace`), excluding `libs/proto/gen`, `bin`, and `.coverage`. Fix reported warnings at the root cause—never silence them with bare `//noinspection`.
+Qodana (`jetbrains/qodana-go`, `qodana.recommended`, `failThreshold: 0`) runs automatically on Linux GitHub Actions CI (`.github/workflows/ci.yml` `qodana` job with SARIF upload) and locally via `make qodana` / GoLand, complementing `golangci-lint` with deep cross-file IDE dataflow, nil-dereference, unused-symbol, concurrency, and explicit Go doc inspections (`GoExportedElementShouldHaveComment`, `GoCommentStart`, `GoCommentLeadingSpace`), excluding `libs/proto/gen`, `bin`, and `.coverage`. Fix reported warnings at the root cause—never silence them with bare `//noinspection`.
 
 ### 9.4 Debugging & Performance Profiling (`pprof`, `trace`, Delve, `benchstat`)
 
@@ -1202,9 +1204,9 @@ AI coding tools (such as JetBrains Junie or GitHub Copilot) are welcome open-sou
 
 GitHub Actions workflows under `.github/workflows/` ([`ADR-0009`](architecture/ADR-0009-github-actions-ci-cd.md), [`ADR-0023`](architecture/ADR-0023-linux-binaries-only-for-dev-test-and-prod.md)) run **strictly on Linux (`ubuntu-latest`)** and invoke the exact same root `Makefile` targets you run locally:
 
-- **`ci.yml` (PR & `main`):** Change-aware module matrix (`SERVICE=<svc>` for isolated service edits; full-workspace fan-out whenever `libs/**`, `go.work`, `Makefile`, `.golangci.yml`, `qodana.yaml`, or workflows change), running `make check`, `make doc`, JetBrains Qodana (`qodana.yaml`), `make test-sim`, `make test-integration` (`postgres:18-alpine` + NATS), and `make proto-lint` / `make proto-breaking` + clean-diff verification.
-- **`security.yml` (Weekly & On-Demand):** Full-workspace `govulncheck`, CodeQL for Go, and Trivy re-scans of active Linux ACR images.
-- **`release-service.yml` (Scoped Git Tag `<service>/v<MAJOR.MINOR.PATCH>`):**
+- **`ci.yml` (PR & `main` — *Active on `main` via `P1-07`/`#108` & `P1-08`/`#17`, alongside Go `.github/dependabot.yml`*):** Change-aware module matrix (`MODULE=<path>` / `SERVICE=<svc>` for isolated edits; full-workspace fan-out whenever `libs/**`, `go.work`, `Makefile`, `.golangci.yml`, `qodana.yaml`, or workflows change), running `make check`, `make doc`, JetBrains Qodana (`qodana.yaml`, `failThreshold: 0`), `make test-sim`, `make test-integration` (`postgres:18-alpine` + NATS), and `make proto-lint` / `make proto-breaking` / `make proto-gen-check`.
+- **`security.yml` (Weekly & On-Demand — *Planned in `P1-18`/`#117`*):** Full-workspace `govulncheck`, CodeQL for Go, and Trivy re-scans of active Linux ACR images.
+- **`release-service.yml` (Scoped Git Tag `<service>/v<MAJOR.MINOR.PATCH>` — *Planned in `P1-18`/`#117`*):**
   - Each microservice maintains its own SemVer in `services/<service>/VERSION` and release notes in `services/<service>/CHANGELOG.md`.
   - **Do NOT create Git tags in feature PRs.** After merge to `main`, maintainers bump `VERSION` / `CHANGELOG.md` and run:
     ```bash
@@ -1223,4 +1225,4 @@ Before marking any pull request ready for review, verify every applicable item:
 - [ ] **Compulsory Documentation (`ADR-0014`):** `SPDX-License-Identifier: BSD-3-Clause` header on every authored Go file, `doc.go` for packages, complete-sentence Go doc comments on all exported symbols, runnable `Example*` tests for `libs/`, updated module/service `README.md` and `CHANGELOG.md`, `COMMENTS`-linted `.proto` / OpenAPI / SQL docs, high-signal "why" comments only, zero commented-out code or untracked `TODO`s.
 - [ ] **Shared Libraries & Bounded Contexts:** Uses `libs/logging`, `libs/telemetry`, `libs/proto`, `libs/config`, and `libs/uuid` exclusively; zero cross-schema FKs/JOINs or cross-service `internal/` imports; zero PII/secrets in logs, JWTs, metrics, or errors; low-cardinality Prometheus labels only.
 - [ ] **Security, Networking, WebSockets & Eco Modus:** Preserves strict 6-page public allow-list and login wall (`ADR-0013`), 4-role RBAC & `SYSTEM_ADMIN` exclusivity (`ADR-0010`), cloud TLS 1.3 / mTLS fail-fast (`ADR-0012`), `ADR-0022` WebSocket classification (`USER_FACING` paired UI vs. `INTERNAL_DATA_TRANSFER` direct asking-service ownership), and fast `/readyz` + clean `SIGTERM` graceful drain (`ADR-0018`).
-- [ ] **Quality & Verification Gates:** `make check` (or `make check SERVICE=<name>`) and `make doc` pass on Linux; applicable `make test-sim`, `make test-integration`, `make proto-lint`, `make proto-breaking`, `make proto-gen` (committed `libs/proto/gen/go/`), `make qodana`, and `make docker-scan` pass cleanly; zero skipped/weakened tests and zero bare `//nolint`/`//revive:disable`/`//noinspection` directives; no `.local/`, `.env`, `bin/`, or `.coverage/` artifacts committed.
+- [ ] **Quality & Verification Gates:** `make check` (or `make check MODULE=<path>` / `make check SERVICE=<name>`) and `make doc` pass on Linux; applicable `make test-sim`, `make test-integration`, `make proto-lint`, `make proto-breaking`, `make proto-gen`, `make proto-gen-check` (committed `libs/proto/gen/go/`), `make qodana`, and `make docker-scan` pass cleanly; zero skipped/weakened tests and zero bare `//nolint`/`//revive:disable`/`//noinspection` directives; no `.local/`, `.env`, `bin/`, or `.coverage/` artifacts committed.

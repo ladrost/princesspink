@@ -1,7 +1,7 @@
 # PrincessPink — System Setup & Bootstrap Guide
 
-- **Status:** Authoritative Design & Operational Blueprint *(Phase 0 — Architecture; implemented incrementally across Phases 1–5 per [`docs/ROADMAP.md`](ROADMAP.md))*
-- **Last Updated:** 2026-12-01
+- **Status:** Authoritative Design & Operational Blueprint *(Phase 1 — Platform Foundation In Progress: `Makefile`, all five `libs/*` modules, and Linux CI/Qodana complete; local Compose `P1-09` and `user-admin` bootstrap `P1-10`–`P1-16` next per [`docs/ROADMAP.md`](ROADMAP.md))*
+- **Last Updated:** 2026-12-04
 - **Architectural Specification:** [`ADR-0017: System Setup & Idempotent First-Run Bootstrap Process`](architecture/ADR-0017-system-setup-and-bootstrap-process.md)
 - **Related References:** [`docs/Concept.md`](Concept.md), [`docs/ROADMAP.md`](ROADMAP.md), [`AGENTS.md`](../AGENTS.md), [`CONTRIBUTING.md`](../CONTRIBUTING.md), [`SECURITY.md`](../SECURITY.md), [`ADR-0001`](architecture/ADR-0001-minimum-postgresql-version.md), [`ADR-0002`](architecture/ADR-0002-world-chat-microservices-and-server-selection.md), [`ADR-0006`](architecture/ADR-0006-shared-configuration-library.md), [`ADR-0008`](architecture/ADR-0008-multi-module-makefile-build-automation.md), [`ADR-0010`](architecture/ADR-0010-user-admin-auth-rbac-and-group-management.md), [`ADR-0012`](architecture/ADR-0012-private-subnet-isolation-and-encrypted-cloud-communication.md), [`ADR-0013`](architecture/ADR-0013-static-website-service-and-public-results-presentation.md), [`ADR-0015`](architecture/ADR-0015-scientific-access-role-and-biology-statistics-microservices.md), [`ADR-0016`](architecture/ADR-0016-technical-system-administration.md), [`ADR-0018`](architecture/ADR-0018-eco-modus-on-demand-microservice-activation.md), [`ADR-0022`](architecture/ADR-0022-websocket-website-ui-counterparts-and-internal-data-transfer.md), [`ADR-0023`](architecture/ADR-0023-linux-binaries-only-for-dev-test-and-prod.md)
 
@@ -12,7 +12,7 @@
 - [1. Overview & Non-Negotiable Setup Invariants](#1-overview--non-negotiable-setup-invariants)
 - [2. Phased Setup Availability Matrix (Phases 0–5)](#2-phased-setup-availability-matrix-phases-05)
 - [3. Quick Start: Local Linux Developer Setup](#3-quick-start-local-linux-developer-setup)
-  - [3.1 Phase 0 Workspace Setup (Available Today)](#31-phase-0-workspace-setup-available-today)
+  - [3.1 Workspace Setup (Available Today)](#31-workspace-setup-available-today)
   - [3.2 Phase 1+ Local Linux Runtime Setup (`make dev-up` & `make setup-local`)](#32-phase-1-local-linux-runtime-setup-make-dev-up--make-setup-local)
   - [3.3 Local vs. Cloud Environment Policy Comparison](#33-local-vs-cloud-environment-policy-comparison)
 - [4. End-to-End Cloud Setup Process on Microsoft Azure AKS (Stages 0–8)](#4-end-to-end-cloud-setup-process-on-microsoft-azure-aks-stages-08)
@@ -55,8 +55,8 @@ Because PrincessPink is developed incrementally across six milestones ([`docs/RO
 
 | Project Phase | Active Setup Stages & Deliverables |
 | :--- | :--- |
-| **Phase 0 *(Current)*** | Architecture & design complete (`ADR-0017`, `docs/SETUP.md`). Contributors run [§3.1 Phase 0 Workspace Setup](#31-phase-0-workspace-setup-available-today) (`git clone`, Go 1.27+, `make tools`, `make check`, `make doc`, `make qodana`). |
-| **Phase 1 — Platform Foundation** | Local Linux `compose.yaml` (`postgres:18-alpine`, NATS JetStream), `make dev-up` / `make setup-local` / `make setup-verify` / `make setup-reset-local`, `libs/config` fail-fast transport validation, `user-admin migrate` + `user-admin bootstrap` (sealed `user_admin.system_state`, `BOOTSTRAP_ONBOARDING_ONLY` MFA/password rotation, initial GM nomination). |
+| **Phase 0 *(Complete)*** | Architecture & design complete (`ADR-0017`, `docs/SETUP.md`, Phase 0 exit audit `#54` signed off). |
+| **Phase 1 — Platform Foundation *(Current — 8/19 Tasks Done)*** | **Done on `main`:** Hardened Linux-only `Makefile` (`MODULE=`/`SERVICE=` scoping, `proto-gen-check`), all five `libs/*` modules (`uuid`, `config` fail-fast cloud TLS validation, `logging`, `telemetry`, `proto`), Linux-only `.github/workflows/ci.yml` with Qodana (`#17`), and Go `.github/dependabot.yml` (verified via [§3.1 Workspace Setup](#31-workspace-setup-available-today)). **Remaining in Phase 1:** Local Linux `compose.yaml` (`P1-09` / `#109`: `postgres:18-alpine`, NATS JetStream), `user-admin migrate` + `user-admin bootstrap` + `admin-recover-mfa` (`P1-10`–`P1-16`), and `make setup-local` / `make setup-verify` / `make setup-reset-local`. |
 | **Phase 2 — Character Sheet, Chat, Static Website & Frontend MVP** | Adds `website-service migrate`/`bootstrap` (protected `landing`, `imprint`, `privacy` safe placeholders), `chat-world-registry` & `chat-service` `migrate`/`bootstrap` (starter World Chat Servers), `character-registry migrate`, and Stage 8 6-page allow-list & login-wall edge verification against `frontend-gateway`. |
 | **Phase 3 — Core Reproduction Simulation Pipeline** | Adds Stage 4 read-only scientific reference SQLite SHA-256 manifest verification, `egg-reserves` & `ejaculation-cohorts` artifact storage initialization, `sim-clock migrate`, and opt-in `sim-character-generator bootstrap` (`SYSTEM_SEED` deterministic founder cohorts). |
 | **Phase 4 — Full Lifecycle, Gamification & Biology Statistics** | Adds `gamification-service migrate` and `stats-ingestor migrate`/`bootstrap` (`stats.*` schema, `STATS_HMAC_PEPPER_FILE` key fingerprint validation, `STATS_MIN_COHORT_K >= 10` fail-fast guard, and durable NATS JetStream consumer registration). |
@@ -68,7 +68,7 @@ Because PrincessPink is developed incrementally across six milestones ([`docs/RO
 
 PrincessPink strictly enforces a **Linux-binaries-only policy across Development (`Dev`), Testing (`Test`), and Production (`Prod`)** ([`ADR-0023`](architecture/ADR-0023-linux-binaries-only-for-dev-test-and-prod.md), [`ADR-0008`](architecture/ADR-0008-multi-module-makefile-build-automation.md)). **Windows and macOS binaries are neither published, nor tested, nor used.** Contributors on Windows or macOS workstations must run builds, tests, and local stacks inside a **Linux execution environment** (native Linux, a Linux Dev Container / Docker Linux container, a Linux VM, or Windows **WSL2** running Linux; see [`CONTRIBUTING.md`](../CONTRIBUTING.md)).
 
-### 3.1 Phase 0 Workspace Setup (Available Today)
+### 3.1 Workspace Setup (Available Today)
 
 Use these exact commands today to prepare a local Linux contributor workstation:
 
@@ -105,11 +105,11 @@ Use these exact commands today to prepare a local Linux contributor workstation:
    make qodana
    ```
 
-   *(During Phase 0, before Go modules are added under `libs/` and `services/`, `Makefile` targets exit cleanly with an informational message.)*
+   *(All five shared platform modules under `libs/`—`config`, `logging`, `proto`, `telemetry`, and `uuid`—are active in `go.work` and validated immediately by `make check`, `make doc`, `make proto-lint`, and `make proto-gen-check`, scoped optionally via `MODULE=libs/<name>`.)*
 
 ### 3.2 Phase 1+ Local Linux Runtime Setup (`make dev-up` & `make setup-local`)
 
-Once Phase 1 introduces `compose.yaml`, shared `libs/*`, and `services/user-admin` (followed by Phase 2–4 services), contributors spin up a complete local stack in four idempotent commands:
+Once the remaining Phase 1 infrastructure and service tasks introduce `compose.yaml` (`P1-09` / `#109`) and `services/user-admin` with `setup-local` / `setup-verify` (`P1-10`–`P1-16` / `#110`–`#116`), followed by Phase 2–4 services, contributors spin up a complete local stack in four idempotent commands:
 
 ```bash
 # 1. Start local PostgreSQL 18+, NATS JetStream, and available microservices

@@ -1,7 +1,7 @@
 # PrincessPink — System Context & Infrastructure Strategy
 
 - **Status:** Authoritative Specification *(Phase 0 Complete — Gate 2 / Issue `#49`, Reconciled via Phase 0 Exit Audit `#54`; defines the C4 Level 1 System Context, system boundaries, external dependencies, Microsoft Azure AKS infrastructure strategy, and local Linux `Makefile`/Docker Compose development orchestration across Phases 1–5)*
-- **Last Updated:** 2026-12-02
+- **Last Updated:** 2026-12-04
 - **License:** [BSD-3-Clause](../../LICENSE)
 - **Companion C4 Blueprint (Levels 1–4):** [`docs/architecture/c4-model.md`](c4-model.md)
 - **Authoritative References:** [`docs/Concept.md`](../Concept.md), [`docs/domain/data-models.md`](../domain/data-models.md), [`docs/api/README.md`](../api/README.md), [`docs/SETUP.md`](../SETUP.md), [`docs/ROADMAP.md`](../ROADMAP.md), [`Makefile`](../../Makefile), [`AGENTS.md`](../../AGENTS.md), [`CONTRIBUTING.md`](../../CONTRIBUTING.md), [`SECURITY.md`](../../SECURITY.md), [`ADR-0001`](ADR-0001-minimum-postgresql-version.md)–[`ADR-0023`](ADR-0023-linux-binaries-only-for-dev-test-and-prod.md)
@@ -348,8 +348,8 @@ flowchart TB
     subgraph CLI["Root Makefile Control Plane (ADR-0008, ADR-0023)"]
         M1["make dev-up / make dev-down<br/>(Docker Compose lifecycle)"]
         M2["make setup-local / make setup-verify /<br/>make setup-reset-local (ADR-0017)"]
-        M3["make build / test-race / test-sim /<br/>test-integration / check / doc / qodana<br/>[SERVICE=<name>]"]
-        M4["make proto-lint / proto-breaking /<br/>proto-gen / docker-build / docker-scan"]
+        M3["make build / test-race / test-sim /<br/>test-integration / check / doc / qodana<br/>[MODULE=<path> | SERVICE=<name>]"]
+        M4["make proto-lint / proto-breaking /<br/>proto-gen / proto-gen-check / docker-build / docker-scan"]
     end
 
     subgraph LocalFiles["Local Host Workspace & Untracked Dev State"]
@@ -379,7 +379,7 @@ flowchart TB
 
 ### 5.4 `Makefile` Orchestration & Incremental Compose Profiles
 
-Because PrincessPink grows from 1 backend service in Phase 1 (`user-admin`) to 35+ microservices by Phase 4–5, launching every container simultaneously on a laptop would waste memory and slow onboarding. Root `Makefile` + `compose.yaml` solve this cleanly using **single-service `SERVICE=<name>` scoping** and **Docker Compose profiles**:
+Because PrincessPink grows from 1 backend service in Phase 1 (`user-admin`) to 35+ microservices by Phase 4–5, launching every container simultaneously on a laptop would waste memory and slow onboarding. Root `Makefile` + `compose.yaml` solve this cleanly using **single-module `MODULE=<path>` / single-service `SERVICE=<name>` scoping** and **Docker Compose profiles**:
 
 #### Standard Local Developer Lifecycle (`Makefile`)
 
@@ -391,7 +391,7 @@ Because PrincessPink grows from 1 backend service in Phase 1 (`user-admin`) to 3
 | **Idempotent Local Bootstrap** | `make setup-local` | **Phase 1+** | Generates untracked `.local/secrets/*` (`0600`), creates PostgreSQL 18+ schemas & `<schema>_migrator`/`_app` roles, initializes JetStream streams, and executes implemented `<svc> migrate` + `<svc> bootstrap` subcommands (safe to re-run repeatedly). |
 | **Verify Setup & Security Gates** | `make setup-verify` | **Phase 1+** | Runs incremental Stage 8 assertions locally: Phase 1 verifies `/healthz`/`/readyz`, PG 18+ baseline, sealed `user_admin.system_state`, `BootstrapSystemAdmin` replay rejection & `REGISTRATION_PRIVILEGE_REJECTED`; Phase 2+ adds the strict 6-page allow-list, login wall, and `404` on public `/admin/system/*`. |
 | **Scoped Build & Fast Test Loop** | `make build SERVICE=<svc>`<br>`make test-race SERVICE=<svc>` | **Phase 1+** | Compiles static Linux binary (`GOOS=linux CGO_ENABLED=0`) into `bin/<svc>` with embedded `VERSION` `-ldflags`, and runs race-enabled Linux unit & `Example*` tests (`-race -count=1`). |
-| **Full Quality & Contract Gate** | `make check`<br>`make doc`<br>`make qodana`<br>`make proto-lint && make proto-breaking` | **Phase 0–1+** | Runs `fmt-check`, `vet`, `lint` (`.golangci.yml` + `ADR-0014`), `test-race`, `vuln`, `go doc -all -ex`, JetBrains Qodana (`qodana.yaml`), and `buf` Protobuf lint/breaking checks. |
+| **Full Quality & Contract Gate** | `make check`<br>`make doc`<br>`make qodana`<br>`make proto-lint && make proto-breaking && make proto-gen-check` | **Phase 0–1+** | Runs `fmt-check`, `vet`, `lint` (`.golangci.yml` + `ADR-0014`), `test-race`, `vuln`, `go doc -all -ex`, JetBrains Qodana (`qodana.yaml`), and `buf` Protobuf lint/breaking/clean-diff checks. |
 | **Scientific & Integration Suites** | `make test-sim`<br>`make test-integration` | **Phase 1–3+** | Runs fixed-seed cohort tests (`-tags=simulation`) and Testcontainers integration tests (`-tags=integration` spinning isolated `postgres:18-alpine` & NATS containers). |
 | **Container Build & CVE Scan** | `make docker-build SERVICE=<svc>`<br>`make docker-scan SERVICE=<svc>` | **Phase 1+** | Builds versioned Linux `distroless/static` OCI image and scans with Trivy (`HIGH,CRITICAL` fail gate). |
 | **Clean Reset / Shutdown** | `make dev-down`<br>`make setup-reset-local` | **Phase 1+** | Stops Compose stack preserving volumes (`dev-down`), or wipes local Compose volumes & `.local/` strictly under `ENVIRONMENT=local` to test clean first-run bootstrap (`setup-reset-local`). |
