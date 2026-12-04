@@ -32,4 +32,8 @@ var (
 	// configured, which is unsupported on Azure Database for PostgreSQL Flexible
 	// Server (ADR-0001, ADR-0006).
 	ErrUnsupportedPostgresIOMethod = errors.New("unsupported postgresql io_method")
+
+	// ErrTLSConfig indicates invalid, incomplete, or unreadable PEM certificate,
+	// private key, or CA bundle material (ADR-0012).
+	ErrTLSConfig = errors.New("invalid TLS configuration")
 )

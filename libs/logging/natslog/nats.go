@@ -235,22 +235,25 @@ func lookupHeader(header nats.Header, keys ...string) string {
 		if val := strings.TrimSpace(header.Get(key)); val != "" {
 			return val
 		}
-		if vals := header[key]; len(vals) > 0 {
-			for _, v := range vals {
-				if trimmed := strings.TrimSpace(v); trimmed != "" {
-					return trimmed
-				}
-			}
+		if val := firstTrimmedValue(header[key]); val != "" {
+			return val
 		}
 		// Fallback for non-canonical mixed-case raw map literals.
 		for k, vals := range header {
 			if strings.EqualFold(k, key) {
-				for _, v := range vals {
-					if trimmed := strings.TrimSpace(v); trimmed != "" {
-						return trimmed
-					}
+				if val := firstTrimmedValue(vals); val != "" {
+					return val
 				}
 			}
+		}
+	}
+	return ""
+}
+
+func firstTrimmedValue(vals []string) string {
+	for _, v := range vals {
+		if trimmed := strings.TrimSpace(v); trimmed != "" {
+			return trimmed
 		}
 	}
 	return ""

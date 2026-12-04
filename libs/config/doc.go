@@ -54,6 +54,12 @@
 // into libs/logging, libs/telemetry, /healthz probes, and gRPC service_version
 // metadata.
 //
+// [ParseTLSMinVersion], [LoadCertPool], [LoadKeyPair], [BuildServerTLSConfig],
+// and [BuildClientTLSConfig] provide shared PEM certificate-bundle, key-pair,
+// and hardened [*crypto/tls.Config] builders reused across libs/telemetry,
+// libs/proto/grpcutil, and microservices; ephemeral mTLS test fixtures live in
+// sibling package configtest.
+//
 // # Reusable Shared Blocks and Cloud Fail-Fast Guardrails
 //
 // This package exports ten reusable operational configuration blocks:

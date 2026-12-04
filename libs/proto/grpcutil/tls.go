@@ -4,11 +4,8 @@ package grpcutil
 
 import (
 	"crypto/tls"
-	"crypto/x509"
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 	"strings"
 
 	"google.golang.org/grpc/credentials"
@@ -17,10 +14,7 @@ import (
 	"github.com/ladrost/princesspink/libs/config"
 )
 
-const (
-	tlsVersion12 = "1.2"
-	tlsVersion13 = "1.3"
-)
+const tlsVersion13 = "1.3"
 
 // TLSConfig configures TLS 1.3 and mutual TLS (mTLS) transport credentials for
 // PrincessPink gRPC servers and clients (ADR-0005, ADR-0012).
@@ -80,8 +74,8 @@ func TLSConfigFromServerConfig(cfg config.ServerConfig) TLSConfig {
 // consistency.
 func (c TLSConfig) Validate() error {
 	var errs []error
-	if _, err := parseTLSMinVersion(c.MinVersion); err != nil {
-		errs = append(errs, err)
+	if _, err := config.ParseTLSMinVersion(c.MinVersion); err != nil {
+		errs = append(errs, fmt.Errorf("%w: %w", ErrInvalidConfig, err))
 	}
 	certSet := strings.TrimSpace(c.CertFile) != ""
 	keySet := strings.TrimSpace(c.KeyFile) != ""
@@ -188,34 +182,10 @@ func NewServerTLSConfig(env config.Environment, cfg TLSConfig) (*tls.Config, err
 	if !cfg.Enabled {
 		return nil, nil
 	}
-
-	minVersion, err := parseTLSMinVersion(cfg.MinVersion)
+	tlsCfg, err := config.BuildServerTLSConfig(env, cfg.toFileOptions())
 	if err != nil {
-		return nil, err
+		return nil, wrapGRPCTLSError(err)
 	}
-	if env.IsCloud() && minVersion < tls.VersionTLS13 {
-		return nil, fmt.Errorf("%w: %w: gRPC server TLS minimum version must be 1.3 in cloud environment %q", ErrInsecureCloudConfig, config.ErrInsecureCloudConfig, env)
-	}
-
-	cert, err := loadKeyPair(cfg.CertFile, cfg.KeyFile)
-	if err != nil {
-		return nil, err
-	}
-
-	tlsCfg := &tls.Config{
-		MinVersion:   minVersion,
-		Certificates: []tls.Certificate{cert},
-	}
-
-	if cfg.MTLSEnabled {
-		pool, poolErr := loadCertPool(cfg.CAFile)
-		if poolErr != nil {
-			return nil, poolErr
-		}
-		tlsCfg.ClientCAs = pool
-		tlsCfg.ClientAuth = tls.RequireAndVerifyClientCert
-	}
-
 	return tlsCfg, nil
 }
 
@@ -232,47 +202,33 @@ func NewClientTLSConfig(env config.Environment, cfg TLSConfig) (*tls.Config, err
 	if !cfg.Enabled {
 		return nil, nil
 	}
-
-	minVersion, err := parseTLSMinVersion(cfg.MinVersion)
+	tlsCfg, err := config.BuildClientTLSConfig(env, cfg.toFileOptions())
 	if err != nil {
-		return nil, err
+		return nil, wrapGRPCTLSError(err)
 	}
-	if env.IsCloud() && minVersion < tls.VersionTLS13 {
-		return nil, fmt.Errorf("%w: %w: gRPC client TLS minimum version must be 1.3 in cloud environment %q", ErrInsecureCloudConfig, config.ErrInsecureCloudConfig, env)
-	}
-
-	tlsCfg := &tls.Config{
-		MinVersion: minVersion,
-		ServerName: strings.TrimSpace(cfg.ServerName),
-	}
-
-	if cfg.InsecureSkipVerify {
-		if env.IsCloud() {
-			return nil, fmt.Errorf("%w: %w: gRPC client TLS InsecureSkipVerify is forbidden in cloud environment %q", ErrInsecureCloudConfig, config.ErrInsecureCloudConfig, env)
-		}
-		// Permitted strictly in ENVIRONMENT=local for self-signed local dev endpoints.
-		tlsCfg.InsecureSkipVerify = true
-	}
-
-	if strings.TrimSpace(cfg.CAFile) != "" {
-		pool, poolErr := loadCertPool(cfg.CAFile)
-		if poolErr != nil {
-			return nil, poolErr
-		}
-		tlsCfg.RootCAs = pool
-	} else if cfg.MTLSEnabled {
-		return nil, fmt.Errorf("%w: gRPC client TLS CAFile is required when MTLSEnabled is true", ErrTLSConfig)
-	}
-
-	if cfg.MTLSEnabled || strings.TrimSpace(cfg.CertFile) != "" {
-		cert, certErr := loadKeyPair(cfg.CertFile, cfg.KeyFile)
-		if certErr != nil {
-			return nil, certErr
-		}
-		tlsCfg.Certificates = []tls.Certificate{cert}
-	}
-
 	return tlsCfg, nil
+}
+
+func (c TLSConfig) toFileOptions() config.TLSFileOptions {
+	return config.TLSFileOptions{
+		MTLSEnabled:        c.MTLSEnabled,
+		MinVersion:         c.MinVersion,
+		CertFile:           c.CertFile,
+		KeyFile:            c.KeyFile,
+		CAFile:             c.CAFile,
+		ServerName:         c.ServerName,
+		InsecureSkipVerify: c.InsecureSkipVerify,
+	}
+}
+
+func wrapGRPCTLSError(err error) error {
+	if errors.Is(err, config.ErrInsecureCloudConfig) {
+		return fmt.Errorf("%w: %w", ErrInsecureCloudConfig, err)
+	}
+	if errors.Is(err, config.ErrInvalidValue) {
+		return fmt.Errorf("%w: %w", ErrInvalidConfig, err)
+	}
+	return fmt.Errorf("%w: %w", ErrTLSConfig, err)
 }
 
 // NewServerCredentials builds validated gRPC server
@@ -354,46 +310,4 @@ func validateCustomClientTLSConfig(env config.Environment, tlsCfg *tls.Config) e
 		errs = append(errs, fmt.Errorf("%w: %w: custom gRPC client TLS must configure mTLS client certificates in cloud environment %q", ErrInsecureCloudConfig, config.ErrInsecureCloudConfig, env))
 	}
 	return errors.Join(errs...)
-}
-
-func parseTLSMinVersion(raw string) (uint16, error) {
-	switch strings.TrimSpace(raw) {
-	case "", tlsVersion13:
-		return tls.VersionTLS13, nil
-	case tlsVersion12:
-		return tls.VersionTLS12, nil
-	default:
-		return 0, fmt.Errorf("%w: unsupported TLS minimum version %q (expected %q or %q)", ErrInvalidConfig, raw, tlsVersion12, tlsVersion13)
-	}
-}
-
-func loadCertPool(caFile string) (*x509.CertPool, error) {
-	cleaned := filepath.Clean(strings.TrimSpace(caFile))
-	if cleaned == "" || cleaned == "." {
-		return nil, fmt.Errorf("%w: CA file path must not be empty", ErrTLSConfig)
-	}
-	// CA bundle paths come exclusively from validated service configuration
-	// (mounted Key Vault CSI / cert-manager volumes or local test PKI paths).
-	pemBytes, err := os.ReadFile(cleaned)
-	if err != nil {
-		return nil, fmt.Errorf("%w: read CA bundle %q: %w", ErrTLSConfig, cleaned, err)
-	}
-	pool := x509.NewCertPool()
-	if !pool.AppendCertsFromPEM(pemBytes) {
-		return nil, fmt.Errorf("%w: parse CA bundle %q: no valid PEM certificates found", ErrTLSConfig, cleaned)
-	}
-	return pool, nil
-}
-
-func loadKeyPair(certFile, keyFile string) (tls.Certificate, error) {
-	cleanCert := filepath.Clean(strings.TrimSpace(certFile))
-	cleanKey := filepath.Clean(strings.TrimSpace(keyFile))
-	if cleanCert == "" || cleanCert == "." || cleanKey == "" || cleanKey == "." {
-		return tls.Certificate{}, fmt.Errorf("%w: TLS cert and key file paths must both be set", ErrTLSConfig)
-	}
-	cert, err := tls.LoadX509KeyPair(cleanCert, cleanKey)
-	if err != nil {
-		return tls.Certificate{}, fmt.Errorf("%w: load X.509 key pair (%q, %q): %w", ErrTLSConfig, cleanCert, cleanKey, err)
-	}
-	return cert, nil
 }

@@ -189,3 +189,21 @@ func WithDomainContext(ctx context.Context, dc DomainContext) context.Context {
 	ctx = WithWorldServerID(ctx, dc.WorldServerID)
 	return ctx
 }
+
+// DomainContextFromContext extracts all non-nil correlation and domain entity
+// identifiers stored in ctx into a [DomainContext]. Identifiers absent from ctx
+// remain zero-valued.
+func DomainContextFromContext(ctx context.Context) DomainContext {
+	corrID, _ := CorrelationIDFromContext(ctx)
+	userID, _ := UserIDFromContext(ctx)
+	groupID, _ := GroupIDFromContext(ctx)
+	charID, _ := CharacterIDFromContext(ctx)
+	worldID, _ := WorldServerIDFromContext(ctx)
+	return DomainContext{
+		CorrelationID: corrID,
+		UserID:        userID,
+		GroupID:       groupID,
+		CharacterID:   charID,
+		WorldServerID: worldID,
+	}
+}

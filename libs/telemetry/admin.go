@@ -468,8 +468,8 @@ func (c AdminConfig) Validate() error {
 	if c.ShutdownTimeout < 0 {
 		errs = append(errs, fmt.Errorf("%w: admin ShutdownTimeout must be >= 0 (got %s)", ErrInvalidConfig, c.ShutdownTimeout))
 	}
-	if _, err := parseTLSMinVersion(c.TLSMinVersion); err != nil {
-		errs = append(errs, err)
+	if _, err := config.ParseTLSMinVersion(c.TLSMinVersion); err != nil {
+		errs = append(errs, fmt.Errorf("%w: %w", ErrInvalidConfig, err))
 	}
 
 	if c.TLSEnabled {

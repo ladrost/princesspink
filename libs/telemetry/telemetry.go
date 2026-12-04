@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"math"
 	"net"
 	"net/http"
 	"net/url"
@@ -392,33 +391,8 @@ func normalizeAndValidateConfig(cfg Config, optionErrs []error) (config.ServiceI
 		normTel.ShutdownTimeout = DefaultShutdownTimeout
 	}
 
-	if math.IsNaN(normTel.TraceSampleRatio) || math.IsInf(normTel.TraceSampleRatio, 0) || normTel.TraceSampleRatio < 0 || normTel.TraceSampleRatio > 1 {
-		errs = append(errs, fmt.Errorf("%w: OTEL_TRACE_SAMPLE_RATIO must be in [0.0, 1.0] (got %v)", ErrInvalidConfig, normTel.TraceSampleRatio))
-	}
-	if normTel.AdminPort < minTCPPort || normTel.AdminPort > maxTCPPort {
-		errs = append(errs, fmt.Errorf("%w: TELEMETRY_ADMIN_PORT must be in [%d, %d] (got %d)", ErrInvalidConfig, minTCPPort, maxTCPPort, normTel.AdminPort))
-	}
-	if normTel.ShutdownTimeout <= 0 {
-		errs = append(errs, fmt.Errorf("%w: TELEMETRY_SHUTDOWN_TIMEOUT must be > 0 (got %s)", ErrInvalidConfig, normTel.ShutdownTimeout))
-	}
-	if _, err := parseTLSMinVersion(normTel.OTLPTLSMinVersion); err != nil {
-		errs = append(errs, err)
-	}
-	if normTel.OTLPEndpoint != "" {
-		if _, _, err := parseAndNormalizeOTLPEndpoint(normTel.OTLPEndpoint); err != nil {
-			errs = append(errs, err)
-		}
-	}
-	if normTel.OTLPInsecure && normTel.OTLPTLSEnabled {
-		errs = append(errs, fmt.Errorf("%w: OTEL_EXPORTER_OTLP_INSECURE and OTEL_EXPORTER_OTLP_TLS_ENABLED cannot both be true", ErrInvalidConfig))
-	}
-	if normTel.OTLPMTLSEnabled {
-		if !normTel.OTLPTLSEnabled {
-			errs = append(errs, fmt.Errorf("%w: OTEL_EXPORTER_OTLP_TLS_ENABLED must be true when OTEL_EXPORTER_OTLP_MTLS_ENABLED=true", ErrInvalidConfig))
-		}
-		if strings.TrimSpace(normTel.OTLPTLSCertFile) == "" || strings.TrimSpace(normTel.OTLPTLSKeyFile) == "" || strings.TrimSpace(normTel.OTLPTLSCAFile) == "" {
-			errs = append(errs, fmt.Errorf("%w: OTLP TLS cert, key, and CA files are required when OTEL_EXPORTER_OTLP_MTLS_ENABLED=true", ErrInvalidConfig))
-		}
+	if err := normTel.Validate(); err != nil {
+		errs = append(errs, fmt.Errorf("%w: %w", ErrInvalidConfig, err))
 	}
 
 	if normService.Environment.IsValid() && normService.Environment.IsCloud() {

@@ -4,6 +4,7 @@ package logging_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -534,5 +535,24 @@ func TestNewTestLoggerConcurrencyAndReset(t *testing.T) {
 	logger.WarnContext(ctx, "emitted at WARN")
 	if recorder.Len() != 1 {
 		t.Fatalf("expected 1 record after raising test level to WARN, got %d", recorder.Len())
+	}
+}
+
+func TestDomainContextFromContext(t *testing.T) {
+	t.Parallel()
+
+	var nilCtx context.Context
+	if got := logging.DomainContextFromContext(nilCtx); got != (logging.DomainContext{}) {
+		t.Fatalf("DomainContextFromContext(nil) = %+v, want zero value", got)
+	}
+
+	want := logging.DomainContext{
+		CorrelationID: uuid.MustParseCorrelationID("0193a8b2-c4d5-7e6f-8a9b-0c1d2e3f4a5b"),
+		UserID:        uuid.MustParseUserID("0193a8b2-c4d5-7e6f-8a9b-0c1d2e3f4a5c"),
+		GroupID:       uuid.MustParseGroupID("0193a8b2-c4d5-7e6f-8a9b-0c1d2e3f4a5d"),
+	}
+	ctx := logging.WithDomainContext(t.Context(), want)
+	if got := logging.DomainContextFromContext(ctx); got != want {
+		t.Fatalf("DomainContextFromContext() = %+v, want %+v", got, want)
 	}
 }

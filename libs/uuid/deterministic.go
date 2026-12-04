@@ -6,8 +6,6 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"sync"
-
-	guuid "github.com/google/uuid"
 )
 
 const (
@@ -46,7 +44,7 @@ func Deterministic(seed string) UUID {
 	b[6] = (version7 << 4) | (b[6] & 0x0f)
 	b[8] = rfc9562VariantBits | (b[8] & 0x3f)
 
-	return UUID{raw: guuid.UUID(b)}
+	return UUID{raw: b}
 }
 
 // DeterministicGenerator produces a reproducible, strictly monotonically
@@ -111,7 +109,7 @@ func (g *DeterministicGenerator) Next() UUID {
 	copy(b[8:], digest[:8])
 	b[8] = rfc9562VariantBits | (b[8] & 0x3f)
 
-	return UUID{raw: guuid.UUID(b)}
+	return UUID{raw: b}
 }
 
 // Length-prefixes domain and seed alongside a big-endian step counter to

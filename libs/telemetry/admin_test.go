@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/ladrost/princesspink/libs/config"
+	"github.com/ladrost/princesspink/libs/config/configtest"
 	"github.com/ladrost/princesspink/libs/telemetry"
 )
 
@@ -67,7 +68,7 @@ func TestHealthzAndReadyzProbesAndMarkNotReadyDrain(t *testing.T) {
 	if err := rt.RegisterReadinessCheck("postgres", func(_ context.Context) error {
 		pgCalls.Add(1)
 		if pgFailing.Load() {
-			return errors.New("postgres://app:supersecret@pg.internal:5432/pp failed")
+			return errors.New("host=pg.internal port=5432 dbname=pp user=app failed: internal-probe-detail")
 		}
 		return nil
 	}); err != nil {
@@ -142,7 +143,7 @@ func TestHealthzAndReadyzProbesAndMarkNotReadyDrain(t *testing.T) {
 	if failRec.Code != http.StatusServiceUnavailable {
 		t.Fatalf("GET /readyz with failing postgres status = %d, want 503", failRec.Code)
 	}
-	if strings.Contains(failRec.Body.String(), "supersecret") {
+	if strings.Contains(failRec.Body.String(), "pg.internal") || strings.Contains(failRec.Body.String(), "internal-probe-detail") {
 		t.Fatalf("/readyz leaked raw dependency error into response: %s", failRec.Body.String())
 	}
 	pgFailing.Store(false)
@@ -233,7 +234,7 @@ func TestReadinessHandlesTimeoutAndPanicSafely(t *testing.T) {
 }
 
 func TestAdminServerCloudMTLSFailFastAndHandshake(t *testing.T) {
-	pki := generateTestPKI(t)
+	pki := configtest.NewTestPKI(t, "telemetry-client")
 	ctx := context.Background()
 
 	// Cloud environments must fail fast if TLS or mTLS is disabled on the admin server.
@@ -276,9 +277,9 @@ func TestAdminServerCloudMTLSFailFastAndHandshake(t *testing.T) {
 				OTLPTLSEnabled:    true,
 				OTLPMTLSEnabled:   true,
 				OTLPTLSMinVersion: "1.3",
-				OTLPTLSCertFile:   pki.clientCertFile,
-				OTLPTLSKeyFile:    pki.clientKeyFile,
-				OTLPTLSCAFile:     pki.caCertFile,
+				OTLPTLSCertFile:   pki.ClientCertFile,
+				OTLPTLSKeyFile:    pki.ClientKeyFile,
+				OTLPTLSCAFile:     pki.CACertFile,
 				TraceSampleRatio:  1.0,
 				MetricsEnabled:    true,
 				MetricsTLSEnabled: true,
@@ -291,9 +292,9 @@ func TestAdminServerCloudMTLSFailFastAndHandshake(t *testing.T) {
 				TLSEnabled:    true,
 				MTLSEnabled:   true,
 				TLSMinVersion: "1.3",
-				TLSCertFile:   pki.serverCertFile,
-				TLSKeyFile:    pki.serverKeyFile,
-				TLSCAFile:     pki.caCertFile,
+				TLSCertFile:   pki.ServerCertFile,
+				TLSKeyFile:    pki.ServerKeyFile,
+				TLSCAFile:     pki.CACertFile,
 			},
 		},
 		config.NewBuildInfo("1.0.0", "abcdef0", "2026-12-03T10:00:00Z"),
@@ -327,7 +328,7 @@ func TestAdminServerCloudMTLSFailFastAndHandshake(t *testing.T) {
 		serveErrCh <- srv.Serve(ln)
 	}()
 
-	caPEM, err := os.ReadFile(pki.caCertFile)
+	caPEM, err := os.ReadFile(pki.CACertFile)
 	if err != nil {
 		t.Fatalf("read CA cert: %v", err)
 	}
@@ -336,11 +337,11 @@ func TestAdminServerCloudMTLSFailFastAndHandshake(t *testing.T) {
 		t.Fatal("failed to append CA PEM")
 	}
 
-	validClientCert, err := tls.LoadX509KeyPair(pki.clientCertFile, pki.clientKeyFile)
+	validClientCert, err := tls.LoadX509KeyPair(pki.ClientCertFile, pki.ClientKeyFile)
 	if err != nil {
 		t.Fatalf("load valid client cert: %v", err)
 	}
-	untrustedClientCert, err := tls.LoadX509KeyPair(pki.otherCertFile, pki.otherKeyFile)
+	untrustedClientCert, err := tls.LoadX509KeyPair(pki.OtherCertFile, pki.OtherKeyFile)
 	if err != nil {
 		t.Fatalf("load untrusted client cert: %v", err)
 	}
@@ -445,7 +446,7 @@ func TestAdminServerCloudMTLSFailFastAndHandshake(t *testing.T) {
 }
 
 func TestAdminServerWithAdminTLSOption(t *testing.T) {
-	pki := generateTestPKI(t)
+	pki := configtest.NewTestPKI(t, "telemetry-client")
 
 	// Cloud mode with WithAdminTLS(..., mtls=true) enables TLS 1.3 + mTLS.
 	cloudProbes := telemetry.NewProbeRegistry(
@@ -462,7 +463,7 @@ func TestAdminServerWithAdminTLSOption(t *testing.T) {
 		cloudProbes,
 		nil,
 		telemetry.WithAdminAddr("127.0.0.1", 0),
-		telemetry.WithAdminTLS(pki.serverCertFile, pki.serverKeyFile, pki.caCertFile, true),
+		telemetry.WithAdminTLS(pki.ServerCertFile, pki.ServerKeyFile, pki.CACertFile, true),
 	)
 	if err != nil {
 		t.Fatalf("NewAdminServer(WithAdminTLS cloud mTLS) error: %v", err)
@@ -481,7 +482,7 @@ func TestAdminServerWithAdminTLSOption(t *testing.T) {
 		},
 		cloudProbes,
 		nil,
-		telemetry.WithAdminTLS(pki.serverCertFile, pki.serverKeyFile, pki.caCertFile, false),
+		telemetry.WithAdminTLS(pki.ServerCertFile, pki.ServerKeyFile, pki.CACertFile, false),
 	); !errors.Is(cloudErr, telemetry.ErrInsecureCloudConfig) {
 		t.Fatalf("NewAdminServer(WithAdminTLS cloud without mTLS) err = %v, want ErrInsecureCloudConfig", cloudErr)
 	}
@@ -500,7 +501,7 @@ func TestAdminServerWithAdminTLSOption(t *testing.T) {
 		},
 		localProbes,
 		nil,
-		telemetry.WithAdminTLS(pki.serverCertFile, pki.serverKeyFile, "", false),
+		telemetry.WithAdminTLS(pki.ServerCertFile, pki.ServerKeyFile, "", false),
 	)
 	if err != nil {
 		t.Fatalf("NewAdminServer(WithAdminTLS local TLS) error: %v", err)

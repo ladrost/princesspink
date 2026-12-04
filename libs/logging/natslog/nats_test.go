@@ -74,24 +74,19 @@ func TestInjectHeadersAndExtractMsgContextRoundTrip(t *testing.T) {
 		t.Fatalf("parse span id: %v", err)
 	}
 
-	corrID := uuid.MustParseCorrelationID("0193a8b2-c4d5-7e6f-8a9b-0c1d2e3f4a5b")
-	userID := uuid.MustParseUserID("0193a8b2-c4d5-7e6f-8a9b-0c1d2e3f4a5c")
-	groupID := uuid.MustParseGroupID("0193a8b2-c4d5-7e6f-8a9b-0c1d2e3f4a5d")
-	charID := uuid.MustParseCharacterID("0193a8b2-c4d5-7e6f-8a9b-0c1d2e3f4a5e")
-	worldID := uuid.MustParseWorldServerID("0193a8b2-c4d5-7e6f-8a9b-0c1d2e3f4a5f")
-
+	wantDC := logging.DomainContext{
+		CorrelationID: uuid.MustParseCorrelationID("0193a8b2-c4d5-7e6f-8a9b-0c1d2e3f4a5b"),
+		UserID:        uuid.MustParseUserID("0193a8b2-c4d5-7e6f-8a9b-0c1d2e3f4a5c"),
+		GroupID:       uuid.MustParseGroupID("0193a8b2-c4d5-7e6f-8a9b-0c1d2e3f4a5d"),
+		CharacterID:   uuid.MustParseCharacterID("0193a8b2-c4d5-7e6f-8a9b-0c1d2e3f4a5e"),
+		WorldServerID: uuid.MustParseWorldServerID("0193a8b2-c4d5-7e6f-8a9b-0c1d2e3f4a5f"),
+	}
 	srcCtx := trace.ContextWithSpanContext(t.Context(), trace.NewSpanContext(trace.SpanContextConfig{
 		TraceID:    traceID,
 		SpanID:     spanID,
 		TraceFlags: trace.FlagsSampled,
 	}))
-	srcCtx = logging.WithDomainContext(srcCtx, logging.DomainContext{
-		CorrelationID: corrID,
-		UserID:        userID,
-		GroupID:       groupID,
-		CharacterID:   charID,
-		WorldServerID: worldID,
-	})
+	srcCtx = logging.WithDomainContext(srcCtx, wantDC)
 
 	header := natslog.InjectHeaders(srcCtx, nil)
 	msg := &nats.Msg{
@@ -105,20 +100,8 @@ func TestInjectHeadersAndExtractMsgContextRoundTrip(t *testing.T) {
 	if gotSC.TraceID() != traceID || gotSC.SpanID() != spanID {
 		t.Errorf("span context = (%s, %s), want (%s, %s)", gotSC.TraceID(), gotSC.SpanID(), traceID, spanID)
 	}
-	if got, _ := logging.CorrelationIDFromContext(extracted); got != corrID {
-		t.Errorf("correlation_id = %s, want %s", got, corrID)
-	}
-	if got, _ := logging.UserIDFromContext(extracted); got != userID {
-		t.Errorf("user_uuid = %s, want %s", got, userID)
-	}
-	if got, _ := logging.GroupIDFromContext(extracted); got != groupID {
-		t.Errorf("group_id = %s, want %s", got, groupID)
-	}
-	if got, _ := logging.CharacterIDFromContext(extracted); got != charID {
-		t.Errorf("character_uuid = %s, want %s", got, charID)
-	}
-	if got, _ := logging.WorldServerIDFromContext(extracted); got != worldID {
-		t.Errorf("world_server_id = %s, want %s", got, worldID)
+	if gotDC := logging.DomainContextFromContext(extracted); gotDC != wantDC {
+		t.Errorf("domain context = %+v, want %+v", gotDC, wantDC)
 	}
 }
 

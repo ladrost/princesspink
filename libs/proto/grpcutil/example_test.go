@@ -53,6 +53,57 @@ func ExampleValidateTransportCredentials() {
 	// prod rejected: true
 }
 
+func startExampleLoopbackServer(ctx context.Context, srv *grpcutil.Server) (string, func()) {
+	var lc net.ListenConfig
+	ln, err := lc.Listen(ctx, "tcp", "127.0.0.1:0")
+	if err != nil {
+		panic(err)
+	}
+	go func() {
+		if serveErr := srv.Serve(ln); serveErr != nil {
+			panic(serveErr)
+		}
+	}()
+	return ln.Addr().String(), func() {
+		if shutErr := srv.Shutdown(ctx); shutErr != nil {
+			panic(shutErr)
+		}
+	}
+}
+
+func dialExampleLocalClient(target string) (*grpc.ClientConn, func()) {
+	conn, err := grpcutil.NewClient(grpcutil.ClientConfig{
+		Target:         target,
+		Environment:    config.EnvironmentLocal,
+		ServiceVersion: "0.2.0",
+		DefaultTimeout: 2 * time.Second,
+	})
+	if err != nil {
+		panic(err)
+	}
+	return conn, func() {
+		if closeErr := conn.Close(); closeErr != nil {
+			panic(closeErr)
+		}
+	}
+}
+
+func startExampleAuthServer(ctx context.Context, serverVersion string) (string, func()) {
+	srv, err := grpcutil.NewServer(grpcutil.ServerConfig{
+		Service: config.ServiceInfo{
+			Name:        "user-admin",
+			Namespace:   "user-admin",
+			Environment: config.EnvironmentLocal,
+		},
+		Build: config.NewBuildInfo(serverVersion, "a1b2c3d", "2026-12-03T18:00:00Z"),
+	})
+	if err != nil {
+		panic(err)
+	}
+	useradminv1.RegisterAuthServiceServer(srv, &exampleAuthServer{serverVersion: serverVersion})
+	return startExampleLoopbackServer(ctx, srv)
+}
+
 func ExampleNewServer() {
 	ctx := context.Background()
 
@@ -68,36 +119,11 @@ func ExampleNewServer() {
 		panic(err)
 	}
 
-	var lc net.ListenConfig
-	ln, err := lc.Listen(ctx, "tcp", "127.0.0.1:0")
-	if err != nil {
-		panic(err)
-	}
-	go func() {
-		if serveErr := srv.Serve(ln); serveErr != nil {
-			panic(serveErr)
-		}
-	}()
-	defer func() {
-		if shutErr := srv.Shutdown(ctx); shutErr != nil {
-			panic(shutErr)
-		}
-	}()
+	addr, stopServer := startExampleLoopbackServer(ctx, srv)
+	defer stopServer()
 
-	conn, err := grpcutil.NewClient(grpcutil.ClientConfig{
-		Target:         ln.Addr().String(),
-		Environment:    config.EnvironmentLocal,
-		ServiceVersion: "0.2.0",
-		DefaultTimeout: 2 * time.Second,
-	})
-	if err != nil {
-		panic(err)
-	}
-	defer func() {
-		if closeErr := conn.Close(); closeErr != nil {
-			panic(closeErr)
-		}
-	}()
+	conn, closeConn := dialExampleLocalClient(addr)
+	defer closeConn()
 
 	healthClient := healthpb.NewHealthClient(conn)
 	before, err := healthClient.Check(ctx, &healthpb.HealthCheckRequest{})
@@ -123,37 +149,11 @@ func ExampleNewServer() {
 func ExampleNewClient() {
 	ctx := context.Background()
 
-	srv, err := grpcutil.NewServer(grpcutil.ServerConfig{
-		Service: config.ServiceInfo{
-			Name:        "user-admin",
-			Namespace:   "user-admin",
-			Environment: config.EnvironmentLocal,
-		},
-		Build: config.NewBuildInfo("0.1.0", "a1b2c3d", "2026-12-03T18:00:00Z"),
-	})
-	if err != nil {
-		panic(err)
-	}
-	useradminv1.RegisterAuthServiceServer(srv, &exampleAuthServer{serverVersion: "0.1.0"})
-
-	var lc net.ListenConfig
-	ln, err := lc.Listen(ctx, "tcp", "127.0.0.1:0")
-	if err != nil {
-		panic(err)
-	}
-	go func() {
-		if serveErr := srv.Serve(ln); serveErr != nil {
-			panic(serveErr)
-		}
-	}()
-	defer func() {
-		if shutErr := srv.Shutdown(ctx); shutErr != nil {
-			panic(shutErr)
-		}
-	}()
+	addr, stopServer := startExampleAuthServer(ctx, "0.1.0")
+	defer stopServer()
 
 	conn, err := grpcutil.NewClient(grpcutil.ClientConfig{
-		Target:         ln.Addr().String(),
+		Target:         addr,
 		Environment:    config.EnvironmentLocal,
 		ServiceVersion: "0.2.0",
 		DefaultTimeout: 2 * time.Second,

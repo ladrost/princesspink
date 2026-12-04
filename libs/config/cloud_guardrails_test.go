@@ -535,7 +535,7 @@ func TestStandaloneValidateCloudTLSAndIoUring(t *testing.T) {
 	if err := config.ValidateCloudTLS(nilPtr, config.EnvironmentProd); !errors.Is(err, config.ErrInvalidTarget) {
 		t.Fatalf("ValidateCloudTLS(nilPtr) = %v, want ErrInvalidTarget", err)
 	}
-	if err := config.ValidateCloudTLS(pg, config.Environment("invalid")); !errors.Is(err, config.ErrInvalidValue) {
+	if err := config.ValidateCloudTLS(pg, "invalid"); !errors.Is(err, config.ErrInvalidValue) {
 		t.Fatalf("ValidateCloudTLS(invalid env) = %v, want ErrInvalidValue", err)
 	}
 }
@@ -656,7 +656,7 @@ func TestBlockValidationEdgeCases(t *testing.T) {
 		if err := (config.ServiceInfo{Name: "bad name", Namespace: "ns", Environment: config.EnvironmentLocal}).Validate(); !errors.Is(err, config.ErrInvalidValue) {
 			t.Fatalf("whitespace name err = %v, want ErrInvalidValue", err)
 		}
-		if err := (config.ServiceInfo{Name: "", Namespace: "", Environment: config.Environment("bad")}).Validate(); !errors.Is(err, config.ErrMissingRequired) {
+		if err := (config.ServiceInfo{Name: "", Namespace: "", Environment: "bad"}).Validate(); !errors.Is(err, config.ErrMissingRequired) {
 			t.Fatalf("empty name err = %v, want ErrMissingRequired", err)
 		}
 	})

@@ -35,6 +35,7 @@ Key capabilities:
    - `OTEL_EXPORTER_OTLP_INSECURE=true`, plaintext `http://`/`grpc://` OTLP endpoints, or unencrypted `/metrics` on `TelemetryConfig` (`ADR-0004`).
    - Non-JSON `LOG_FORMAT` in cloud (`ADR-0003`) or plaintext `http://` `SQLITE_BLOB_ENDPOINT`.
    - `local_mock`/`local_docker` providers, `local_mock`/`client_secret`/`static_secret` auth modes, non-empty `SYSADMIN_AZURE_CLIENT_SECRET` (or `*_FILE`), disabled `REQUIRE_ADMIN_MFA`, or missing Azure RG-scoped identity fields on `SysAdminAzureConfig` (`ADR-0016`).
+6. **Shared TLS PEM Loaders, Builders & Test PKI Fixtures:** `ParseTLSMinVersion`, `LoadCertPool`, `LoadKeyPair`, `BuildServerTLSConfig`, and `BuildClientTLSConfig` assemble validated PEM CA bundles, key pairs, and TLS 1.3 / mTLS configs consistently across `libs/telemetry`, `libs/proto/grpcutil`, and services; `libs/config/configtest` supplies ephemeral ECDSA P-256 mTLS fixtures strictly for test packages.
 
 ---
 

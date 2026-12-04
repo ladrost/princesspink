@@ -4,16 +4,9 @@ package grpcutil_test
 
 import (
 	"context"
-	"crypto/ecdsa"
-	"crypto/elliptic"
-	"crypto/rand"
 	"crypto/tls"
-	"crypto/x509"
-	"crypto/x509/pkix"
-	"encoding/pem"
 	"errors"
 	"io"
-	"math/big"
 	"net"
 	"os"
 	"path/filepath"
@@ -38,6 +31,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/ladrost/princesspink/libs/config"
+	"github.com/ladrost/princesspink/libs/config/configtest"
 	"github.com/ladrost/princesspink/libs/logging"
 	"github.com/ladrost/princesspink/libs/logging/grpclog"
 	commonv1 "github.com/ladrost/princesspink/libs/proto/gen/go/princesspink/common/v1"
@@ -48,159 +42,38 @@ import (
 	"github.com/ladrost/princesspink/libs/uuid"
 )
 
-type testPKI struct {
-	caCertFile     string
-	serverCertFile string
-	serverKeyFile  string
-	clientCertFile string
-	clientKeyFile  string
-	otherCAFile    string
-	otherCertFile  string
-	otherKeyFile   string
-	caPool         *x509.CertPool
-	serverCert     tls.Certificate
-	clientCert     tls.Certificate
-}
-
-func generateTestPKI(t *testing.T) testPKI {
+func newTestTelemetry(t *testing.T) (*telemetry.Runtime, *tracetest.InMemoryExporter) {
 	t.Helper()
 
-	dir := t.TempDir()
-
-	caCert, caKey, caPEM := createTestCA(t, "PrincessPink Test CA")
-	otherCACert, otherCAKey, otherCAPEM := createTestCA(t, "Untrusted Test CA")
-
-	serverCertPEM, serverKeyPEM := createSignedCert(
-		t, caCert, caKey, "localhost",
-		[]string{"localhost"},
-		[]net.IP{net.ParseIP("127.0.0.1")},
-		x509.ExtKeyUsageServerAuth,
+	exporter := tracetest.NewInMemoryExporter()
+	rt, err := telemetry.Init(
+		t.Context(),
+		telemetry.Config{
+			Service: config.ServiceInfo{
+				Name:        "user-admin",
+				Namespace:   "user-admin",
+				Environment: config.EnvironmentLocal,
+			},
+			Telemetry: config.TelemetryConfig{
+				TraceSampleRatio: 1.0,
+				MetricsEnabled:   false,
+				ShutdownTimeout:  2 * time.Second,
+			},
+		},
+		config.NewBuildInfo("0.4.0", "deadbee", "2026-12-03T18:00:00Z"),
+		telemetry.WithSpanExporter(exporter),
+		telemetry.WithSyncSpanProcessor(),
+		telemetry.WithRegisterGlobals(false),
 	)
-	clientCertPEM, clientKeyPEM := createSignedCert(
-		t, caCert, caKey, "frontend-gateway",
-		nil, nil,
-		x509.ExtKeyUsageClientAuth,
-	)
-	otherCertPEM, otherKeyPEM := createSignedCert(
-		t, otherCACert, otherCAKey, "untrusted-client",
-		nil, nil,
-		x509.ExtKeyUsageClientAuth,
-	)
-
-	writeFile := func(name string, data []byte) string {
-		t.Helper()
-		path := filepath.Join(dir, name)
-		if err := os.WriteFile(path, data, 0o600); err != nil {
-			t.Fatalf("write %s: %v", name, err)
+	if err != nil {
+		t.Fatalf("telemetry.Init() error: %v", err)
+	}
+	t.Cleanup(func() {
+		if shutErr := rt.Shutdown(context.Background()); shutErr != nil {
+			t.Errorf("telemetry.Shutdown() error: %v", shutErr)
 		}
-		return path
-	}
-
-	caPool := x509.NewCertPool()
-	if !caPool.AppendCertsFromPEM(caPEM) {
-		t.Fatal("append CA cert to pool failed")
-	}
-	serverPair, err := tls.X509KeyPair(serverCertPEM, serverKeyPEM)
-	if err != nil {
-		t.Fatalf("load server keypair: %v", err)
-	}
-	clientPair, err := tls.X509KeyPair(clientCertPEM, clientKeyPEM)
-	if err != nil {
-		t.Fatalf("load client keypair: %v", err)
-	}
-
-	return testPKI{
-		caCertFile:     writeFile("ca.crt", caPEM),
-		serverCertFile: writeFile("server.crt", serverCertPEM),
-		serverKeyFile:  writeFile("server.key", serverKeyPEM),
-		clientCertFile: writeFile("client.crt", clientCertPEM),
-		clientKeyFile:  writeFile("client.key", clientKeyPEM),
-		otherCAFile:    writeFile("other-ca.crt", otherCAPEM),
-		otherCertFile:  writeFile("other-client.crt", otherCertPEM),
-		otherKeyFile:   writeFile("other-client.key", otherKeyPEM),
-		caPool:         caPool,
-		serverCert:     serverPair,
-		clientCert:     clientPair,
-	}
-}
-
-func createTestCA(t *testing.T, commonName string) (*x509.Certificate, *ecdsa.PrivateKey, []byte) {
-	t.Helper()
-
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		t.Fatalf("generate CA key: %v", err)
-	}
-	serial, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 62))
-	if err != nil {
-		t.Fatalf("generate CA serial: %v", err)
-	}
-
-	tmpl := &x509.Certificate{
-		SerialNumber:          serial,
-		Subject:               pkix.Name{CommonName: commonName},
-		NotBefore:             time.Now().Add(-time.Hour),
-		NotAfter:              time.Now().Add(24 * time.Hour),
-		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageCRLSign,
-		BasicConstraintsValid: true,
-		IsCA:                  true,
-	}
-
-	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
-	if err != nil {
-		t.Fatalf("create CA cert: %v", err)
-	}
-	cert, err := x509.ParseCertificate(der)
-	if err != nil {
-		t.Fatalf("parse CA cert: %v", err)
-	}
-	certPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
-	return cert, key, certPEM
-}
-
-func createSignedCert(
-	t *testing.T,
-	caCert *x509.Certificate,
-	caKey *ecdsa.PrivateKey,
-	commonName string,
-	dnsNames []string,
-	ips []net.IP,
-	extUsage x509.ExtKeyUsage,
-) ([]byte, []byte) {
-	t.Helper()
-
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		t.Fatalf("generate leaf key: %v", err)
-	}
-	serial, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 62))
-	if err != nil {
-		t.Fatalf("generate leaf serial: %v", err)
-	}
-
-	tmpl := &x509.Certificate{
-		SerialNumber: serial,
-		Subject:      pkix.Name{CommonName: commonName},
-		NotBefore:    time.Now().Add(-time.Hour),
-		NotAfter:     time.Now().Add(24 * time.Hour),
-		KeyUsage:     x509.KeyUsageDigitalSignature,
-		ExtKeyUsage:  []x509.ExtKeyUsage{extUsage},
-		DNSNames:     dnsNames,
-		IPAddresses:  ips,
-	}
-
-	der, err := x509.CreateCertificate(rand.Reader, tmpl, caCert, &key.PublicKey, caKey)
-	if err != nil {
-		t.Fatalf("create leaf cert: %v", err)
-	}
-	keyDER, err := x509.MarshalECPrivateKey(key)
-	if err != nil {
-		t.Fatalf("marshal leaf key: %v", err)
-	}
-
-	certPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
-	keyPEM := pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER})
-	return certPEM, keyPEM
+	})
+	return rt, exporter
 }
 
 type capturedRPC struct {
@@ -403,7 +276,7 @@ func startServerLoopback(t *testing.T, srv *grpcutil.Server) string {
 func TestCloudMTLSEnforcementRejectsInsecureConfigsAndCredentials(t *testing.T) {
 	t.Parallel()
 
-	pki := generateTestPKI(t)
+	pki := configtest.NewTestPKI(t, "frontend-gateway")
 	cloudEnvs := []config.Environment{
 		config.EnvironmentDev,
 		config.EnvironmentStaging,
@@ -418,9 +291,9 @@ func TestCloudMTLSEnforcementRejectsInsecureConfigsAndCredentials(t *testing.T) 
 			TLSEnabled:      true,
 			MTLSEnabled:     true,
 			TLSMinVersion:   "1.3",
-			TLSCertFile:     pki.serverCertFile,
-			TLSKeyFile:      pki.serverKeyFile,
-			TLSCAFile:       pki.caCertFile,
+			TLSCertFile:     pki.ServerCertFile,
+			TLSKeyFile:      pki.ServerKeyFile,
+			TLSCAFile:       pki.CACertFile,
 		}
 	}
 
@@ -429,9 +302,9 @@ func TestCloudMTLSEnforcementRejectsInsecureConfigsAndCredentials(t *testing.T) 
 			Enabled:     true,
 			MTLSEnabled: true,
 			MinVersion:  "1.3",
-			CertFile:    pki.clientCertFile,
-			KeyFile:     pki.clientKeyFile,
-			CAFile:      pki.caCertFile,
+			CertFile:    pki.ClientCertFile,
+			KeyFile:     pki.ClientKeyFile,
+			CAFile:      pki.CACertFile,
 			ServerName:  "localhost",
 		}
 	}
@@ -495,8 +368,8 @@ func TestCloudMTLSEnforcementRejectsInsecureConfigsAndCredentials(t *testing.T) 
 			opts: []grpcutil.ServerOption{
 				grpcutil.WithServerTLSConfig(&tls.Config{
 					MinVersion:   tls.VersionTLS12,
-					Certificates: []tls.Certificate{pki.serverCert},
-					ClientCAs:    pki.caPool,
+					Certificates: []tls.Certificate{pki.ServerCert},
+					ClientCAs:    pki.CAPool,
 					ClientAuth:   tls.RequireAndVerifyClientCert,
 				}),
 			},
@@ -506,8 +379,8 @@ func TestCloudMTLSEnforcementRejectsInsecureConfigsAndCredentials(t *testing.T) 
 			opts: []grpcutil.ServerOption{
 				grpcutil.WithServerTLSConfig(&tls.Config{
 					MinVersion:   tls.VersionTLS13,
-					Certificates: []tls.Certificate{pki.serverCert},
-					ClientCAs:    pki.caPool,
+					Certificates: []tls.Certificate{pki.ServerCert},
+					ClientCAs:    pki.CAPool,
 					ClientAuth:   tls.NoClientCert,
 				}),
 			},
@@ -573,8 +446,8 @@ func TestCloudMTLSEnforcementRejectsInsecureConfigsAndCredentials(t *testing.T) 
 			opts: []grpcutil.ClientOption{
 				grpcutil.WithClientTLSConfig(&tls.Config{
 					MinVersion:   tls.VersionTLS12,
-					Certificates: []tls.Certificate{pki.clientCert},
-					RootCAs:      pki.caPool,
+					Certificates: []tls.Certificate{pki.ClientCert},
+					RootCAs:      pki.CAPool,
 				}),
 			},
 		},
@@ -583,7 +456,7 @@ func TestCloudMTLSEnforcementRejectsInsecureConfigsAndCredentials(t *testing.T) 
 			opts: []grpcutil.ClientOption{
 				grpcutil.WithClientTLSConfig(&tls.Config{
 					MinVersion: tls.VersionTLS13,
-					RootCAs:    pki.caPool,
+					RootCAs:    pki.CAPool,
 				}),
 			},
 		},
@@ -656,7 +529,7 @@ func TestCloudMTLSEnforcementRejectsInsecureConfigsAndCredentials(t *testing.T) 
 func TestCloudMTLSHandshakeRoundTripAndPeerVerification(t *testing.T) {
 	t.Parallel()
 
-	pki := generateTestPKI(t)
+	pki := configtest.NewTestPKI(t, "frontend-gateway")
 	authImpl := &testAuthService{}
 
 	srv, err := grpcutil.NewServer(grpcutil.ServerConfig{
@@ -672,9 +545,9 @@ func TestCloudMTLSHandshakeRoundTripAndPeerVerification(t *testing.T) {
 			TLSEnabled:      true,
 			MTLSEnabled:     true,
 			TLSMinVersion:   "1.3",
-			TLSCertFile:     pki.serverCertFile,
-			TLSKeyFile:      pki.serverKeyFile,
-			TLSCAFile:       pki.caCertFile,
+			TLSCertFile:     pki.ServerCertFile,
+			TLSKeyFile:      pki.ServerKeyFile,
+			TLSCAFile:       pki.CACertFile,
 		},
 		Build: config.NewBuildInfo("1.2.3", "abc1234", "2026-12-03T18:00:00Z"),
 	})
@@ -701,9 +574,9 @@ func TestCloudMTLSHandshakeRoundTripAndPeerVerification(t *testing.T) {
 			Enabled:     true,
 			MTLSEnabled: true,
 			MinVersion:  "1.3",
-			CertFile:    pki.clientCertFile,
-			KeyFile:     pki.clientKeyFile,
-			CAFile:      pki.caCertFile,
+			CertFile:    pki.ClientCertFile,
+			KeyFile:     pki.ClientKeyFile,
+			CAFile:      pki.CACertFile,
 			ServerName:  "localhost",
 		},
 	})
@@ -744,9 +617,9 @@ func TestCloudMTLSHandshakeRoundTripAndPeerVerification(t *testing.T) {
 			Enabled:     true,
 			MTLSEnabled: true,
 			MinVersion:  "1.3",
-			CertFile:    pki.otherCertFile,
-			KeyFile:     pki.otherKeyFile,
-			CAFile:      pki.caCertFile,
+			CertFile:    pki.OtherCertFile,
+			KeyFile:     pki.OtherKeyFile,
+			CAFile:      pki.CACertFile,
 			ServerName:  "localhost",
 		},
 	})
@@ -772,7 +645,7 @@ func TestCloudMTLSHandshakeRoundTripAndPeerVerification(t *testing.T) {
 			Enabled:     true,
 			MTLSEnabled: false,
 			MinVersion:  "1.3",
-			CAFile:      pki.caCertFile,
+			CAFile:      pki.CACertFile,
 			ServerName:  "localhost",
 		},
 	})
@@ -794,35 +667,7 @@ func TestLoopbackRoundTripTraceCorrelationAndMetadataPropagation(t *testing.T) {
 	t.Parallel()
 
 	ctx := t.Context()
-	exporter := tracetest.NewInMemoryExporter()
-	rt, err := telemetry.Init(
-		ctx,
-		telemetry.Config{
-			Service: config.ServiceInfo{
-				Name:        "user-admin",
-				Namespace:   "user-admin",
-				Environment: config.EnvironmentLocal,
-			},
-			Telemetry: config.TelemetryConfig{
-				TraceSampleRatio: 1.0,
-				MetricsEnabled:   false,
-				ShutdownTimeout:  2 * time.Second,
-			},
-		},
-		config.NewBuildInfo("0.4.0", "deadbee", "2026-12-03T18:00:00Z"),
-		telemetry.WithSpanExporter(exporter),
-		telemetry.WithSyncSpanProcessor(),
-		telemetry.WithRegisterGlobals(false),
-	)
-	if err != nil {
-		t.Fatalf("telemetry.Init() error: %v", err)
-	}
-	t.Cleanup(func() {
-		if shutErr := rt.Shutdown(context.Background()); shutErr != nil {
-			t.Errorf("telemetry.Shutdown() error: %v", shutErr)
-		}
-	})
-
+	rt, exporter := newTestTelemetry(t)
 	logger, recorder := logging.NewTestLogger(t)
 	authImpl := &testAuthService{}
 	streamImpl := &streamProbeImpl{}
@@ -1332,7 +1177,7 @@ func TestPanicRecoveryUnaryAndStreamSanitizesErrorsAndLogs(t *testing.T) {
 func TestReflectionPolicyByEnvironment(t *testing.T) {
 	t.Parallel()
 
-	pki := generateTestPKI(t)
+	pki := configtest.NewTestPKI(t, "frontend-gateway")
 
 	cases := []struct {
 		env            config.Environment
@@ -1364,17 +1209,17 @@ func TestReflectionPolicyByEnvironment(t *testing.T) {
 					TLSEnabled:    true,
 					MTLSEnabled:   true,
 					TLSMinVersion: "1.3",
-					TLSCertFile:   pki.serverCertFile,
-					TLSKeyFile:    pki.serverKeyFile,
-					TLSCAFile:     pki.caCertFile,
+					TLSCertFile:   pki.ServerCertFile,
+					TLSKeyFile:    pki.ServerKeyFile,
+					TLSCAFile:     pki.CACertFile,
 				}
 				clientCfg.TLS = grpcutil.TLSConfig{
 					Enabled:     true,
 					MTLSEnabled: true,
 					MinVersion:  "1.3",
-					CertFile:    pki.clientCertFile,
-					KeyFile:     pki.clientKeyFile,
-					CAFile:      pki.caCertFile,
+					CertFile:    pki.ClientCertFile,
+					KeyFile:     pki.ClientKeyFile,
+					CAFile:      pki.CACertFile,
 					ServerName:  "localhost",
 				}
 			}
@@ -1446,9 +1291,9 @@ func TestReflectionPolicyByEnvironment(t *testing.T) {
 					TLSEnabled:    true,
 					MTLSEnabled:   true,
 					TLSMinVersion: "1.3",
-					TLSCertFile:   pki.serverCertFile,
-					TLSKeyFile:    pki.serverKeyFile,
-					TLSCAFile:     pki.caCertFile,
+					TLSCertFile:   pki.ServerCertFile,
+					TLSKeyFile:    pki.ServerKeyFile,
+					TLSCAFile:     pki.CACertFile,
 				},
 			},
 			grpcutil.WithReflection(true),
@@ -1553,7 +1398,7 @@ func TestShutdownForcesStopWhenGracefulDeadlineExpires(t *testing.T) {
 func TestConfigValidationAndStandaloneHelpers(t *testing.T) {
 	t.Parallel()
 
-	pki := generateTestPKI(t)
+	pki := configtest.NewTestPKI(t, "frontend-gateway")
 
 	// Invalid / empty environment must never silently fall back to local plaintext.
 	if _, err := grpcutil.NewServer(grpcutil.ServerConfig{}); !errors.Is(err, grpcutil.ErrInvalidConfig) {
@@ -1582,8 +1427,8 @@ func TestConfigValidationAndStandaloneHelpers(t *testing.T) {
 			MTLSEnabled: true,
 			MinVersion:  "1.3",
 			CertFile:    filepath.Join(t.TempDir(), "missing.crt"),
-			KeyFile:     pki.clientKeyFile,
-			CAFile:      pki.caCertFile,
+			KeyFile:     pki.ClientKeyFile,
+			CAFile:      pki.CACertFile,
 		},
 	})
 	if !errors.Is(err, grpcutil.ErrTLSConfig) {
@@ -1650,7 +1495,7 @@ func TestConfigValidationAndStandaloneHelpers(t *testing.T) {
 			GRPCPort:        70000,
 			ShutdownTimeout: -time.Second,
 			TLSMinVersion:   "1.0",
-			TLSCertFile:     pki.serverCertFile,
+			TLSCertFile:     pki.ServerCertFile,
 		},
 		KeepaliveTime:    -time.Second,
 		KeepaliveTimeout: -time.Second,
@@ -1684,8 +1529,8 @@ func TestConfigValidationAndStandaloneHelpers(t *testing.T) {
 		Enabled:     true,
 		MTLSEnabled: true,
 		MinVersion:  "1.3",
-		CertFile:    pki.serverCertFile,
-		KeyFile:     pki.serverKeyFile,
+		CertFile:    pki.ServerCertFile,
+		KeyFile:     pki.ServerKeyFile,
 		CAFile:      corruptCA,
 	}); !errors.Is(pemErr, grpcutil.ErrTLSConfig) {
 		t.Fatalf("corrupt CA bundle error = %v, want ErrTLSConfig", pemErr)
@@ -1695,19 +1540,19 @@ func TestConfigValidationAndStandaloneHelpers(t *testing.T) {
 func TestCustomTLSConfigInterceptorsAndDialOptionHardening(t *testing.T) {
 	t.Parallel()
 
-	pki := generateTestPKI(t)
+	pki := configtest.NewTestPKI(t, "frontend-gateway")
 	var serverExtraCalled, clientExtraCalled atomic.Bool
 
 	serverTLS := &tls.Config{
 		MinVersion:   tls.VersionTLS13,
-		Certificates: []tls.Certificate{pki.serverCert},
-		ClientCAs:    pki.caPool,
+		Certificates: []tls.Certificate{pki.ServerCert},
+		ClientCAs:    pki.CAPool,
 		ClientAuth:   tls.RequireAndVerifyClientCert,
 	}
 	clientTLS := &tls.Config{
 		MinVersion:   tls.VersionTLS13,
-		Certificates: []tls.Certificate{pki.clientCert},
-		RootCAs:      pki.caPool,
+		Certificates: []tls.Certificate{pki.ClientCert},
+		RootCAs:      pki.CAPool,
 		ServerName:   "localhost",
 	}
 
@@ -1845,35 +1690,7 @@ func TestStatsAndLogOptionOverrides(t *testing.T) {
 		healthMethod  = "/grpc.health.v1.Health/Check"
 	)
 
-	exporter := tracetest.NewInMemoryExporter()
-	rt, err := telemetry.Init(
-		ctx,
-		telemetry.Config{
-			Service: config.ServiceInfo{
-				Name:        "user-admin",
-				Namespace:   "user-admin",
-				Environment: config.EnvironmentLocal,
-			},
-			Telemetry: config.TelemetryConfig{
-				TraceSampleRatio: 1.0,
-				MetricsEnabled:   false,
-				ShutdownTimeout:  2 * time.Second,
-			},
-		},
-		config.NewBuildInfo("0.4.0", "deadbee", "2026-12-03T18:00:00Z"),
-		telemetry.WithSpanExporter(exporter),
-		telemetry.WithSyncSpanProcessor(),
-		telemetry.WithRegisterGlobals(false),
-	)
-	if err != nil {
-		t.Fatalf("telemetry.Init() error: %v", err)
-	}
-	t.Cleanup(func() {
-		if shutErr := rt.Shutdown(context.Background()); shutErr != nil {
-			t.Errorf("telemetry.Shutdown() error: %v", shutErr)
-		}
-	})
-
+	rt, exporter := newTestTelemetry(t)
 	logger, recorder := logging.NewTestLogger(t)
 	var serverFilterSawHealth, clientFilterSawJwks atomic.Bool
 

@@ -12,14 +12,13 @@ import (
 	"google.golang.org/grpc/stats"
 
 	"github.com/ladrost/princesspink/libs/telemetry"
+	"github.com/ladrost/princesspink/libs/telemetry/internal/otelopts"
 )
 
 type handlerConfig struct {
-	tracerProvider trace.TracerProvider
-	meterProvider  metric.MeterProvider
-	propagator     propagation.TextMapPropagator
-	skipMethods    map[string]struct{}
-	extraFilter    otelgrpc.Filter
+	providers   otelopts.Providers
+	skipMethods map[string]struct{}
+	extraFilter otelgrpc.Filter
 }
 
 // Option customizes [NewServerHandler] and [NewClientHandler].
@@ -32,9 +31,9 @@ func WithRuntime(rt *telemetry.Runtime) Option {
 		if rt == nil {
 			return
 		}
-		cfg.tracerProvider = rt.TracerProvider()
-		cfg.meterProvider = rt.MeterProvider()
-		cfg.propagator = rt.Propagator()
+		cfg.providers.TracerProvider = rt.TracerProvider()
+		cfg.providers.MeterProvider = rt.MeterProvider()
+		cfg.providers.Propagator = rt.Propagator()
 	}
 }
 
@@ -43,7 +42,7 @@ func WithRuntime(rt *telemetry.Runtime) Option {
 func WithTracerProvider(tp trace.TracerProvider) Option {
 	return func(cfg *handlerConfig) {
 		if tp != nil {
-			cfg.tracerProvider = tp
+			cfg.providers.TracerProvider = tp
 		}
 	}
 }
@@ -53,7 +52,7 @@ func WithTracerProvider(tp trace.TracerProvider) Option {
 func WithMeterProvider(mp metric.MeterProvider) Option {
 	return func(cfg *handlerConfig) {
 		if mp != nil {
-			cfg.meterProvider = mp
+			cfg.providers.MeterProvider = mp
 		}
 	}
 }
@@ -63,7 +62,7 @@ func WithMeterProvider(mp metric.MeterProvider) Option {
 func WithPropagator(prop propagation.TextMapPropagator) Option {
 	return func(cfg *handlerConfig) {
 		if prop != nil {
-			cfg.propagator = prop
+			cfg.providers.Propagator = prop
 		}
 	}
 }
@@ -126,16 +125,13 @@ func NewClientHandler(opts ...Option) stats.Handler {
 }
 
 func buildOTelGRPCOptions(cfg handlerConfig) []otelgrpc.Option {
-	otelOpts := make([]otelgrpc.Option, 0, 4)
-	if cfg.tracerProvider != nil {
-		otelOpts = append(otelOpts, otelgrpc.WithTracerProvider(cfg.tracerProvider))
-	}
-	if cfg.meterProvider != nil {
-		otelOpts = append(otelOpts, otelgrpc.WithMeterProvider(cfg.meterProvider))
-	}
-	if cfg.propagator != nil {
-		otelOpts = append(otelOpts, otelgrpc.WithPropagators(cfg.propagator))
-	}
+	otelOpts := otelopts.Append(
+		make([]otelgrpc.Option, 0, 4),
+		cfg.providers,
+		otelgrpc.WithTracerProvider,
+		otelgrpc.WithMeterProvider,
+		otelgrpc.WithPropagators,
+	)
 	if len(cfg.skipMethods) > 0 || cfg.extraFilter != nil {
 		skip := cfg.skipMethods
 		extra := cfg.extraFilter

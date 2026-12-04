@@ -40,23 +40,23 @@ func (c NATSHeaderCarrier) Get(key string) string {
 	if len(c) == 0 || key == "" {
 		return ""
 	}
-	if vals := c[key]; len(vals) > 0 {
+	// Prefer an exact key match; fall back to the first case-insensitive match.
+	fallback := ""
+	for k, vals := range c {
+		if k != key && (fallback != "" || !strings.EqualFold(k, key)) {
+			continue
+		}
 		for _, v := range vals {
 			if trimmed := strings.TrimSpace(v); trimmed != "" {
-				return trimmed
-			}
-		}
-	}
-	for k, vals := range c {
-		if strings.EqualFold(k, key) {
-			for _, v := range vals {
-				if trimmed := strings.TrimSpace(v); trimmed != "" {
+				if k == key {
 					return trimmed
 				}
+				fallback = trimmed
+				break
 			}
 		}
 	}
-	return ""
+	return fallback
 }
 
 // Set stores value under key in c, replacing any existing case-variant entry so
