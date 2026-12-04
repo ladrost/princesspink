@@ -1,0 +1,524 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# PrincessPink — Core Continuous Integration Workflow (ADR-0008, ADR-0009, ADR-0014, ADR-0023)
+#
+# Runs exclusively on Linux (ubuntu-latest, GOOS=linux) with full root Makefile parity:
+#   - Change-aware module matrix (isolated services/<svc>/** -> SERVICE=<svc>;
+#     shared libs/**, go.work, Makefile, .golangci.yml, qodana.yaml, or
+#     .github/workflows/** -> full-workspace parallel fan-out across all modules).
+#   - Layered Go quality gates (fmt-check, vet, doc, lint, test-race, build, vuln),
+#     Protobuf contract gates (proto-lint, proto-breaking against main, proto-gen-check),
+#     deterministic simulation cohort tests (test-sim), and Linux Docker/Testcontainers
+#     integration tests (test-integration with postgres:18-alpine & NATS JetStream).
+
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  GOOS: linux
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  changes:
+    name: Detect Changed Modules
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      full_workspace: ${{ steps.detect.outputs.full_workspace }}
+      modules: ${{ steps.detect.outputs.modules }}
+      has_modules: ${{ steps.detect.outputs.has_modules }}
+      sim_modules: ${{ steps.detect.outputs.sim_modules }}
+      has_sim_modules: ${{ steps.detect.outputs.has_sim_modules }}
+      integration_modules: ${{ steps.detect.outputs.integration_modules }}
+      has_integration_modules: ${{ steps.detect.outputs.has_integration_modules }}
+      run_proto: ${{ steps.detect.outputs.run_proto }}
+      golangci_lint_version: ${{ steps.detect.outputs.golangci_lint_version }}
+      govulncheck_version: ${{ steps.detect.outputs.govulncheck_version }}
+      buf_version: ${{ steps.detect.outputs.buf_version }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Discover workspace modules, changed scopes & pinned tool versions
+        id: detect
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+
+          extract_makefile_var() {
+            local name="$1"
+            local val
+            val="$(awk -v var="$name" '
+              $1 == var && ($2 == "?=" || $2 == ":=" || $2 == "=") {
+                gsub(/[[:space:]]*#.*/, "", $0)
+                sub(/^[^=]*=[[:space:]]*/, "", $0)
+                gsub(/[[:space:]]+$/, "", $0)
+                print $0
+                exit
+              }
+            ' Makefile)"
+            if [[ ! "$val" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([-.][A-Za-z0-9.]+)?$ ]]; then
+              echo "Error: could not parse pinned ${name} from Makefile (got '${val}')." >&2
+              exit 1
+            fi
+            printf '%s\n' "$val"
+          }
+
+          build_matrix_json() {
+            local json="["
+            local sep=""
+            local mod kind scope_arg
+            for mod in "$@"; do
+              if [[ "$mod" == services/* ]]; then
+                if [[ ! "$mod" =~ ^services/[A-Za-z0-9._-]+$ ]]; then
+                  echo "Error: invalid service module path '${mod}'." >&2
+                  exit 1
+                fi
+                kind="service"
+                scope_arg="SERVICE=${mod#services/}"
+              elif [[ "$mod" == libs/* ]]; then
+                if [[ ! "$mod" =~ ^libs/[A-Za-z0-9._/-]+$ ]] || [[ "$mod" == *".."* ]] || [[ "$mod" == *"//"* ]]; then
+                  echo "Error: invalid library module path '${mod}'." >&2
+                  exit 1
+                fi
+                kind="lib"
+                scope_arg="MODULE=${mod}"
+              else
+                echo "Error: unexpected module path '${mod}'." >&2
+                exit 1
+              fi
+              json+="${sep}{\"module\":\"${mod}\",\"scope_arg\":\"${scope_arg}\",\"kind\":\"${kind}\"}"
+              sep=","
+            done
+            json+="]"
+            printf '%s\n' "$json"
+          }
+
+          module_has_build_tag() {
+            local mod="$1"
+            local tag="$2"
+            local f
+            while IFS= read -r -d '' f; do
+              if awk -v tag="$tag" '
+                /^package[[:space:]]/ { exit 1 }
+                /^\/\/go:build[[:space:]]/ || /^\/\/[[:space:]]*\+build[[:space:]]/ {
+                  if ($0 ~ ("(^|[[:space:](&|,])" tag "($|[[:space:])&|,])")) {
+                    found = 1
+                    exit 0
+                  }
+                }
+                END { exit(found ? 0 : 1) }
+              ' "$f"; then
+                return 0
+              fi
+            done < <(find "$mod" -path 'libs/proto/gen' -prune -o -name '*_test.go' -print0)
+            return 1
+          }
+
+          # Parse pinned developer tool versions from root Makefile (single source of truth).
+          golangci_lint_version="$(extract_makefile_var GOLANGCI_LINT_VERSION)"
+          govulncheck_version="$(extract_makefile_var GOVULNCHECK_VERSION)"
+          buf_version="$(extract_makefile_var BUF_VERSION)"
+
+          # Discover all Go workspace modules using the same rules as root Makefile.
+          mapfile -t all_modules < <(
+            {
+              find libs -name go.mod 2>/dev/null || true
+              find services -mindepth 2 -maxdepth 2 -name go.mod 2>/dev/null || true
+            } | sed 's|/go\.mod$||' | sort -u
+          )
+
+          full_workspace="false"
+          proto_changed="false"
+          declare -A changed_services=()
+
+          if [ "${EVENT_NAME}" = "push" ]; then
+            full_workspace="true"
+            proto_changed="true"
+          else
+            # On pull_request, HEAD is the synthetic merge commit (HEAD^1 = base, HEAD^2 = PR head).
+            # Diffing HEAD^1..HEAD isolates only files introduced by the PR even if main moved.
+            if git rev-parse --verify --quiet HEAD^2 >/dev/null; then
+              mapfile -t changed_files < <(git -c core.quotepath=false diff --name-only --no-renames HEAD^1 HEAD)
+            elif [ -n "${PR_BASE_SHA}" ] && git cat-file -e "${PR_BASE_SHA}^{commit}" 2>/dev/null; then
+              mapfile -t changed_files < <(git -c core.quotepath=false diff --name-only --no-renames "${PR_BASE_SHA}...HEAD")
+            else
+              echo "Warning: unable to determine PR base commit; falling back to full-workspace fan-out." >&2
+              full_workspace="true"
+              changed_files=()
+            fi
+
+            for path in "${changed_files[@]}"; do
+              case "${path}" in
+                libs/proto/*)
+                  full_workspace="true"
+                  proto_changed="true"
+                  ;;
+                libs/*|go.work|go.work.sum|Makefile|.golangci.yml|qodana.yaml|.github/workflows/*)
+                  full_workspace="true"
+                  ;;
+                services/*/*)
+                  svc="${path#services/}"
+                  svc="${svc%%/*}"
+                  if [ -f "services/${svc}/go.mod" ]; then
+                    changed_services["services/${svc}"]=1
+                  fi
+                  ;;
+              esac
+            done
+          fi
+
+          selected_modules=()
+          if [ "${full_workspace}" = "true" ]; then
+            selected_modules=("${all_modules[@]}")
+          elif [ "${#changed_services[@]}" -gt 0 ]; then
+            mapfile -t selected_modules < <(printf '%s\n' "${!changed_services[@]}" | sort -u)
+          fi
+
+          sim_modules=()
+          integration_modules=()
+          for mod in "${selected_modules[@]}"; do
+            if module_has_build_tag "${mod}" "simulation"; then
+              sim_modules+=("${mod}")
+            fi
+            if module_has_build_tag "${mod}" "integration"; then
+              integration_modules+=("${mod}")
+            fi
+          done
+
+          modules_json="$(build_matrix_json "${selected_modules[@]}")"
+          sim_modules_json="$(build_matrix_json "${sim_modules[@]}")"
+          integration_modules_json="$(build_matrix_json "${integration_modules[@]}")"
+
+          has_modules="false"
+          if [ "${#selected_modules[@]}" -gt 0 ]; then
+            has_modules="true"
+          fi
+
+          has_sim_modules="false"
+          if [ "${#sim_modules[@]}" -gt 0 ]; then
+            has_sim_modules="true"
+          fi
+
+          has_integration_modules="false"
+          if [ "${#integration_modules[@]}" -gt 0 ]; then
+            has_integration_modules="true"
+          fi
+
+          run_proto="false"
+          if [ -f "libs/proto/buf.yaml" ] && { [ "${full_workspace}" = "true" ] || [ "${proto_changed}" = "true" ]; }; then
+            run_proto="true"
+          fi
+
+          {
+            echo "full_workspace=${full_workspace}"
+            echo "modules=${modules_json}"
+            echo "has_modules=${has_modules}"
+            echo "sim_modules=${sim_modules_json}"
+            echo "has_sim_modules=${has_sim_modules}"
+            echo "integration_modules=${integration_modules_json}"
+            echo "has_integration_modules=${has_integration_modules}"
+            echo "run_proto=${run_proto}"
+            echo "golangci_lint_version=${golangci_lint_version}"
+            echo "govulncheck_version=${govulncheck_version}"
+            echo "buf_version=${buf_version}"
+          } >> "${GITHUB_OUTPUT}"
+
+          echo "full_workspace=${full_workspace}"
+          echo "selected_modules=${modules_json}"
+          echo "sim_modules=${sim_modules_json}"
+          echo "integration_modules=${integration_modules_json}"
+          echo "run_proto=${run_proto}"
+          echo "tools: golangci-lint=${golangci_lint_version}, govulncheck=${govulncheck_version}, buf=${buf_version}"
+
+  go-check:
+    name: Go Check (${{ matrix.module }})
+    needs:
+      - changes
+    if: needs.changes.outputs.has_modules == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.changes.outputs.modules) }}
+    env:
+      SCOPE_ARG: ${{ matrix.scope_arg }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Go from go.work
+        id: go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.work
+          cache: true
+          cache-dependency-path: |
+            go.work
+            go.work.sum
+            **/go.mod
+            **/go.sum
+
+      - name: Check Go formatting (gofmt -s)
+        run: make fmt-check "${SCOPE_ARG}"
+
+      - name: Run go vet
+        run: make vet "${SCOPE_ARG}"
+
+      - name: Verify Go documentation & examples (go doc)
+        run: make doc "${SCOPE_ARG}"
+
+      - name: Cache golangci-lint binary
+        id: cache-golangci-lint-bin
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.go.outputs.go-bin-path }}/golangci-lint
+          key: tool-golangci-lint-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ needs.changes.outputs.golangci_lint_version }}
+
+      - name: Install pinned golangci-lint
+        if: steps.cache-golangci-lint-bin.outputs.cache-hit != 'true'
+        env:
+          GOLANGCI_LINT_VERSION: ${{ needs.changes.outputs.golangci_lint_version }}
+        run: go install "github.com/golangci/golangci-lint/v2/cmd/golangci-lint@${GOLANGCI_LINT_VERSION}"
+
+      - name: Cache golangci-lint analysis cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/golangci-lint
+          key: golangci-lint-cache-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ needs.changes.outputs.golangci_lint_version }}-${{ matrix.module }}-${{ hashFiles('.golangci.yml', format('{0}/go.mod', matrix.module), format('{0}/go.sum', matrix.module)) }}
+          restore-keys: |
+            golangci-lint-cache-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ needs.changes.outputs.golangci_lint_version }}-${{ matrix.module }}-
+
+      - name: Run golangci-lint (.golangci.yml)
+        run: make lint "${SCOPE_ARG}"
+
+      - name: Run race-enabled Linux tests (-race -count=1)
+        run: make test-race "${SCOPE_ARG}"
+
+      - name: Build static Linux microservice binary
+        if: matrix.kind == 'service'
+        run: make build "${SCOPE_ARG}"
+
+      - name: Cache govulncheck binary
+        id: cache-govulncheck-bin
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.go.outputs.go-bin-path }}/govulncheck
+          key: tool-govulncheck-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ needs.changes.outputs.govulncheck_version }}
+
+      - name: Install pinned govulncheck
+        if: steps.cache-govulncheck-bin.outputs.cache-hit != 'true'
+        env:
+          GOVULNCHECK_VERSION: ${{ needs.changes.outputs.govulncheck_version }}
+        run: go install "golang.org/x/vuln/cmd/govulncheck@${GOVULNCHECK_VERSION}"
+
+      - name: Run govulncheck vulnerability scan
+        run: make vuln "${SCOPE_ARG}"
+
+  proto:
+    name: Protobuf Contracts
+    needs:
+      - changes
+    if: needs.changes.outputs.run_proto == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository with full history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Ensure local main ref for buf breaking
+        if: github.event_name == 'pull_request'
+        run: |
+          set -euo pipefail
+          if git rev-parse --verify --quiet refs/remotes/origin/main >/dev/null; then
+            git branch --force main refs/remotes/origin/main
+          else
+            echo "Error: refs/remotes/origin/main not found; cannot run buf breaking against main." >&2
+            exit 1
+          fi
+
+      - name: Set up Go from go.work
+        id: go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.work
+          cache: true
+          cache-dependency-path: |
+            go.work
+            go.work.sum
+            **/go.mod
+            **/go.sum
+
+      - name: Cache buf binary
+        id: cache-buf-bin
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.go.outputs.go-bin-path }}/buf
+          key: tool-buf-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ needs.changes.outputs.buf_version }}
+
+      - name: Install pinned buf
+        if: steps.cache-buf-bin.outputs.cache-hit != 'true'
+        env:
+          BUF_VERSION: ${{ needs.changes.outputs.buf_version }}
+        run: go install "github.com/bufbuild/buf/cmd/buf@${BUF_VERSION}"
+
+      - name: Lint Protobuf contracts (buf lint)
+        run: make proto-lint
+
+      - name: Check Protobuf breaking changes against main (buf breaking)
+        run: make proto-breaking
+
+      - name: Verify committed Protobuf Go stubs (buf generate clean-diff)
+        run: make proto-gen-check
+
+  test-sim:
+    name: Simulation Tests (${{ matrix.module }})
+    needs:
+      - changes
+    if: needs.changes.outputs.has_sim_modules == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.changes.outputs.sim_modules) }}
+    env:
+      SCOPE_ARG: ${{ matrix.scope_arg }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Go from go.work
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.work
+          cache: true
+          cache-dependency-path: |
+            go.work
+            go.work.sum
+            **/go.mod
+            **/go.sum
+
+      - name: Run deterministic fixed-seed simulation cohort tests
+        run: make test-sim "${SCOPE_ARG}"
+
+  test-integration:
+    name: Integration Tests (${{ matrix.module }})
+    needs:
+      - changes
+    if: needs.changes.outputs.has_integration_modules == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.changes.outputs.integration_modules) }}
+    env:
+      SCOPE_ARG: ${{ matrix.scope_arg }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Go from go.work
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.work
+          cache: true
+          cache-dependency-path: |
+            go.work
+            go.work.sum
+            **/go.mod
+            **/go.sum
+
+      - name: Verify Linux Docker engine & warm Testcontainers images
+        run: |
+          set -euo pipefail
+          docker info --format 'Docker Linux engine: {{.OSType}}/{{.Architecture}} (v{{.ServerVersion}})'
+          docker pull postgres:18-alpine
+          docker pull nats:2-alpine
+
+      - name: Run Linux Testcontainers integration tests
+        run: make test-integration "${SCOPE_ARG}"
+
+  ci:
+    name: CI
+    needs:
+      - changes
+      - go-check
+      - proto
+      - test-sim
+      - test-integration
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verify all required CI gates succeeded
+        env:
+          CHANGES_RESULT: ${{ needs.changes.result }}
+          GO_CHECK_RESULT: ${{ needs.go-check.result }}
+          PROTO_RESULT: ${{ needs.proto.result }}
+          TEST_SIM_RESULT: ${{ needs.test-sim.result }}
+          TEST_INTEGRATION_RESULT: ${{ needs.test-integration.result }}
+          HAS_MODULES: ${{ needs.changes.outputs.has_modules }}
+          RUN_PROTO: ${{ needs.changes.outputs.run_proto }}
+          HAS_SIM_MODULES: ${{ needs.changes.outputs.has_sim_modules }}
+          HAS_INTEGRATION_MODULES: ${{ needs.changes.outputs.has_integration_modules }}
+        run: |
+          set -euo pipefail
+          failed=0
+
+          if [ "${CHANGES_RESULT}" != "success" ]; then
+            echo "Error: changes job ended with '${CHANGES_RESULT}'." >&2
+            failed=1
+          fi
+
+          check_gate() {
+            local name="$1"
+            local expected="$2"
+            local result="$3"
+            if [ "${expected}" = "true" ]; then
+              if [ "${result}" != "success" ]; then
+                echo "Error: ${name} job was required but ended with '${result}'." >&2
+                failed=1
+              fi
+            elif [ "${result}" != "skipped" ] && [ "${result}" != "success" ]; then
+              echo "Error: ${name} job ended with unexpected status '${result}'." >&2
+              failed=1
+            fi
+          }
+
+          check_gate "go-check" "${HAS_MODULES}" "${GO_CHECK_RESULT}"
+          check_gate "proto" "${RUN_PROTO}" "${PROTO_RESULT}"
+          check_gate "test-sim" "${HAS_SIM_MODULES}" "${TEST_SIM_RESULT}"
+          check_gate "test-integration" "${HAS_INTEGRATION_MODULES}" "${TEST_INTEGRATION_RESULT}"
+
+          exit "${failed}"
