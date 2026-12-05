@@ -93,4 +93,4 @@ PrincessPink establishes a shared Go module **`libs/logging`** built strictly on
 
 ### Trade-offs & Operational Notes
 - **Discipline on Context Propagation:** Automatic enrichment works only when service code calls `*Context` logging methods (`InfoContext`, `WarnContext`, `ErrorContext`). `golangci-lint` rules (`sloglint` / custom linter config) should enforce context-aware logging and consistent key naming.
-- **Not a Replacement for Audit Logging:** Application logs in `libs/logging` are operational diagnostics shipped to Azure Monitor; security and compliance audit trails (`user_admin.*`, `chat.*`) remain durably stored in PostgreSQL 18+ (Concept §4.2 & [ADR-0001](ADR-0001-minimum-postgresql-version.md)).
+- **Not a Replacement for Audit Logging:** Application logs in `libs/logging` are operational diagnostics shipped to Azure Monitor; security and compliance audit trails (`user_admin.*`, `chat.*`) remain durably stored in PostgreSQL 19+ (Concept §4.2 & [ADR-0001](ADR-0001-minimum-postgresql-version.md)).

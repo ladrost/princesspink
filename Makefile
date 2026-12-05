@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: BSD-3-Clause
 # PrincessPink — Multi-Module Go Microservices Makefile
-# Aligned with docs/Concept.md, Go workspace (go.work) layout, independent per-service versioning,
+# Aligned with docs/Concept.md, standalone multi-module libs/* & services/* layout
+# (with optional local gitignored go.work), independent per-service versioning,
 # and the strict Linux-binaries-only policy for Dev, Test, and Prod (ADR-0023).
 
 SHELL        := /usr/bin/env bash
@@ -171,15 +172,23 @@ help: ## Display this help message
 ##@ Workspace & Dependencies
 
 .PHONY: work-use
-work-use: ## Register all libs/ and services/ modules in go.work
+work-use: ## Initialize or update optional local gitignored go.work with all libs/ and services/ modules
 	@if [ -z "$(ALL_MODULES)" ]; then \
 		echo "No Go modules found under libs/ or services/."; \
 		exit 0; \
 	fi; \
-	$(GO) work use $(ALL_MODULES)
+	if [ ! -f go.work ]; then \
+		$(GO) work init $(ALL_MODULES); \
+	else \
+		$(GO) work use $(ALL_MODULES); \
+	fi
 
 .PHONY: work-sync
-work-sync: ## Synchronize workspace build list with go.work
+work-sync: ## Synchronize optional local gitignored go.work build list
+	@if [ ! -f go.work ]; then \
+		echo "No local go.work found (go.work is gitignored for local development; run 'make work-use' to create one)."; \
+		exit 0; \
+	fi; \
 	$(GO) work sync
 
 .PHONY: deps

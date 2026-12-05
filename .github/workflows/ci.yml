@@ -1,16 +1,18 @@
 # SPDX-License-Identifier: BSD-3-Clause
-# PrincessPink — Core Continuous Integration Workflow (ADR-0008, ADR-0009, ADR-0014, ADR-0023)
+# PrincessPink — Core Continuous Integration Workflow (ADR-0008, ADR-0009, ADR-0014, ADR-0023, ADR-0024)
 #
-# Runs exclusively on Linux (ubuntu-latest, GOOS=linux) with full root Makefile parity:
+# Runs exclusively on Linux (ubuntu-latest, GOOS=linux) with full root Makefile parity
+# using explicit Go 1.27.4 and standalone module resolution (GOWORK=off — no reliance on
+# gitignored local go.work):
 #   - Change-aware module matrix (isolated services/<svc>/** -> SERVICE=<svc>;
-#     shared libs/**, go.work, Makefile, .golangci.yml, qodana.yaml, or
+#     shared libs/**, Makefile, .golangci.yml, qodana.yaml, or
 #     .github/workflows/** -> full-workspace parallel fan-out across all modules).
 #   - Layered Go quality gates (fmt-check, vet, doc, lint, test-race, build, vuln),
 #     JetBrains Qodana Go static analysis (qodana.yaml, failThreshold: 0) with scoped
 #     SARIF Code Scanning upload, Protobuf contract gates (proto-lint, proto-breaking
 #     against main, proto-gen-check), deterministic simulation cohort tests (test-sim),
 #     and Linux Docker/Testcontainers integration tests (test-integration with
-#     postgres:18-alpine & NATS JetStream).
+#     postgres:19-alpine & NATS JetStream).
 
 name: CI
 
@@ -29,6 +31,8 @@ concurrency:
 
 env:
   GOOS: linux
+  GO_VERSION: '1.27.4'
+  GOWORK: off
 
 defaults:
   run:
@@ -175,7 +179,7 @@ jobs:
                   full_workspace="true"
                   proto_changed="true"
                   ;;
-                libs/*|go.work|go.work.sum|Makefile|.golangci.yml|qodana.yaml|.github/workflows/*)
+                libs/*|Makefile|.golangci.yml|qodana.yaml|.github/workflows/*)
                   full_workspace="true"
                   ;;
                 services/*/*)
@@ -271,15 +275,13 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Set up Go from go.work
+      - name: Set up Go ${{ env.GO_VERSION }}
         id: go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: 1.27.4
+          go-version: ${{ env.GO_VERSION }}
           cache: true
           cache-dependency-path: |
-            go.work
-            go.work.sum
             **/go.mod
             **/go.sum
 
@@ -364,15 +366,13 @@ jobs:
             exit 1
           fi
 
-      - name: Set up Go from go.work
+      - name: Set up Go ${{ env.GO_VERSION }}
         id: go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version-file: go.work
+          go-version: ${{ env.GO_VERSION }}
           cache: true
           cache-dependency-path: |
-            go.work
-            go.work.sum
             **/go.mod
             **/go.sum
 
@@ -417,14 +417,12 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Set up Go from go.work
+      - name: Set up Go ${{ env.GO_VERSION }}
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version-file: go.work
+          go-version: ${{ env.GO_VERSION }}
           cache: true
           cache-dependency-path: |
-            go.work
-            go.work.sum
             **/go.mod
             **/go.sum
 
@@ -450,14 +448,12 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Set up Go from go.work
+      - name: Set up Go ${{ env.GO_VERSION }}
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version-file: go.work
+          go-version: ${{ env.GO_VERSION }}
           cache: true
           cache-dependency-path: |
-            go.work
-            go.work.sum
             **/go.mod
             **/go.sum
 
@@ -465,7 +461,7 @@ jobs:
         run: |
           set -euo pipefail
           docker info --format 'Docker Linux engine: {{.OSType}}/{{.Architecture}} (v{{.ServerVersion}})'
-          docker pull postgres:18-alpine
+          docker pull postgres:19-alpine
           docker pull nats:2-alpine
 
       - name: Run Linux Testcontainers integration tests
@@ -517,16 +513,14 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Set up Go from go.work
+      - name: Set up Go ${{ env.GO_VERSION }}
         id: go
         if: steps.preflight.outputs.run_scan == 'true'
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version-file: go.work
+          go-version: ${{ env.GO_VERSION }}
           cache: true
           cache-dependency-path: |
-            go.work
-            go.work.sum
             **/go.mod
             **/go.sum
 
@@ -543,7 +537,7 @@ jobs:
           results-dir: ${{ runner.temp }}/qodana/results
           cache-dir: ${{ runner.temp }}/qodana/caches
           use-caches: true
-          primary-cache-key: qodana-2026.3-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ github.ref }}-${{ hashFiles('qodana.yaml', 'go.work', 'go.work.sum', '**/go.mod', '**/go.sum') }}
+          primary-cache-key: qodana-2026.3-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ github.ref }}-${{ hashFiles('qodana.yaml', '**/go.mod', '**/go.sum') }}
           additional-cache-key: qodana-2026.3-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-
           cache-default-branch-only: true
         env:

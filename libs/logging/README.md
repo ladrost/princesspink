@@ -1,7 +1,7 @@
 # `libs/logging` — Shared Structured Logging Library (`log/slog`)
 
 - **Module Path:** `github.com/ladrost/princesspink/libs/logging`
-- **Go Baseline:** Go 1.27+ (`go.work` workspace member; Linux-only per [`ADR-0023`](../../docs/architecture/ADR-0023-linux-binaries-only-for-dev-test-and-prod.md))
+- **Go Baseline:** Go 1.27.4+ (standalone Go module verified with `GOWORK=off` in CI; optional local gitignored `go.work`; Linux-only per [`ADR-0023`](../../docs/architecture/ADR-0023-linux-binaries-only-for-dev-test-and-prod.md))
 - **License:** [BSD-3-Clause](../../LICENSE)
 - **Governing Specifications:** [`docs/Concept.md`](../../docs/Concept.md) (§7.1), [`ADR-0002`](../../docs/architecture/ADR-0002-world-chat-microservices-and-server-selection.md), [`ADR-0003`](../../docs/architecture/ADR-0003-shared-logging-library.md), [`ADR-0004`](../../docs/architecture/ADR-0004-shared-opentelemetry-observability.md), [`ADR-0005`](../../docs/architecture/ADR-0005-shared-grpc-protobuf-contracts.md), [`ADR-0006`](../../docs/architecture/ADR-0006-shared-configuration-library.md), [`ADR-0007`](../../docs/architecture/ADR-0007-shared-uuid-utilities.md), [`ADR-0014`](../../docs/architecture/ADR-0014-compulsory-go-and-open-source-source-code-documentation.md), [`ADR-0016`](../../docs/architecture/ADR-0016-technical-system-administration.md)
 
@@ -56,7 +56,7 @@ All callers **must** use context-aware logging methods (`InfoContext`, `WarnCont
 
 ## Owned Schemas, Interfaces & Configuration
 
-- **PostgreSQL Schemas / SQLite Artifacts Owned:** None (pure shared platform library; compliance audit trails remain in PostgreSQL 18+ `user_admin.*` / `chat.*`).
+- **PostgreSQL Schemas / SQLite Artifacts Owned:** None (pure shared platform library; compliance audit trails remain in PostgreSQL 19+ `user_admin.*` / `chat.*`).
 - **Network / RPC / WebSocket / NATS Interfaces:** None directly; provides in-process Gin (`ginlog`), gRPC (`grpclog`), and NATS (`natslog`) instrumentation adapters.
 - **Operational Configuration (`libs/config`) Keys Consumed:**
   - `LOG_LEVEL` (`DEBUG`, `INFO`, `WARN`, `ERROR`; default `INFO`, backed dynamically by `*slog.LevelVar`)

@@ -1,17 +1,18 @@
 # ADR-0008: Multi-Module Developer Workflow & Build Automation (`Makefile`)
 
-- **Status:** Accepted
+- **Status:** Accepted *(Amended 2026-12-05 — Optional Local Gitignored `go.work` Workflow & Standalone CI Parity [#128](https://github.com/ladrost/princesspink/issues/128))*
 - **Date:** 2026-11-22
+- **Amended:** 2026-12-05
 - **Deciders:** PrincessPink Architecture
-- **Related Documents:** [`docs/Concept.md`](../Concept.md), [`docs/SETUP.md`](../SETUP.md), [`README.md`](../../README.md), [`Makefile`](../../Makefile), [`go.work`](../../go.work), [`.golangci.yml`](../../.golangci.yml), [`qodana.yaml`](../../qodana.yaml), [`ADR-0005`](ADR-0005-shared-grpc-protobuf-contracts.md), [`ADR-0006`](ADR-0006-shared-configuration-library.md), [`ADR-0009`](ADR-0009-github-actions-ci-cd.md), [`ADR-0014`](ADR-0014-compulsory-go-and-open-source-source-code-documentation.md), [`ADR-0017`](ADR-0017-system-setup-and-bootstrap-process.md), [`ADR-0023`](ADR-0023-linux-binaries-only-for-dev-test-and-prod.md)
+- **Related Documents:** [`docs/Concept.md`](../Concept.md), [`docs/SETUP.md`](../SETUP.md), [`README.md`](../../README.md), [`Makefile`](../../Makefile), [`.gitignore`](../../.gitignore), [`.golangci.yml`](../../.golangci.yml), [`qodana.yaml`](../../qodana.yaml), [`ADR-0005`](ADR-0005-shared-grpc-protobuf-contracts.md), [`ADR-0006`](ADR-0006-shared-configuration-library.md), [`ADR-0009`](ADR-0009-github-actions-ci-cd.md), [`ADR-0014`](ADR-0014-compulsory-go-and-open-source-source-code-documentation.md), [`ADR-0017`](ADR-0017-system-setup-and-bootstrap-process.md), [`ADR-0023`](ADR-0023-linux-binaries-only-for-dev-test-and-prod.md), [`ADR-0024`](ADR-0024-quantum-safe-cryptography-encryption-at-rest-and-column-field-encryption.md)
 
 ---
 
 ## Context
 
-PrincessPink is organized as a **Go 1.27+ multi-module workspace (`go.work`, `toolchain go1.27.4`)** containing shared libraries under `libs/` and 25+ independently versioned microservices under `services/` (Concept §3.3 & §3.5). Developers and CI pipelines need a single, discoverable, reproducible interface to:
+PrincessPink is organized as a **Go 1.27.4+ multi-module repository** containing shared libraries under `libs/` and 25+ independently versioned microservices under `services/` (Concept §3.3 & §3.5). Root `go.work` and `go.work.sum` are **gitignored** ([`.gitignore`](../../.gitignore)) for optional local multi-module IDE/developer convenience (initialized via `make work-use`), while CI runs with `GOWORK=off` to validate every standalone `go.mod` independently. Developers and CI pipelines need a single, discoverable, reproducible interface to:
 
-1. Manage Go workspace modules (`go work use`, `go work sync`, `go mod tidy`, `go mod verify`) across `libs/` and `services/`.
+1. Optionally initialize/synchronize a local gitignored `go.work` (`make work-use`, `make work-sync`) and manage standalone module dependencies (`make deps`, `make tidy`) across `libs/` and `services/`.
 2. Build static Linux binaries (`CGO_ENABLED=0`) with per-service semantic versions read from `services/<service>/VERSION` and injected via `-ldflags`.
 3. Run layered test suites: unit tests, race-detector tests, coverage reports, deterministic fixed-seed simulation tests (`-tags=simulation`), containerized integration tests (`-tags=integration`), and benchmarks.
 4. Enforce code quality, Protobuf contract checks (`buf`), and vulnerability scanning (`golangci-lint`, `govulncheck`, Trivy).
@@ -35,7 +36,7 @@ PrincessPink adopts a single root **GNU `Makefile`** as the canonical developer 
 
 | Category | Targets | Purpose |
 | :--- | :--- | :--- |
-| **Workspace & Dependencies** | `work-use`, `work-sync`, `deps`, `tidy` | Synchronize `go.work`, download/verify module checksums, and tidy `go.mod` files. |
+| **Workspace & Dependencies** | `work-use`, `work-sync`, `deps`, `tidy` | Optionally initialize/synchronize local gitignored `go.work`, download/verify standalone module checksums (also used by `qodana.yaml` `bootstrap: make deps`), and tidy `go.mod` files. |
 | **Build** | `build`, `build-linux` | Compile static **Linux** binaries (`GOOS := linux`, `CGO_ENABLED=0`, `-trimpath`, rejecting non-Linux `GOOS` per [ADR-0023](ADR-0023-linux-binaries-only-for-dev-test-and-prod.md)) into `bin/` with `-ldflags` embedding `Version` (from `services/<svc>/VERSION`), `Commit`, and `BuildDate`. |
 | **Testing** | `test`, `test-race`, `test-cover`, `test-sim`, `test-integration`, `bench` | Execute **Linux** unit tests, race detection (`-race -count=1`), atomic coverage HTML reports, fixed-seed simulation cohorts (`-tags=simulation`), Testcontainers integration suites (`-tags=integration`), and benchmarks (guarded by `require-linux-host` per [ADR-0023](ADR-0023-linux-binaries-only-for-dev-test-and-prod.md)). |
 | **Code Quality & Security** | `fmt`, `fmt-check`, `vet`, `lint`, `doc`, `qodana`, `vuln`, `check` | Format with `gofmt -s`, run `go vet`, `golangci-lint` (using root [`.golangci.yml`](../../.golangci.yml) enforcing [ADR-0014](ADR-0014-compulsory-go-and-open-source-source-code-documentation.md)), render `go doc -all -ex`, run JetBrains Qodana ([`qodana.yaml`](../../qodana.yaml)), run `govulncheck`, and aggregate core gates into `make check`. |
@@ -82,4 +83,4 @@ GitHub Actions workflows ([ADR-0009](ADR-0009-github-actions-ci-cd.md)) invoke t
 ### Trade-offs & Operational Notes
 - **Linux Execution Environment, GNU `make` & Bash Requirement ([ADR-0023](ADR-0023-linux-binaries-only-for-dev-test-and-prod.md)):** Targets enforce Linux binaries only (`GOOS := linux`, `require-linux-host`) and rely on Bash (`-euo pipefail`) and standard GNU utilities; Windows and macOS binaries are neither built, tested, published, nor used. Contributors on Windows or macOS workstations must work inside a Linux environment (Linux Dev Container / Docker Linux container, Linux VM, or Windows WSL2 running Linux).
 - **Sequential Loop Performance at Scale:** Iterating sequentially over `ALL_MODULES` is simple and clear for Phase 1–3; if workspace size grows significantly, GitHub Actions CI ([ADR-0009](ADR-0009-github-actions-ci-cd.md)) parallelizes per-module jobs using `MODULE=<path>` / `SERVICE=<name>` while local `Makefile` remains simple and predictable.
-- **SQLite Pure-Go Driver Alignment:** Because `build-linux` defaults to `CGO_ENABLED=0` for `distroless/static` images, simulation microservices using SQLite should prefer pure-Go SQLite drivers (e.g., `modernc.org/sqlite`) or explicitly override `CGO_ENABLED=1` only if a service genuinely requires CGo.
+- **SQLite Pure-Go Driver & Encryption Alignment ([ADR-0024](ADR-0024-quantum-safe-cryptography-encryption-at-rest-and-column-field-encryption.md)):** Because `build-linux` enforces `CGO_ENABLED=0` for `distroless/static` images, simulation microservices using SQLite must use pure-Go **`modernc.org/sqlite`** paired with PrincessPink's pure-Go encrypting VFS (`libs/crypto/sqlitevfs`) and chunked AEAD Blob streams (`ppenc-stream1`) rather than CGo/SQLCipher (`CGO_ENABLED=1`).

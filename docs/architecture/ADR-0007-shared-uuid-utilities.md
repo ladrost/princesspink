@@ -14,7 +14,7 @@ PrincessPink uses a **UUID-everywhere** identity model across all microservices,
 - **Characters:** Every Character receives a globally unique, immutable `UUID` either at conception (`CONCEIVED` → `GESTATING` → `ALIVE` → `DECEASED`) or at parentless character generation via `sim-character-generator` (direct `ALIVE` → `DECEASED` with `mother_uuid = null`, `father_uuid = null`), linking retained/archived per-female Egg-Reserve SQLite databases (`egg_reserve_<character_uuid>.sqlite` hydrated on demand during `REPLAY_IMMUTABLE` reappearances), immutable attribute-change history rows (`CHARACTER_ATTRIBUTE_HISTORY`), `CHARACTER_GENERATION_RECORD` audit rows, and lineage graphs (`mother_uuid`, `father_uuid`, where non-owned relatives in Player family trees are strictly referenced via canonical lowercase RFC 9562 UUIDv7 alongside `name` and `date_of_birth` per Concept §2.12).
 - **Users, Groups, Governance, Ownership, Role-Play, Gamification, Static Website & Scientific Statistics:** `USER`, `GM_PROMOTION_REQUEST`, `USER_BAN`, `GROUP`, `GROUP_MEMBERSHIP`, `GROUP_CHARACTER_PARTICIPATION`, `CHARACTER_BREAST_PROFILE`, `GROUP_DESIRE_CHECKPOINT`, `CHARACTER_GENERATION_RECORD`, `NPC_OWNERSHIP_CLAIM`, `CHARACTER_TRANSFER`, `OWNERSHIP_AGREEMENT`, `PREGNANCY.gestation_cohort_id`, `ROLEPLAY_EVENT`, `PARTNER_BOND`, `CHARACTER_MILESTONE`, `GENETIC_CODEX_ENTRY`, `GROUP_CHALLENGE`, `PLAYER_CLASS_PROGRESS`, `XP_LEDGER_ENTRY`, `PLAYER_REWARD_UNLOCK`, `GM_CAMPAIGN_PRESET`, `STATIC_PAGE`, `STATIC_PAGE_REVISION`, `SERVICE_RESULT_SNAPSHOT`, `STATISTICAL_DATASET_SNAPSHOT`, and `SCIENTIFIC_EXPORT_AUDIT` records are keyed by UUID (note that `stats.cohort_subjects` deliberately strips raw `character_uuid` and uses keyed HMAC hashes for de-identification per [ADR-0015](ADR-0015-scientific-access-role-and-biology-statistics-microservices.md)).
 - **Chat & Events:** `WORLD_CHAT_SERVER`, `CHAT_CHANNEL`, `CHAT_MESSAGE`, `EJACULATION_DB`, `LIFECYCLE_EVENT`, transactional outbox rows, audit logs, and request `correlation_id` values are UUID-keyed.
-- **PostgreSQL 18+ Alignment:** [ADR-0001](ADR-0001-minimum-postgresql-version.md) adopted PostgreSQL 18+ specifically for native RFC 9562 **`uuidv7()`** time-ordered primary keys, improving B-tree index locality and enabling cursor-based pagination on append-heavy tables (`chat.messages`, audit logs, outbox).
+- **PostgreSQL 19+ Alignment:** [ADR-0001](ADR-0001-minimum-postgresql-version.md) adopted PostgreSQL 19+ specifically for native RFC 9562 **`uuidv7()`** time-ordered primary keys, improving B-tree index locality and enabling cursor-based pagination on append-heavy tables (`chat.messages`, audit logs, outbox).
 
 If microservices generate UUIDs ad hoc (mixing UUIDv4, UUIDv7, string formatting, or inconsistent validation), services risk fragmented B-tree indexes, broken cursor ordering, accidental nil-UUID persistence, and confusion between public entity IDs and cryptographic secrets.
 
@@ -48,7 +48,7 @@ PrincessPink establishes a shared Go module **`libs/uuid`** that standardizes on
 
 | Option | Description | Evaluation |
 | :--- | :--- | :--- |
-| **1. Shared `libs/uuid` Standardizing on RFC 9562 UUIDv7 (wrapping `google/uuid`)** | Thin shared module enforcing UUIDv7, non-nil validation, SQL/Protobuf/SQLite adapters, and safe artifact naming. | **Selected.** Full parity with PostgreSQL 18+ native `uuidv7()` ([ADR-0001](ADR-0001-minimum-postgresql-version.md)), standard 128-bit `uuid` column type, minimal dependency footprint, and zero path-traversal risk for SQLite artifact files. |
+| **1. Shared `libs/uuid` Standardizing on RFC 9562 UUIDv7 (wrapping `google/uuid`)** | Thin shared module enforcing UUIDv7, non-nil validation, SQL/Protobuf/SQLite adapters, and safe artifact naming. | **Selected.** Full parity with PostgreSQL 19+ native `uuidv7()` ([ADR-0001](ADR-0001-minimum-postgresql-version.md)), standard 128-bit `uuid` column type, minimal dependency footprint, and zero path-traversal risk for SQLite artifact files. |
 | **2. UUIDv4 Everywhere** | Generate purely random RFC 4122 UUIDv4 values in Go services. | **Rejected.** Causes B-tree index fragmentation and page splits in append-heavy PostgreSQL tables (`chat.messages`, audit logs, outbox) and breaks time-ordered cursor pagination. |
 | **3. ULID / KSUID** | Use non-UUID 128-bit or 160-bit time-ordered identifiers. | **Rejected.** Not natively supported by PostgreSQL's `uuid` type without custom encoding/extensions; diverges from PrincessPink's UUID-everywhere domain specification (Concept §2.1 & §2.3). |
 | **4. Direct Ad-Hoc `google/uuid` Usage Without `libs/uuid`** | Let each microservice import and call `google/uuid` directly. | **Rejected.** Risks inconsistent UUIDv4 vs. UUIDv7 usage across 25+ services, duplicated nil-UUID validation, and inconsistent SQLite/Protobuf/PostgreSQL marshaling. |
@@ -57,7 +57,7 @@ PrincessPink establishes a shared Go module **`libs/uuid`** that standardizes on
 
 ## Rationale & Alignment with PrincessPink Requirements
 
-1. **PostgreSQL 18+ Parity ([ADR-0001](ADR-0001-minimum-postgresql-version.md)):**
+1. **PostgreSQL 19+ Parity ([ADR-0001](ADR-0001-minimum-postgresql-version.md)):**
    Whether an ID is generated in Go (e.g., `sim-conception` or `sim-character-generator` allocating a new `character_uuid` before persisting to `character-registry`, or `sim-ejaculation` naming an ejaculation SQLite artifact) or in PostgreSQL (`DEFAULT uuidv7()`), every identifier conforms to the exact same RFC 9562 UUIDv7 format.
 2. **Safe Per-Character & Per-Ejaculation SQLite Artifact Naming (Concept §5.2):**
    Validating UUIDs through `libs/uuid` before constructing `egg_reserve_<character_uuid>.sqlite` or `ejaculation_<event_uuid>.sqlite` eliminates path-injection vulnerabilities in `sim-egg-reserve`, `sim-egg-selection`, `sim-ejaculation`, and `sim-sperm-race`.
@@ -69,7 +69,7 @@ PrincessPink establishes a shared Go module **`libs/uuid`** that standardizes on
 ## Consequences
 
 ### Positive
-- Seamless compatibility between Go-generated IDs and PostgreSQL 18+ `uuidv7()` columns, indexes, and cursor pagination.
+- Seamless compatibility between Go-generated IDs and PostgreSQL 19+ `uuidv7()` columns, indexes, and cursor pagination.
 - Eliminates nil-UUID bugs and parameter-swapping mistakes across 25+ microservices.
 - Safe, canonical UUID formatting for SQLite artifact filenames, NATS subjects/headers, and structured logs.
 

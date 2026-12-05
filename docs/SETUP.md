@@ -1,9 +1,9 @@
 # PrincessPink — System Setup & Bootstrap Guide
 
-- **Status:** Authoritative Design & Operational Blueprint *(Phase 1 — Platform Foundation In Progress: `Makefile`, all five `libs/*` modules, and Linux CI/Qodana complete; local Compose `P1-09` and `user-admin` bootstrap `P1-10`–`P1-16` next per [`docs/ROADMAP.md`](ROADMAP.md))*
-- **Last Updated:** 2026-12-04
+- **Status:** Authoritative Design & Operational Blueprint *(Phase 1 — Platform Foundation In Progress: `Makefile`, `libs/{uuid,config,logging,telemetry,proto}`, Linux CI/Qodana, and Quantum-Safe/PG 19+ Baseline `#128` complete; local PG 19+ Compose `P1-09`, `libs/crypto` `P1-20`, PQ TLS/PG 19+ hardening `P1-21`, and `user-admin` bootstrap `P1-10`–`P1-16` next per [`docs/ROADMAP.md`](ROADMAP.md))*
+- **Last Updated:** 2026-12-05
 - **Architectural Specification:** [`ADR-0017: System Setup & Idempotent First-Run Bootstrap Process`](architecture/ADR-0017-system-setup-and-bootstrap-process.md)
-- **Related References:** [`docs/Concept.md`](Concept.md), [`docs/ROADMAP.md`](ROADMAP.md), [`AGENTS.md`](../AGENTS.md), [`CONTRIBUTING.md`](../CONTRIBUTING.md), [`SECURITY.md`](../SECURITY.md), [`ADR-0001`](architecture/ADR-0001-minimum-postgresql-version.md), [`ADR-0002`](architecture/ADR-0002-world-chat-microservices-and-server-selection.md), [`ADR-0006`](architecture/ADR-0006-shared-configuration-library.md), [`ADR-0008`](architecture/ADR-0008-multi-module-makefile-build-automation.md), [`ADR-0010`](architecture/ADR-0010-user-admin-auth-rbac-and-group-management.md), [`ADR-0012`](architecture/ADR-0012-private-subnet-isolation-and-encrypted-cloud-communication.md), [`ADR-0013`](architecture/ADR-0013-static-website-service-and-public-results-presentation.md), [`ADR-0015`](architecture/ADR-0015-scientific-access-role-and-biology-statistics-microservices.md), [`ADR-0016`](architecture/ADR-0016-technical-system-administration.md), [`ADR-0018`](architecture/ADR-0018-eco-modus-on-demand-microservice-activation.md), [`ADR-0022`](architecture/ADR-0022-websocket-website-ui-counterparts-and-internal-data-transfer.md), [`ADR-0023`](architecture/ADR-0023-linux-binaries-only-for-dev-test-and-prod.md)
+- **Related References:** [`docs/Concept.md`](Concept.md), [`docs/ROADMAP.md`](ROADMAP.md), [`AGENTS.md`](../AGENTS.md), [`CONTRIBUTING.md`](../CONTRIBUTING.md), [`SECURITY.md`](../SECURITY.md), [`ADR-0001`](architecture/ADR-0001-minimum-postgresql-version.md), [`ADR-0002`](architecture/ADR-0002-world-chat-microservices-and-server-selection.md), [`ADR-0006`](architecture/ADR-0006-shared-configuration-library.md), [`ADR-0008`](architecture/ADR-0008-multi-module-makefile-build-automation.md), [`ADR-0010`](architecture/ADR-0010-user-admin-auth-rbac-and-group-management.md), [`ADR-0012`](architecture/ADR-0012-private-subnet-isolation-and-encrypted-cloud-communication.md), [`ADR-0013`](architecture/ADR-0013-static-website-service-and-public-results-presentation.md), [`ADR-0015`](architecture/ADR-0015-scientific-access-role-and-biology-statistics-microservices.md), [`ADR-0016`](architecture/ADR-0016-technical-system-administration.md), [`ADR-0018`](architecture/ADR-0018-eco-modus-on-demand-microservice-activation.md), [`ADR-0022`](architecture/ADR-0022-websocket-website-ui-counterparts-and-internal-data-transfer.md), [`ADR-0023`](architecture/ADR-0023-linux-binaries-only-for-dev-test-and-prod.md), [`ADR-0024`](architecture/ADR-0024-quantum-safe-cryptography-encryption-at-rest-and-column-field-encryption.md)
 
 ---
 
@@ -18,7 +18,7 @@
 - [4. End-to-End Cloud Setup Process on Microsoft Azure AKS (Stages 0–8)](#4-end-to-end-cloud-setup-process-on-microsoft-azure-aks-stages-08)
   - [Stage 0 — Prerequisites & Operator Access](#stage-0--prerequisites--operator-access)
   - [Stage 1 — Cloud Infrastructure, Private Subnets & TLS/PKI](#stage-1--cloud-infrastructure-private-subnets--tlspki)
-  - [Stage 2 — Cryptographic Keys, Secrets Inventory & PostgreSQL 18+ Roles](#stage-2--cryptographic-keys-secrets-inventory--postgresql-18-roles)
+  - [Stage 2 — Quantum-Safe Cryptographic Keys, Secrets Inventory & PostgreSQL 19+ Roles](#stage-2--quantum-safe-cryptographic-keys-secrets-inventory--postgresql-19-roles)
   - [Stage 3 — Per-Service Schema Migrations & NATS JetStream Streams](#stage-3--per-service-schema-migrations--nats-jetstream-streams)
   - [Stage 4 — Scientific Reference SQLite Datasets & Gamete Artifact Storage](#stage-4--scientific-reference-sqlite-datasets--gamete-artifact-storage)
   - [Stage 5 — Sealed One-Time `SYSTEM_ADMIN` Bootstrap (`user-admin`)](#stage-5--sealed-one-time-system_admin-bootstrap-user-admin)
@@ -43,8 +43,8 @@ Every local and cloud installation strictly enforces six invariants:
 1. **Zero Unauthenticated Public Setup Wizard ([`ADR-0013`](architecture/ADR-0013-static-website-service-and-public-results-presentation.md)):** Never expose `/setup`, `/install`, or any public admin-creation form. Only **six (6) webpages** are ever public without login: **Landing Page (`/`)**, **Imprint (`/imprint`)**, **Privacy Policy (`/privacy`)**, **Sign In (`/auth/sign-in`)**, **SignUp (`/auth/sign-up`)**, and **Password Reset (`/auth/password-reset`)**.
 2. **Setup-Only Provisioning & Hard Single-Role Exclusivity for `SYSTEM_ADMIN` ([`ADR-0010`](architecture/ADR-0010-user-admin-auth-rbac-and-group-management.md)):** The initial **`SYSTEM_ADMIN`** account is created strictly via internal sealed bootstrap (`user-admin bootstrap` → `user_admin.system_state`), cannot be registered via `/auth/sign-up` (which accepts strictly `PLAYER` or `SCIENTIST`), requires mandatory password rotation and MFA enrollment on first cloud login, and **can never hold `PLAYER`, `GAME_MASTER`, or `SCIENTIST`**.
 3. **Service-Owned Pure-Go Linux Subcommands in Private Subnets ([`ADR-0011`](architecture/ADR-0011-go-as-sole-programming-language.md), [`ADR-0012`](architecture/ADR-0012-private-subnet-isolation-and-encrypted-cloud-communication.md), [`ADR-0023`](architecture/ADR-0023-linux-binaries-only-for-dev-test-and-prod.md)):** Each stateful Go microservice ships idempotent `migrate` and `bootstrap` subcommands in its own static **Linux-only** (`GOOS=linux`, `CGO_ENABLED=0`, `linux/amd64` / `linux/arm64`) `distroless/static` container image and executes them as short-lived Jobs strictly inside its own Kubernetes namespace and private VNet subnet (`snet-user-admin`, `snet-website`, `snet-chat`, `snet-character-sheet`, `snet-simulation`, `snet-statistics`, `snet-sysadmin`). Windows and macOS binaries are never built, tested, published, or used, and there is no cross-subnet "god-mode" setup pod.
-4. **End-to-End Encrypted Cloud Transport & File-Mounted Secrets ([`ADR-0006`](architecture/ADR-0006-shared-configuration-library.md), [`ADR-0012`](architecture/ADR-0012-private-subnet-isolation-and-encrypted-cloud-communication.md)):** All cloud connections use TLS 1.3 / mTLS (`sslmode=verify-full` for PostgreSQL 18+, TLS 1.3 / mTLS for gRPC, NATS JetStream, and OTLP, HTTPS Private Endpoints for Azure PaaS). Secrets are delivered strictly through `*_FILE` paths (Azure Key Vault CSI in cloud; untracked `.local/secrets/` locally) and wrapped in `config.Secret`.
-5. **PostgreSQL 18+ Baseline Without `io_uring` ([`ADR-0001`](architecture/ADR-0001-minimum-postgresql-version.md)):** Setup fails fast if PostgreSQL is older than major version `18`, if native `uuidv7()` is unavailable, or if `io_uring` is configured on Azure Database for PostgreSQL Flexible Server.
+4. **Quantum-Safe Transport, Disk/Column/Field Encryption & File-Mounted Secrets ([`ADR-0006`](architecture/ADR-0006-shared-configuration-library.md), [`ADR-0012`](architecture/ADR-0012-private-subnet-isolation-and-encrypted-cloud-communication.md), [`ADR-0024`](architecture/ADR-0024-quantum-safe-cryptography-encryption-at-rest-and-column-field-encryption.md)):** All cloud connections use **Post-Quantum Hybrid TLS 1.3 / mTLS** (`SecP384r1MLKEM1024`, `X25519MLKEM768`, `ML-DSA-65`/`87` PKI, `sslmode=verify-full` for PostgreSQL 19+). All disks/PVCs/NATS JetStream/Blob/PostgreSQL enforce **CMK Double Encryption at Rest**, and all 8 PostgreSQL schemas + 4 SQLite patterns enforce **column-/field-level AEAD encryption (`libs/crypto`)** using isolated per-context Root KEKs delivered strictly through `*_FILE` paths (Azure Key Vault Managed HSM CSI in cloud; untracked `.local/secrets/` locally) wrapped in `config.Secret`.
+5. **PostgreSQL 19+ Baseline Without `io_uring` or Removed `io_workers` ([`ADR-0001`](architecture/ADR-0001-minimum-postgresql-version.md)):** Setup fails fast if PostgreSQL is older than major version `19` (`server_version_num < 190000`), if native `uuidv7()` or `data_checksums` is unavailable, or if deprecated PG 18 `io_workers` or forbidden `io_uring` is configured on Azure Database for PostgreSQL Flexible Server (use PG 19 `io_method = worker` with `io_min_workers`/`io_max_workers`).
 6. **Zero-Violence, Zero-Nudity Seed Compliance (`Concept §1.3`):** Every bootstrap placeholder page, starter World Chat Server, and optional `SYSTEM_SEED` founder profile complies strictly with PrincessPink's Content & Safety Policy.
 
 ---
@@ -56,11 +56,11 @@ Because PrincessPink is developed incrementally across six milestones ([`docs/RO
 | Project Phase | Active Setup Stages & Deliverables |
 | :--- | :--- |
 | **Phase 0 *(Complete)*** | Architecture & design complete (`ADR-0017`, `docs/SETUP.md`, Phase 0 exit audit `#54` signed off). |
-| **Phase 1 — Platform Foundation *(Current — 8/19 Tasks Done)*** | **Done on `main`:** Hardened Linux-only `Makefile` (`MODULE=`/`SERVICE=` scoping, `proto-gen-check`), all five `libs/*` modules (`uuid`, `config` fail-fast cloud TLS validation, `logging`, `telemetry`, `proto`), Linux-only `.github/workflows/ci.yml` with Qodana (`#17`), and Go `.github/dependabot.yml` (verified via [§3.1 Workspace Setup](#31-workspace-setup-available-today)). **Remaining in Phase 1:** Local Linux `compose.yaml` (`P1-09` / `#109`: `postgres:18-alpine`, NATS JetStream), `user-admin migrate` + `user-admin bootstrap` + `admin-recover-mfa` (`P1-10`–`P1-16`), and `make setup-local` / `make setup-verify` / `make setup-reset-local`. |
-| **Phase 2 — Character Sheet, Chat, Static Website & Frontend MVP** | Adds `website-service migrate`/`bootstrap` (protected `landing`, `imprint`, `privacy` safe placeholders), `chat-world-registry` & `chat-service` `migrate`/`bootstrap` (starter World Chat Servers), `character-registry migrate`, and Stage 8 6-page allow-list & login-wall edge verification against `frontend-gateway`. |
-| **Phase 3 — Core Reproduction Simulation Pipeline** | Adds Stage 4 read-only scientific reference SQLite SHA-256 manifest verification, `egg-reserves` & `ejaculation-cohorts` artifact storage initialization, `sim-clock migrate`, and opt-in `sim-character-generator bootstrap` (`SYSTEM_SEED` deterministic founder cohorts). |
-| **Phase 4 — Full Lifecycle, Gamification & Biology Statistics** | Adds `gamification-service migrate` and `stats-ingestor migrate`/`bootstrap` (`stats.*` schema, `STATS_HMAC_PEPPER_FILE` key fingerprint validation, `STATS_MIN_COHORT_K >= 10` fail-fast guard, and durable NATS JetStream consumer registration). |
-| **Phase 5 — Production Hardening on Azure AKS** | Delivers full Terraform/Bicep IaC + Helm/GitOps zero-to-production cloud setup automation across all 14 private subnets (`ADR-0012`), Private Technical System Administration (`snet-sysadmin`, `sysadmin-service migrate`, `id-princesspink-sysadmin-<env>` per [`ADR-0016`](architecture/ADR-0016-technical-system-administration.md)), Eco Modus scale-to-zero compatibility ([`ADR-0018`](architecture/ADR-0018-eco-modus-on-demand-microservice-activation.md)), SysAdmin Guide (`#38`), and `docs/runbooks/` break-glass & PITR runbooks. |
+| **Phase 1 — Platform Foundation *(Current — 9/22 Tasks Done)*** | **Done:** Hardened Linux-only `Makefile`, `libs/{uuid,config,logging,telemetry,proto}`, Linux-only `.github/workflows/ci.yml` (`GO_VERSION: '1.27.4'`, `GOWORK: off`) + Qodana (`#17`), Go `.github/dependabot.yml`, and Quantum-Safe / PG 19+ Baseline (`P1-81` / `#128`, `ADR-0024`). **Remaining in Phase 1:** Local Linux `compose.yaml` (`P1-09` / `#109`: `postgres:19-alpine`, encrypted NATS JetStream), `libs/crypto` (`P1-20`), `libs/config`/`grpcutil`/`telemetry` PQ TLS 1.3 & PG 19+ guardrails (`P1-21`), `user-admin migrate` + `user-admin bootstrap` + `admin-recover-mfa` (`P1-10`–`P1-16`), and `make setup-local` / `make setup-verify` / `make setup-reset-local`. |
+| **Phase 2 — Character Sheet, Chat, Static Website & Frontend MVP** | Adds `website-service migrate`/`bootstrap` (encrypted `website.*`, protected `landing`, `imprint`, `privacy` safe placeholders), `chat-world-registry` & `chat-service` `migrate`/`bootstrap` (encrypted `chat.*`, starter World Chat Servers), `character-registry migrate` (encrypted `character_registry.*`), and Stage 8 6-page allow-list & login-wall edge verification against `frontend-gateway`. |
+| **Phase 3 — Core Reproduction Simulation Pipeline** | Adds Stage 4 read-only scientific reference SQLite **`ML-DSA-65` + `SHA-384`** manifest verification, CMK + `ppenc-stream1`-encrypted `egg-reserves` & `ejaculation-cohorts` artifact storage initialization, `sim-clock migrate`, and opt-in `sim-character-generator bootstrap` (`SYSTEM_SEED` deterministic founder cohorts). |
+| **Phase 4 — Full Lifecycle, Gamification & Biology Statistics** | Adds `gamification-service migrate` (encrypted `gamification.*`) and `stats-ingestor migrate`/`bootstrap` (`stats.*` schema, ≥384-bit `STATS_HMAC_PEPPER_FILE` for `HMAC-SHA-384`, `STATS_KEK_FILE`, `STATS_MIN_COHORT_K >= 10` fail-fast guard, and durable NATS JetStream consumer registration). |
+| **Phase 5 — Production Hardening on Azure AKS** | Delivers full Terraform/Bicep IaC + Helm/GitOps zero-to-production cloud setup automation across all 14 private subnets (`ADR-0012`), Azure Key Vault Managed HSM CMK Double Encryption + Confidential VMs (`ADR-0024`), Private Technical System Administration (`snet-sysadmin`, `sysadmin-service migrate`, `id-princesspink-sysadmin-<env>` per [`ADR-0016`](architecture/ADR-0016-technical-system-administration.md)), Eco Modus scale-to-zero compatibility ([`ADR-0018`](architecture/ADR-0018-eco-modus-on-demand-microservice-activation.md)), SysAdmin Guide (`#38`), and `docs/runbooks/` key-rotation/break-glass/PITR runbooks. |
 
 ---
 
@@ -74,10 +74,10 @@ Use these exact commands today to prepare a local Linux contributor workstation:
 
 1. **Install Required Prerequisites:**
    - **Linux Execution Environment (`linux/amd64` or `linux/arm64`)** — Native Linux, Linux Dev Container / Docker Linux container, Linux VM, or Windows WSL2 running Linux ([`ADR-0023`](architecture/ADR-0023-linux-binaries-only-for-dev-test-and-prod.md))
-   - **Go 1.27+** (root [`go.work`](../go.work) declares `go 1.27` and `toolchain go1.27.4`)
+   - **Go 1.27.4+** (CI enforces `GO_VERSION: '1.27.4'` with `GOWORK=off`; `go.work` is gitignored and optional for local development via `make work-use`)
    - **Git**
    - **GNU `make` & Bash**
-   - *(Optional for Phase 1+ containers, integration tests, and extended analysis)* **Docker Engine + Docker Compose**, **PostgreSQL 18+** (`postgres:18-alpine` via Docker recommended), **JetBrains Qodana CLI** (`qodana`), and **Trivy** (`trivy`).
+   - *(Optional for Phase 1+ containers, integration tests, and extended analysis)* **Docker Engine + Docker Compose** (preferably on LUKS2 / encrypted Linux filesystem), **PostgreSQL 19+** (`postgres:19-alpine` via Docker recommended), **JetBrains Qodana CLI** (`qodana`), and **Trivy** (`trivy`).
 2. **Clone the Repository & Verify Tooling:**
 
    ```bash
@@ -105,21 +105,22 @@ Use these exact commands today to prepare a local Linux contributor workstation:
    make qodana
    ```
 
-   *(All five shared platform modules under `libs/`—`config`, `logging`, `proto`, `telemetry`, and `uuid`—are active in `go.work` and validated immediately by `make check`, `make doc`, `make proto-lint`, and `make proto-gen-check`, scoped optionally via `MODULE=libs/<name>`.)*
+   *(Shared platform modules under `libs/`—`config`, `logging`, `proto`, `telemetry`, `uuid`, and forthcoming `crypto`—are validated independently by `GOWORK=off make check`, `make doc`, `make proto-lint`, and `make proto-gen-check`, scoped optionally via `MODULE=libs/<name>`. Run `make work-use` if you want an optional local gitignored `go.work` for cross-module IDE navigation.)*
 
 ### 3.2 Phase 1+ Local Linux Runtime Setup (`make dev-up` & `make setup-local`)
 
 Once the remaining Phase 1 infrastructure and service tasks introduce `compose.yaml` (`P1-09` / `#109`) and `services/user-admin` with `setup-local` / `setup-verify` (`P1-10`–`P1-16` / `#110`–`#116`), followed by Phase 2–4 services, contributors spin up a complete local stack in four idempotent commands:
 
 ```bash
-# 1. Start local PostgreSQL 18+, NATS JetStream, and available microservices
+# 1. Start local PostgreSQL 19+, disk-encrypted NATS JetStream, and available microservices
 make dev-up
 
-# 2. Generate untracked synthetic dev secrets (.local/secrets/, mode 0600),
-#    initialize per-service PG 18+ schemas/roles, run <svc> migrate & <svc> bootstrap
+# 2. Generate untracked synthetic dev secrets & per-context KEKs (.local/secrets/, mode 0600),
+#    initialize per-service PG 19+ schemas/roles, run <svc> migrate & <svc> bootstrap
 make setup-local
 
-# 3. Verify health probes, sealed user_admin.system_state, 6-page allow-list & login wall
+# 3. Verify health probes, PG 19+, active encryption_keys, sealed user_admin.system_state,
+#    6-page allow-list & login wall
 make setup-verify
 
 # 4. Run layered tests (unit, race, deterministic simulation, Testcontainers integration)
@@ -139,9 +140,9 @@ make test-integration
 | Setting / Security Control | Local Linux (`ENVIRONMENT=local`) | Cloud Dev (`ENVIRONMENT=dev`) | Cloud Staging & Prod (`staging` / `prod`) |
 | :--- | :--- | :--- | :--- |
 | **Target Binaries & OS ([`ADR-0023`](architecture/ADR-0023-linux-binaries-only-for-dev-test-and-prod.md))** | **Linux binaries only** (`GOOS=linux`, `CGO_ENABLED=0`, `linux/amd64` or `linux/arm64`; zero Windows/macOS binaries built, tested, or used) | **Linux binaries only** (`linux/amd64`, `linux/arm64` `distroless/static` on Linux AKS; zero Windows/macOS binaries) | **Linux binaries only** (`linux/amd64`, `linux/arm64` `distroless/static` on Linux AKS; zero Windows/macOS binaries published or used) |
-| **PostgreSQL TLS** | Optional local TLS (or dev CA parity profile) | Mandatory `sslmode=verify-full` (TLS 1.3) | Mandatory `sslmode=verify-full` (TLS 1.3) + Entra ID |
-| **gRPC / NATS / OTLP Transport** | Local loopback/bridge (optional dev mTLS profile) | Mandatory TLS 1.3 / mTLS (`libs/config` fail-fast) | Mandatory TLS 1.3 / mTLS (`libs/config` fail-fast) |
-| **Secret Delivery** | Untracked `.local/secrets/*` via `*_FILE` | Azure Key Vault + Secrets Store CSI (`*_FILE`) | Azure Key Vault + Secrets Store CSI (`*_FILE`) |
+| **PostgreSQL 19+ TLS & Encryption** | Optional local TLS + active `libs/crypto` column/field AEAD (`.local/secrets/` KEKs) | Mandatory `sslmode=verify-full` (TLS 1.3) + CMK Double Encryption + column/field AEAD | Mandatory `sslmode=verify-full` (TLS 1.3) + Entra ID + Managed HSM CMK Double Encryption + column/field AEAD |
+| **gRPC / NATS / OTLP Transport** | Local loopback/bridge + JetStream AES-256 disk encryption | Mandatory **PQ Hybrid TLS 1.3 / mTLS** (`TLS_PQ_REQUIRED=true` fail-fast) + JetStream disk encryption | Mandatory **PQ Hybrid TLS 1.3 / mTLS** (`TLS_PQ_REQUIRED=true` fail-fast) + `ML-DSA-65`/`87` PKI + JetStream disk encryption |
+| **Secret & KEK Delivery** | Untracked `.local/secrets/*` via `*_FILE` | Azure Key Vault Managed HSM + Secrets Store CSI (`*_FILE`) | Azure Key Vault Managed HSM (soft-delete + purge protection) + Secrets Store CSI (`*_FILE`) |
 | **`BOOTSTRAP_FORCE_PASSWORD_ROTATION`** | Optional (`false` allowed for dev convenience) | **Mandatory (`true`)** | **Mandatory (`true`)** |
 | **`REQUIRE_ADMIN_MFA`** | Optional (`false` allowed; `true` testable) | **Mandatory (`true`)** | **Mandatory (`true`)** |
 | **`REQUIRE_GM_MFA` / `REQUIRE_SCIENTIST_MFA`** | `false` default | Configurable (recommended `true`) | **Mandatory (`true`)** |
@@ -171,53 +172,55 @@ Deploy declarative Infrastructure-as-Code (Terraform / Bicep, Phase 5) to provis
 1. **Azure Virtual Network & 14 Isolated Subnets (1:1 Namespace-to-Subnet Mapping):**
    - Edge: `snet-ingress` (`ingress` namespace)
    - Private workload subnets (zero public IPs): `snet-frontend` (`frontend`), `snet-website` (`website`), `snet-user-admin` (`user-admin`), `snet-chat` (`chat`), `snet-character-sheet` (`character-sheet`), `snet-simulation` (`simulation`), `snet-statistics` (`statistics`), `snet-messaging` (`messaging`), `snet-observability` (`observability`), `snet-sysadmin` (`sysadmin` — strictly private operator VPN/ExpressRoute/Bastion access via Private Internal Load Balancer, zero inbound from public edge per [`ADR-0016`](architecture/ADR-0016-technical-system-administration.md)), `snet-aks-system` (`kube-system`)
-   - Private data & PaaS subnets: `snet-postgresql` (delegated private subnet for Azure Database for PostgreSQL 18+ Flexible Server, public access disabled) and `snet-private-endpoints` (Private Endpoints for Azure Key Vault, ACR, Azure Blob Storage, AMPLS, and optional Azure Service Bus).
+   - Private data & PaaS subnets: `snet-postgresql` (delegated private subnet for **Azure Database for PostgreSQL 19+ Flexible Server**, public access disabled, Double Encryption at Rest with Managed HSM CMK, optional Confidential VMs) and `snet-private-endpoints` (Private Endpoints for Azure Key Vault Managed HSM, ACR [CMK], Azure Blob Storage [Double Encryption + CMK], AMPLS, and optional Azure Service Bus).
 2. **Private AKS Cluster & Placement Enforcement:**
-   - Provision dedicated Azure CNI node pools mapped 1:1 to each workload subnet with namespace taints (`princesspink.io/namespace=<ns>:NoSchedule`).
+   - Provision dedicated Azure CNI node pools mapped 1:1 to each workload subnet with namespace taints (`princesspink.io/namespace=<ns>:NoSchedule`), **Encryption at Host**, and **CMK Disk Encryption Sets** for all OS, Ephemeral, and Managed Disks ([`ADR-0024`](architecture/ADR-0024-quantum-safe-cryptography-encryption-at-rest-and-column-field-encryption.md)).
    - Apply per-subnet **Azure Network Security Groups (NSGs)**, Kubernetes admission controls (Kyverno / OPA Gatekeeper / `PodNodeSelector`), and default-deny Kubernetes / Cilium `NetworkPolicy` per namespace—explicitly blocking `snet-frontend` → `snet-postgresql` and `snet-statistics` → `snet-simulation` / `snet-character-sheet` / `snet-chat`.
-3. **In-Cluster PKI, CSI Secrets & Ingress Hold:**
-   - Install `cert-manager` (or Cilium/service-mesh SPIFFE CA) to issue automated short-lived TLS 1.3 / mTLS certificates for all gRPC, ingress-to-frontend, NATS JetStream, and observability links.
+3. **In-Cluster Post-Quantum PKI, CSI Secrets & Ingress Hold:**
+   - Install `cert-manager` (or Cilium/service-mesh SPIFFE CA) issuing automated short-lived **Post-Quantum Hybrid TLS 1.3 / mTLS** certificates (`ML-DSA-65`/`ML-DSA-87` internal PKI, `SecP384r1MLKEM1024` / `X25519MLKEM768`) for all gRPC, ingress-to-frontend, NATS JetStream, and observability links.
    - Install the **Azure Key Vault Secrets Store CSI Driver** with AKS Workload Identity per namespace.
-   - Configure **Azure Front Door** in pre-launch hold (operator-only IP allow-list or `503` maintenance response) until Stage 8 verification succeeds.
+   - Configure **Azure Front Door** (header buffer `>= 16 KiB` for `ML-DSA-65` JWTs) in pre-launch hold (operator-only IP allow-list or `503` maintenance response) until Stage 8 verification succeeds.
 
-### Stage 2 — Cryptographic Keys, Secrets Inventory & PostgreSQL 18+ Roles
+### Stage 2 — Quantum-Safe Cryptographic Keys, Secrets Inventory & PostgreSQL 19+ Roles
 
-#### 2A. Required Cryptographic Material & Secrets (Azure Key Vault → `*_FILE`)
+#### 2A. Required Cryptographic Material & Secrets (Azure Key Vault Managed HSM → `*_FILE`)
 
-Provision all secrets into **Azure Key Vault** (with least-privilege RBAC scoped per namespace Managed Identity so no service can read another service's secrets):
+Provision all secrets and isolated per-bounded-context Root KEKs into **Azure Key Vault Managed HSM** (FIPS 140-3 Level 3, soft-delete `>= 90 days`, purge protection enabled, offline Shamir-quorum HSM security-domain recovery backup, and least-privilege RBAC scoped per namespace Managed Identity so no service can ever read another service's KEKs or secrets per [`ADR-0024`](architecture/ADR-0024-quantum-safe-cryptography-encryption-at-rest-and-column-field-encryption.md)):
 
 | Secret / Key | Key Vault Scope (Namespace) | `libs/config` Variable (`*_FILE`) | Lifecycle & Rotation Notes |
 | :--- | :--- | :--- | :--- |
-| **Ed25519 JWT Signing Keypair** | `user-admin` | `JWT_SIGNING_KEY_FILE` | 256-bit Ed25519 private key + `kid`; rotate with `>= 2x` access-JWT TTL JWKS overlap ([`ADR-0010`](architecture/ADR-0010-user-admin-auth-rbac-and-group-management.md)). |
-| **MFA Credential Envelope KEK** | `user-admin` | `MFA_ENCRYPTION_KEY_FILE` | 256-bit AES-256-GCM key encrypting TOTP secrets in `user_admin.mfa_credentials`. |
+| **Quantum-Safe `ML-DSA-65` (+ Transitional `Ed25519`) JWT Signing Keypair** | `user-admin` | `JWT_SIGNING_KEY_FILE` | Go 1.27 native FIPS 204 `ML-DSA-65` private key (+ optional transitional `Ed25519`) + `kid`; rotate with `>= 2x` access-JWT TTL JWKS overlap ([`ADR-0010`](architecture/ADR-0010-user-admin-auth-rbac-and-group-management.md), [`ADR-0024`](architecture/ADR-0024-quantum-safe-cryptography-encryption-at-rest-and-column-field-encryption.md)). |
+| **Per-Schema Isolated Root KEKs (8 PostgreSQL Contexts)** | Strictly 1 per owning namespace (`user-admin`, `website`, `chat`, `character-sheet` [split `character-registry` vs. `gamification`], `simulation`, `statistics`, `sysadmin`) | `<SCHEMA>_KEK_FILE` (e.g., `USER_ADMIN_KEK_FILE`, `CHAT_KEK_FILE`, `CHARACTER_REGISTRY_KEK_FILE`, `SYSADMIN_KEK_FILE`) | Hybrid `hpke.MLKEM1024P384()` / Managed HSM Root KEK wrapping each schema's `<schema>.encryption_keys` DEK ring (covering Tier 1–3 columns, JSONB `_ppenc` fields, MFA secrets, and outbox payloads); zero sharing across namespaces ([`ADR-0024`](architecture/ADR-0024-quantum-safe-cryptography-encryption-at-rest-and-column-field-encryption.md)). |
+| **SQLite Gamete Artifact Root KEK** | `simulation` & `character-registry` | `SQLITE_GAMETES_KEK_FILE` | Hybrid `hpke.MLKEM1024P384()` Root KEK wrapping unique per-female `egg_reserve_<uuid>` and per-event `ejaculation_<uuid>` 256-bit SQLite DEKs (`artifact_dek_wrapped`) for `sqlitevfs` + `ppenc-stream1`. |
+| **NATS JetStream Disk Encryption Key** | `messaging` (`snet-messaging`) | `NATS_JETSTREAM_KEY_FILE` | 256-bit key for NATS JetStream native AES-256 stream file encryption at rest on CMK-encrypted disks. |
 | **Ephemeral Initial `SYSTEM_ADMIN` Email** | `user-admin` *(bootstrap Job only)* | `BOOTSTRAP_ADMIN_EMAIL_FILE` | Mounted strictly on the Stage 5 bootstrap Job (never on runtime serving pods). |
 | **Ephemeral Initial `SYSTEM_ADMIN` Password** | `user-admin` *(bootstrap Job only)* | `BOOTSTRAP_ADMIN_PASSWORD_FILE` | CSPRNG ≥ 20-char one-time temporary password; **must be purged from Key Vault immediately after Stage 7**. |
-| **`stats.*` De-Identification HMAC Pepper** | `statistics` (`stats-ingestor`) | `STATS_HMAC_PEPPER_FILE` | ≥ 256-bit CSPRNG secret for non-reversible `HMAC-SHA-256` subject deduplication hashes; isolated from gameplay services ([`ADR-0015`](architecture/ADR-0015-scientific-access-role-and-biology-statistics-microservices.md)). |
+| **`stats.*` De-Identification HMAC Pepper** | `statistics` (`stats-ingestor`) | `STATS_HMAC_PEPPER_FILE` | **≥ 384-bit (48-byte)** CSPRNG secret for quantum-resistant non-reversible `HMAC-SHA-384` subject deduplication hashes; isolated from gameplay services ([`ADR-0015`](architecture/ADR-0015-scientific-access-role-and-biology-statistics-microservices.md), [`ADR-0024`](architecture/ADR-0024-quantum-safe-cryptography-encryption-at-rest-and-column-field-encryption.md)). |
 | **Per-Service DB Credentials / Entra Identity** | Each stateful namespace | `DB_PASSWORD_FILE` (or Entra ID token) | Distinct `<schema>_migrator` (Jobs only) and `<schema>_app` (runtime pods only) identities. |
-| **NATS JetStream TLS & Auth Credentials** | `messaging` + client namespaces | `NATS_CREDS_FILE`, `NATS_TLS_*_FILE` | Per-namespace subject-scoped NATS credentials over TLS 1.3 / mTLS. |
+| **NATS JetStream TLS & Auth Credentials** | `messaging` + client namespaces | `NATS_CREDS_FILE`, `NATS_TLS_*_FILE` | Per-namespace subject-scoped NATS credentials over PQ Hybrid TLS 1.3 / mTLS. |
 | **SMTP / Email Verification Credentials** | `user-admin` | `SMTP_PASSWORD_FILE` | Used for `REQUIRE_EMAIL_VERIFICATION` & Password Reset tokens in `staging`/`prod`. |
-| **Dedicated Technical SysAdmin Azure Identity** | `sysadmin` (`snet-sysadmin`, Phase 5) | AKS Workload Identity `id-princesspink-sysadmin-<env>` (or optional `SYSADMIN_AZURE_CLIENT_CERT_FILE`) | Strictly RG-scoped (`PrincessPink Technical SysAdmin Operator` custom Azure RBAC role per [`ADR-0016`](architecture/ADR-0016-technical-system-administration.md)); zero static passwords, never shared with game workloads. |
+| **Dedicated Technical SysAdmin Azure Identity** | `sysadmin` (`snet-sysadmin`, Phase 5) | AKS Workload Identity `id-princesspink-sysadmin-<env>` (or optional `SYSADMIN_AZURE_CLIENT_CERT_FILE`) | Strictly RG-scoped (`PrincessPink Technical SysAdmin Operator` custom Azure RBAC role per [`ADR-0016`](architecture/ADR-0016-technical-system-administration.md)); zero access to Key Vault secret/KEK values or Blob gamete data. |
 
-#### 2B. PostgreSQL 18+ Pre-Flight, Schemas & Least-Privilege Role Matrix
+#### 2B. PostgreSQL 19+ Pre-Flight, Schemas & Least-Privilege Role Matrix
 
 Execute an idempotent PostgreSQL bootstrap step over TLS 1.3 (`sslmode=verify-full`) that:
 
-1. **Verifies Baseline Requirements ([`ADR-0001`](architecture/ADR-0001-minimum-postgresql-version.md)):**
-   - Confirms `current_setting('server_version_num')::int >= 180000` (PostgreSQL 18+).
-   - Confirms `SELECT uuidv7()` succeeds natively without extensions.
-   - Confirms `ssl = on` and `io_method <> 'io_uring'` (Azure Flexible Server compatibility).
+1. **Verifies Baseline Requirements ([`ADR-0001`](architecture/ADR-0001-minimum-postgresql-version.md), [`ADR-0024`](architecture/ADR-0024-quantum-safe-cryptography-encryption-at-rest-and-column-field-encryption.md)):**
+   - Confirms `current_setting('server_version_num')::int >= 190000` (PostgreSQL 19+).
+   - Confirms `SELECT uuidv7()` succeeds natively without extensions and `data_checksums = on`.
+   - Confirms `ssl = on`, `io_method = 'worker'` (auto-scaling `io_min_workers`/`io_max_workers`; zero `io_uring` and zero removed PG 18 `io_workers`), and Double CMK Encryption at Rest enabled in cloud.
 2. **Creates Isolated Per-Domain Schemas & Dual Roles (Migrator vs. Runtime App):**
 
 | PostgreSQL Schema | Migrator Role (DDL Jobs Only) | Runtime App Role (DML Pods Only) | Mandatory Hardening Grants |
 | :--- | :--- | :--- | :--- |
-| **`user_admin.*`** | `user_admin_migrator` | `user_admin_app` | `REVOKE UPDATE, DELETE` on `user_admin.audit_logs`; `REVOKE DELETE` on `user_admin.system_state` (+ immutability trigger on bootstrap seal columns). |
-| **`website.*`** | `website_migrator` | `website_service_app` | Trigger/grant preventing `UPDATE`/`DELETE` on published `website.page_revisions`; `CHECK` locking `access_scope = 'PUBLIC'` strictly to `landing`, `imprint`, `privacy`. |
-| **`chat.*`** | `chat_migrator` | `chat_app` | Scoped strictly to `chat.*`; zero privileges on `user_admin.*` or `character_registry.*`. |
-| **`character_registry.*`** | `character_registry_migrator` | `character_registry_app` | `REVOKE UPDATE, DELETE` on `character_registry.character_attribute_history` (append-only ledger). |
-| **`sim_clock.*`** | `sim_clock_migrator` | `sim_clock_app` | Scoped strictly to `sim_clock.*`. |
-| **`gamification.*`** | `gamification_migrator` | `gamification_app` | Scoped strictly to `gamification.*`; zero write access to `character_registry.*`. |
-| **`stats.*`** | `stats_migrator` | `stats_app` | `REVOKE UPDATE, DELETE` on `stats.export_audits`; **strictly ZERO privileges on any non-`stats.*` schema** ([`ADR-0015`](architecture/ADR-0015-scientific-access-role-and-biology-statistics-microservices.md)). |
-| **`sysadmin.*`** | `sysadmin_migrator` | `sysadmin_app` | `REVOKE DELETE` on `sysadmin.action_executions` (+ terminal-state immutability trigger); **strictly ZERO privileges on any gameplay, chat, or PII schema** ([`ADR-0016`](architecture/ADR-0016-technical-system-administration.md)). |
+| **`user_admin.*`** | `user_admin_migrator` | `user_admin_app` | `REVOKE UPDATE, DELETE` on `user_admin.audit_logs`; `REVOKE DELETE` on `user_admin.system_state`, `user_admin.user_bans`, `user_admin.encryption_keys` (+ immutability trigger on bootstrap seal columns). |
+| **`website.*`** | `website_migrator` | `website_service_app` | Trigger/grant preventing `UPDATE`/`DELETE` on published `website.page_revisions`; `CHECK` locking `access_scope = 'PUBLIC'` strictly to `landing`, `imprint`, `privacy`; `REVOKE DELETE` on `website.encryption_keys`. |
+| **`chat.*`** | `chat_migrator` | `chat_app` | Scoped strictly to `chat.*`; `REVOKE DELETE` on `chat.encryption_keys`; zero privileges on `user_admin.*` or `character_registry.*`. |
+| **`character_registry.*`** | `character_registry_migrator` | `character_registry_app` | `REVOKE UPDATE, DELETE` on `character_registry.character_attribute_history` & immutable tables; `REVOKE DELETE` on `character_registry.encryption_keys`. |
+| **`sim_clock.*`** | `sim_clock_migrator` | `sim_clock_app` | Scoped strictly to `sim_clock.*`; `REVOKE DELETE` on `sim_clock.encryption_keys`. |
+| **`gamification.*`** | `gamification_migrator` | `gamification_app` | Scoped strictly to `gamification.*`; `REVOKE DELETE` on `gamification.encryption_keys`; zero write access to `character_registry.*`. |
+| **`stats.*`** | `stats_migrator` | `stats_app` | `REVOKE UPDATE, DELETE` on `stats.export_audits`; `REVOKE DELETE` on `stats.encryption_keys`; **strictly ZERO privileges on any non-`stats.*` schema** ([`ADR-0015`](architecture/ADR-0015-scientific-access-role-and-biology-statistics-microservices.md)). |
+| **`sysadmin.*`** | `sysadmin_migrator` | `sysadmin_app` | `REVOKE DELETE` on `sysadmin.action_executions` & `sysadmin.encryption_keys` (+ terminal-state immutability trigger); **strictly ZERO privileges on any gameplay, chat, or PII schema** ([`ADR-0016`](architecture/ADR-0016-technical-system-administration.md)). |
 
 *(Notice that `frontend` pods in `snet-frontend` receive **zero** PostgreSQL roles and zero network route to `snet-postgresql`.)*
 
@@ -246,12 +249,12 @@ Execute an idempotent PostgreSQL bootstrap step over TLS 1.3 (`sslmode=verify-fu
 
 *(Active from Phase 3 onward)*
 
-1. **Read-Only Scientific Reference SQLite Verification:**
-   - Every simulation and curve-backed attribute container (`sim-dna`, `sim-egg-reserve`, `sim-menarche`, `sim-menstruation`, `sim-ejaculation`, `sim-sperm-race`, `sim-gamete-surface`, `sim-conception`, `sim-prenatal-loss`, `sim-birth-date`, `sim-gestation`, `sim-health`, `sim-mortality`, `sim-lifecycle`, `sim-roleplay`, `sim-character-generator`, `attr-desire-points`, `attr-breast-size`) verifies the SHA-256 checksum and semantic dataset version of its bundled/mounted `.sqlite` reference database (including `desire_reference_curves.sqlite` per [`ADR-0020`](architecture/ADR-0020-character-desire-points-and-biological-recovery.md) and `mammary_reference_curves.sqlite` per [`ADR-0021`](architecture/ADR-0021-female-breast-size-clinical-appearance-pregnancy-desire-and-mortality.md)) against a signed manifest before opening it with `mode=ro&immutable=1`.
-   - Any checksum mismatch fails pod startup immediately (never falling back to hardcoded constants).
-2. **Private Gamete Artifact Containers (Azure Blob Storage / Local Volumes):**
-   - **`egg-reserves`** (`egg_reserve_<character_uuid>.sqlite`): Created with `secureTransferRequired = true` (HTTPS TLS 1.3 via Private Endpoint), Soft Delete enabled, Cool/Archive lifecycle tiering after inactivity, and **explicitly ZERO automatic deletion rule**—because already-simulated females may reappear in future Groups and must hydrate unfertilized oocytes on demand (`Concept §2.8.3 & §5.2`).
-   - **`ejaculation-cohorts`** (`ejaculation_<event_uuid>.sqlite`): Created with `secureTransferRequired = true` and a configurable post-evaluation TTL cleanup lifecycle policy.
+1. **Read-Only Scientific Reference SQLite Verification (`ML-DSA-65` + `SHA-384`):**
+   - Every simulation and curve-backed attribute container (`sim-dna`, `sim-egg-reserve`, `sim-menarche`, `sim-menstruation`, `sim-ejaculation`, `sim-sperm-race`, `sim-gamete-surface`, `sim-conception`, `sim-prenatal-loss`, `sim-birth-date`, `sim-gestation`, `sim-health`, `sim-mortality`, `sim-lifecycle`, `sim-roleplay`, `sim-character-generator`, `attr-desire-points`, `attr-breast-size`) verifies the **SHA-384 checksum**, **FIPS 204 `ML-DSA-65` digital signature**, and semantic dataset version of its bundled/mounted `.sqlite` reference database (including `desire_reference_curves.sqlite` per [`ADR-0020`](architecture/ADR-0020-character-desire-points-and-biological-recovery.md) and `mammary_reference_curves.sqlite` per [`ADR-0021`](architecture/ADR-0021-female-breast-size-clinical-appearance-pregnancy-desire-and-mortality.md)) against a signed manifest before opening it with `mode=ro&immutable=1` ([`ADR-0024`](architecture/ADR-0024-quantum-safe-cryptography-encryption-at-rest-and-column-field-encryption.md)).
+   - Any checksum or `ML-DSA-65` signature mismatch fails pod startup immediately (never falling back to hardcoded constants).
+2. **Private Encrypted Gamete Artifact Containers (Azure Blob Storage / Local Volumes):**
+   - **`egg-reserves`** (`egg_reserve_<character_uuid>.sqlite.enc`): Created with **Double Infrastructure Encryption + Managed HSM CMK**, `secureTransferRequired = true` (HTTPS TLS 1.3 via Private Endpoint), Soft Delete enabled, Cool/Archive lifecycle tiering after inactivity, client-side chunked AEAD (`ppenc-stream1`) + pure-Go `libs/crypto/sqlitevfs` page encryption, and **explicitly ZERO automatic deletion rule**—because already-simulated females may reappear in future Groups and must hydrate unfertilized oocytes on demand (`Concept §2.8.3 & §5.2`, `ADR-0024`).
+   - **`ejaculation-cohorts`** (`ejaculation_<event_uuid>.sqlite.enc`): Created with **Double Infrastructure Encryption + Managed HSM CMK**, `secureTransferRequired = true`, client-side `ppenc-stream1` AEAD, and a configurable post-evaluation TTL cleanup lifecycle policy paired with instant DEK crypto-shredding.
 
 ### Stage 5 — Sealed One-Time `SYSTEM_ADMIN` Bootstrap (`user-admin`)
 
@@ -282,7 +285,7 @@ Run each implemented domain service's `bootstrap` Job inside its own namespace/p
    - Opt-in in `staging`/`prod` (enabled with a small deterministic cohort in `local`/`dev`).
    - Reads a versioned seed manifest specifying `seed_manifest_key`, explicit `bootstrap_seed`, `reference_sim_date`, cohort size, and age/sex bands; checks `character_registry.character_generation_records` for `seed_manifest_key` before generating unowned (`owner_user_id = NULL`, `origin_group_id = NULL`, `creation_source = SYSTEM_SEED`) generation-`0` founders with full diploid DNA, ABO/RhD blood types, age-consistent Egg-Reserve SQLite DBs, and conditional mortality.
 4. **Biology Statistics Read-Model Readiness (`stats-ingestor bootstrap` in `snet-statistics`, Phase 4+):**
-   - Verifies `STATS_HMAC_PEPPER_FILE` presence (≥ 256 bits) and consistency with `stats.bootstrap_metadata`.
+   - Verifies `STATS_HMAC_PEPPER_FILE` presence (**≥ 384 bits** for `HMAC-SHA-384`) and consistency with `stats.bootstrap_metadata` plus active `stats.encryption_keys` from `STATS_KEK_FILE`.
    - Verifies `STATS_MIN_COHORT_K >= 10` in `staging`/`prod`.
    - Registers durable NATS JetStream consumers on `SIMULATION_LIFECYCLE` (`DeliverAll` / explicit ack) so historical simulation events are ingested cleanly with zero loss even when `stats-*` starts later or wakes from `0` replicas under Eco Modus ([`ADR-0018`](architecture/ADR-0018-eco-modus-on-demand-microservice-activation.md)).
 
@@ -311,7 +314,7 @@ Deploy `frontend-gateway` and available `frontend-*` services behind the pre-lau
 Run the non-destructive Stage 8 verification suite (`make setup-verify` or the `setup-verify` verification Job against the private ingress endpoint) and confirm **every check passes green** before releasing Azure Front Door to public traffic:
 
 1. **Service Health & Versioning:** All deployed services return `200 OK` on internal `/healthz` and `/readyz` and report expected SemVer `VERSION`.
-2. **PostgreSQL 18+ & Schema Guards:** `server_version >= 18`, `sslmode=verify-full` active, `user_admin.system_state (id = 1)` sealed (`initial_system_admin_id` & `initial_gm_user_id` populated), `website.pages` `PUBLIC` `CHECK` lock intact, and `stats_app` receives `permission denied` if probed against `user_admin.*` / `character_registry.*`.
+2. **PostgreSQL 19+, Encryption at Rest & Schema Guards:** `server_version_num >= 190000`, `data_checksums = on`, `io_method <> 'io_uring'` (and no removed `io_workers`), `sslmode=verify-full` active, active `ACTIVE` DEK rows in `<schema>.encryption_keys`, zero plaintext in Tier 1–2 encrypted columns (`email_enc`, `password_hash_enc`, `audit_logs.*_enc`), `user_admin.system_state (id = 1)` sealed (`initial_system_admin_id` & `initial_gm_user_id` populated), `website.pages` `PUBLIC` `CHECK` lock intact, and `stats_app` receives `permission denied` if probed against `user_admin.*` / `character_registry.*`.
 3. **Strict 6-Page Public Allow-List (`#77`):**
    - Unauthenticated `GET` returns `200 OK` on **strictly**: `/`, `/imprint`, `/privacy`, `/auth/sign-in`, `/auth/sign-up`, `/auth/password-reset`.
    - Unauthenticated `GET` returns `303`/`302` redirect to `/auth/sign-in` (HTML) or `401 Unauthorized` (API/HTMX/WebSocket) on `/pages/test`, `/portal/worlds`, `/portal/statistics`, `/portal/almanacs`, `/portal/codex`, `/portal/status`, `/science`, `/sheets`, `/account/gm-promotion`, `/gm`, `/gm/promotions`, `/chat`, `/portraits/test`, `/admin/website`, `/admin/users`, `/setup`, `/install`, and `/metrics`—and public Azure Front Door / `frontend-gateway` unconditionally returns `404 Not Found` on `/admin/system` and `/admin/system/*` ([`ADR-0016`](architecture/ADR-0016-technical-system-administration.md)).
@@ -321,7 +324,7 @@ Run the non-destructive Stage 8 verification suite (`make setup-verify` or the `
    - Direct internal gRPC call to `RoleGovernanceService.BootstrapSystemAdmin` fails with `codes.FailedPrecondition` and logs `BOOTSTRAP_REPLAY_REJECTED`.
    - `NominateInitialGameMaster` fails with `codes.FailedPrecondition` once `active_gm_count >= 1`.
    - In `staging`/`prod`: `imprint` and `privacy` are no longer on placeholder revision `1`, `BOOTSTRAP_ADMIN_PASSWORD` is absent from Key Vault, and the initial `SYSTEM_ADMIN` has `mfa_enabled == true` and `must_change_password == false`.
-5. **Cloud Network, Encryption & WebSocket Compliance (`ADR-0012`, `ADR-0022`):** Zero public IPs on AKS backend node pools/subnets; zero plaintext internal endpoints (including zero plaintext `ws://` internal data-transfer WebSockets); `/metrics` unreachable from public ingress; unauthenticated `Upgrade: websocket` requests rejected with `401` (zero public WebSockets on the 6 public pages), every user-facing WebSocket paired with its authenticated `frontend-*` UI route, and zero internal data-transfer WebSockets exposed on `snet-ingress` or public Azure Front Door.
+5. **Cloud Network, Quantum-Safe Encryption & WebSocket Compliance (`ADR-0012`, `ADR-0022`, `ADR-0024`):** Zero public IPs on AKS backend node pools/subnets; zero plaintext internal endpoints (including zero plaintext `ws://` internal data-transfer WebSockets); **Post-Quantum Hybrid TLS 1.3** (`SecP384r1MLKEM1024` / `X25519MLKEM768`) & `ML-DSA-65` JWKS active; Managed HSM CMK Double Encryption verified on PostgreSQL 19+, AKS disks, NATS JetStream, and Blob Storage; `/metrics` unreachable from public ingress; unauthenticated `Upgrade: websocket` requests rejected with `401` (zero public WebSockets on the 6 public pages), every user-facing WebSocket paired with its authenticated `frontend-*` UI route, and zero internal data-transfer WebSockets exposed on `snet-ingress` or public Azure Front Door.
 
 Once Stage 8 passes with zero failures, remove the Azure Front Door pre-launch hold to open PrincessPink to users!
 
@@ -355,7 +358,7 @@ If the initial `GAME_MASTER` (or the sole remaining active `GAME_MASTER`) is lat
 
 ### 5.4 Greenfield Setup vs. Disaster Recovery (PITR)
 
-This guide covers **greenfield first-run setup** of a new PrincessPink environment. Restoring an existing production deployment from PostgreSQL 18+ Point-in-Time Recovery (PITR) backups and Azure Blob Storage `egg-reserves` archives follows the dedicated Phase 5 operational runbooks under [`docs/runbooks/`](runbooks/).
+This guide covers **greenfield first-run setup** of a new PrincessPink environment. Restoring an existing production deployment from PostgreSQL 19+ Point-in-Time Recovery (PITR) backups, Managed HSM KEK security-domain backups, and encrypted Azure Blob Storage `egg-reserves` archives follows the dedicated Phase 5 operational runbooks under [`docs/runbooks/`](runbooks/).
 
 ---
 
@@ -364,10 +367,10 @@ This guide covers **greenfield first-run setup** of a new PrincessPink environme
 Use this sign-off checklist before opening any `staging` or `prod` environment:
 
 - [ ] **Zero Public Setup Routes:** Confirmed `/setup`, `/install`, and `/bootstrap` return login redirect / `404` / `401` and only the **6 public webpages** (`/`, `/imprint`, `/privacy`, `/auth/sign-in`, `/auth/sign-up`, `/auth/password-reset`) load unauthenticated.
-- [ ] **Private Subnets & Encryption Verified (`ADR-0012`):** All backend namespaces run in dedicated 1:1 private VNet subnets with zero public IPs; TLS 1.3 / mTLS active across ingress-to-frontend, gRPC, NATS JetStream, PostgreSQL (`sslmode=verify-full`), OTLP, and Private Endpoints.
-- [ ] **PostgreSQL 18+ & Least-Privilege Roles (`ADR-0001`, `ADR-0015`):** Confirmed PG `>= 18`, native `uuidv7()`, no `io_uring`, separate `<schema>_migrator` vs. `<schema>_app` roles, `REVOKE UPDATE, DELETE` on immutable tables, and zero non-`stats.*` privileges on `stats_app`.
+- [ ] **Private Subnets & Quantum-Safe Encryption Verified (`ADR-0012`, `ADR-0024`):** All backend namespaces run in dedicated 1:1 private VNet subnets with zero public IPs; **Post-Quantum Hybrid TLS 1.3 / mTLS** active across ingress-to-frontend, gRPC, NATS JetStream, PostgreSQL 19+ (`sslmode=verify-full`), OTLP, and Private Endpoints; CMK Double Encryption at Rest verified on PostgreSQL 19+, AKS disks, NATS JetStream, and Blob Storage; isolated per-schema Root KEKs mounted strictly in owning namespaces.
+- [ ] **PostgreSQL 19+ & Least-Privilege Roles (`ADR-0001`, `ADR-0015`, `ADR-0024`):** Confirmed PG `>= 19` (`>= 190000`), `data_checksums = on`, native `uuidv7()`, `io_method = worker` (`io_min_workers`/`io_max_workers`, zero `io_uring`/removed `io_workers`), active `<schema>.encryption_keys`, separate `<schema>_migrator` vs. `<schema>_app` roles, `REVOKE UPDATE, DELETE` on immutable tables, and zero non-`stats.*` privileges on `stats_app`.
 - [ ] **Sealed `SYSTEM_ADMIN` Onboarding Complete (`#81`, `#82`):** `user_admin.system_state (id = 1)` sealed; `SYSTEM_ADMIN` rotated temporary password, enrolled TOTP/WebAuthn MFA, and stored recovery codes offline; `BOOTSTRAP_ADMIN_PASSWORD` purged from Azure Key Vault; replay of `BootstrapSystemAdmin` rejected (`FailedPrecondition`).
 - [ ] **Legal Pages Published (`ADR-0013`):** Real operator **Imprint** (`/imprint`), **Privacy Policy** (`/privacy`), and **Landing Page** (`/`) published (`revision >= 2`), passing Markdown sanitization and zero-violence/zero-nudity validation.
 - [ ] **Initial `GAME_MASTER` Nominated (`#81`):** First active `PLAYER` promoted via `NominateInitialGameMaster` (`active_gm_count >= 1`), closing the initial nomination window so future GM promotions require peer GM approval.
-- [ ] **Scientific & Storage Readiness (Phase 3–4+):** Reference SQLite SHA-256 manifests verified; `egg-reserves` container confirmed free of auto-delete rules; `STATS_HMAC_PEPPER_FILE` mounted and `STATS_MIN_COHORT_K >= 10` enforced.
-- [ ] **Stage 8 `setup-verify` Green:** All automated health, security, caching (`Cache-Control: private, no-store`), and RBAC assertions passed with zero errors.
+- [ ] **Scientific & Storage Readiness (Phase 3–4+):** Reference SQLite `ML-DSA-65` + `SHA-384` manifests verified; `egg-reserves` container confirmed encrypted (`ppenc-stream1` + CMK) and free of auto-delete rules; ≥384-bit `STATS_HMAC_PEPPER_FILE` mounted and `STATS_MIN_COHORT_K >= 10` enforced.
+- [ ] **Stage 8 `setup-verify` Green:** All automated health, quantum-safe encryption, caching (`Cache-Control: private, no-store`), and RBAC assertions passed with zero errors.

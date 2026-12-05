@@ -25,7 +25,7 @@ PrincessPink models human biology, reproduction, and generational lineage throug
 
 ## Decision
 
-PrincessPink introduces **Female Breast Size** as a clinical, zero-nudity **Visible Appearance Attribute** modeled in **`character_registry.character_breast_profiles`** (`gender == FEMALE`), paired with immutable individual male visual preference traits on **`character_registry.character_intercourse_profiles`** (`gender == MALE`), non-graphic `natural_cause_category` metadata on **`character_registry.characters`**, a dedicated independently versioned pure-Go attribute microservice **`attr-breast-size`** (`services/attr-breast-size/`, `character-sheet` namespace / `snet-character-sheet`, Eco Modus Tier 2 `gameplay-sheets`), and a SHA-256-verified read-only SQLite reference dataset **`mammary_reference_curves.sqlite`** consumed by `sim-lifecycle`, `sim-gestation`, `sim-health`, `sim-mortality`, `sim-character-generator`, `sim-roleplay`, `attr-breast-size`, and `attr-desire-points`.
+PrincessPink introduces **Female Breast Size** as a clinical, zero-nudity **Visible Appearance Attribute** modeled in **`character_registry.character_breast_profiles`** (`gender == FEMALE`), paired with immutable encrypted individual male visual preference traits on **`character_registry.character_male_reproductive_profiles`** (`gender == MALE`), non-graphic `natural_cause_category` metadata on **`character_registry.characters`**, a dedicated independently versioned pure-Go attribute microservice **`attr-breast-size`** (`services/attr-breast-size/`, `character-sheet` namespace / `snet-character-sheet`, Eco Modus Tier 2 `gameplay-sheets`), and an `ML-DSA-65` + `SHA-384`-verified read-only SQLite reference dataset **`mammary_reference_curves.sqlite`** consumed by `sim-lifecycle`, `sim-gestation`, `sim-health`, `sim-mortality`, `sim-character-generator`, `sim-roleplay`, `attr-breast-size`, and `attr-desire-points` ([ADR-0024](ADR-0024-quantum-safe-cryptography-encryption-at-rest-and-column-field-encryption.md)).
 
 ---
 
@@ -240,11 +240,11 @@ Portrait Renderer Contract (Concept §1.3):
 - **Male Sheet Partner-Affinity Note (`frontend-sheets` / `frontend-gm`):** Post-pubertal male sheets show only a single neutral, abstract tabletop summary inside Intercourse / Desire Preferences (e.g., *Partner Visual Preference: Medium–Large (Broad Tolerance)* — hidden pre-puberty as `N/A — Pre-Pubertal`), and encounter precondition previews show neutral partner-affinity Desire Point adjustments (e.g., *Partner Visual Affinity: +3 Effective DP* or *Unwilling — Low Effective Desire (0 DP)*).
 - **Cross-Owner Lineage Redaction (`Concept §2.12`):** Breast attributes, mastalgia, male visual preferences, and `natural_cause_category` are **never** returned on `RedactedLineageNode` (strictly `(uuid, name, date_of_birth)` only).
 
-#### 5.2 PostgreSQL 18+ Normalized Schema (`character_registry.*`, [ADR-0001](ADR-0001-minimum-postgresql-version.md))
-- **`character_registry.character_breast_profiles`** (`id` `uuidv7()` PK, `character_id` FK UK referencing `characters(id)`, female-only trigger/check):
-  - Immutable genetic columns: `breast_genetic_baseline`, `breast_tissue_elasticity_gene`, `fibroglandular_density_gene`, `breast_cancer_genetic_risk`.
+#### 5.2 PostgreSQL 19+ Normalized Schema (`character_registry.*`, [ADR-0001](ADR-0001-minimum-postgresql-version.md), [ADR-0024](ADR-0024-quantum-safe-cryptography-encryption-at-rest-and-column-field-encryption.md))
+- **`character_registry.character_breast_profiles`** (`character_id` FK PK referencing `characters(id)`, female-only trigger/check):
+  - Immutable genetic columns: `breast_genetic_baseline`, `breast_tissue_elasticity_gene`, `fibroglandular_density_gene`, `breast_cancer_genetic_risk_enc` (`ppenc1` AEAD per `ADR-0024`).
   - Dynamic frontier columns: `breast_volume_ml`, `breast_size_band`, `breast_age_appearance_stage`, `breast_firmness_index`, `pregnancy_volume_delta_ml`, `breast_ache_severity`, `breast_ache_score`, `mammary_curve_version`, `updated_at_sim`.
-- **`character_registry.character_male_reproductive_profiles`** (additive nullable columns for `gender == MALE` per `data-models.md`): `preferred_breast_size_band`, `breast_preference_tolerance`, `breast_visual_salience`.
+- **`character_registry.character_male_reproductive_profiles`** (for `gender == MALE` per `data-models.md`): `visual_preferences_enc` (`ppenc1` AEAD sealing immutable `preferred_breast_size_band`, `breast_preference_tolerance`, `breast_visual_salience`).
 - **`character_registry.characters`** (additive nullable column): `natural_cause_category` (set immutably on `DECEASED` transition).
 - **`character_registry.character_attribute_history`**: Delta-only lifetime rows under `APPEARANCE` (`breast_volume_ml`, `breast_size_band`, `breast_age_appearance_stage`, `breast_firmness_index`) and `HEALTH` (`pregnancy_volume_delta_ml`, `breast_ache_severity`, `breast_ache_score`), using `pregnancy_id` + `is_reappearance_pregnancy_write = true` precedence during validated reappearance pregnancies.
 
@@ -295,7 +295,7 @@ stateDiagram-v2
 sequenceDiagram
     participant Caller as GM (GROUP) or Mutual-Owner Player (PLAYER_STANDALONE)
     participant RP as sim-roleplay (snet-simulation)
-    participant Reg as character-registry (PG 18+ & Single Desire/Affinity Evaluator)
+    participant Reg as character-registry (PG 19+ & Single Desire/Affinity Evaluator)
     participant Gest as sim-gestation & sim-health
     participant Mort as sim-mortality (mammary_reference_curves.sqlite)
 

@@ -1,9 +1,9 @@
 # `libs/config` — Shared 12-Factor Typed Configuration & Secret Library
 
 - **Module Path:** `github.com/ladrost/princesspink/libs/config`
-- **Go Baseline:** Go 1.27+ (`go.work` workspace member; zero third-party dependencies; Linux-only per [`ADR-0023`](../../docs/architecture/ADR-0023-linux-binaries-only-for-dev-test-and-prod.md))
+- **Go Baseline:** Go 1.27.4+ (standalone Go module verified with `GOWORK=off` in CI; optional local gitignored `go.work`; zero third-party dependencies; Linux-only per [`ADR-0023`](../../docs/architecture/ADR-0023-linux-binaries-only-for-dev-test-and-prod.md))
 - **License:** [BSD-3-Clause](../../LICENSE)
-- **Governing Specifications:** [`docs/Concept.md`](../../docs/Concept.md), [`ADR-0001`](../../docs/architecture/ADR-0001-minimum-postgresql-version.md), [`ADR-0003`](../../docs/architecture/ADR-0003-shared-logging-library.md), [`ADR-0004`](../../docs/architecture/ADR-0004-shared-opentelemetry-observability.md), [`ADR-0006`](../../docs/architecture/ADR-0006-shared-configuration-library.md), [`ADR-0012`](../../docs/architecture/ADR-0012-private-subnet-isolation-and-encrypted-cloud-communication.md), [`ADR-0014`](../../docs/architecture/ADR-0014-compulsory-go-and-open-source-source-code-documentation.md), [`ADR-0016`](../../docs/architecture/ADR-0016-technical-system-administration.md), [`ADR-0017`](../../docs/architecture/ADR-0017-system-setup-and-bootstrap-process.md), [`ADR-0018`](../../docs/architecture/ADR-0018-eco-modus-on-demand-microservice-activation.md), [`ADR-0022`](../../docs/architecture/ADR-0022-websocket-website-ui-counterparts-and-internal-data-transfer.md)
+- **Governing Specifications:** [`docs/Concept.md`](../../docs/Concept.md), [`ADR-0001`](../../docs/architecture/ADR-0001-minimum-postgresql-version.md), [`ADR-0003`](../../docs/architecture/ADR-0003-shared-logging-library.md), [`ADR-0004`](../../docs/architecture/ADR-0004-shared-opentelemetry-observability.md), [`ADR-0006`](../../docs/architecture/ADR-0006-shared-configuration-library.md), [`ADR-0012`](../../docs/architecture/ADR-0012-private-subnet-isolation-and-encrypted-cloud-communication.md), [`ADR-0014`](../../docs/architecture/ADR-0014-compulsory-go-and-open-source-source-code-documentation.md), [`ADR-0016`](../../docs/architecture/ADR-0016-technical-system-administration.md), [`ADR-0017`](../../docs/architecture/ADR-0017-system-setup-and-bootstrap-process.md), [`ADR-0018`](../../docs/architecture/ADR-0018-eco-modus-on-demand-microservice-activation.md), [`ADR-0022`](../../docs/architecture/ADR-0022-websocket-website-ui-counterparts-and-internal-data-transfer.md), [`ADR-0024`](../../docs/architecture/ADR-0024-quantum-safe-cryptography-encryption-at-rest-and-column-field-encryption.md)
 
 ---
 
@@ -43,7 +43,7 @@ Key capabilities:
 
 > **Never place biological, genetic, actuarial, or clinical simulation constants in environment variables or `libs/config` structs.**
 
-`libs/config` governs **operational runtime configuration only** (ports, timeouts, pool bounds, endpoints, TLS certs, and secret mounts). Scientific model constants live exclusively in versioned read-only SQLite reference datasets or versioned `GROUP.simulation_config` JSONB payloads in PostgreSQL 18+ so simulation runs remain reproducible and auditable (`docs/Concept.md` §4.4).
+`libs/config` governs **operational runtime configuration only** (ports, timeouts, pool bounds, endpoints, TLS certs, and secret/KEK mounts). Scientific model constants live exclusively in versioned `ML-DSA-65`-signed read-only SQLite reference datasets or versioned `GROUP.simulation_config` JSONB payloads in PostgreSQL 19+ so simulation runs remain reproducible and auditable (`docs/Concept.md` §4.4, `ADR-0024`).
 
 ---
 

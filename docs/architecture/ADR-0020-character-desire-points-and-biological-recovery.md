@@ -53,7 +53,7 @@ To preserve a razor-sharp separation of concerns with zero duplication or contra
 
 #### Computing `desire_points_max` (Zero Hardcoded Magic Numbers)
 
-All curves and bounds (`dp_min_adult = 6`, `dp_max_cap = 60`, `min_multiplier = 0.05`, `max_multiplier = 3.00`) are loaded from versioned read-only SQLite reference tables (`desire_reference_curves.sqlite`, verified by SHA-256 during Setup Stage 4/6 per [ADR-0017](ADR-0017-system-setup-and-bootstrap-process.md)):
+All curves and bounds (`dp_min_adult = 6`, `dp_max_cap = 60`, `min_multiplier = 0.05`, `max_multiplier = 3.00`) are loaded from versioned read-only SQLite reference tables (`desire_reference_curves.sqlite`, verified by `ML-DSA-65` + `SHA-384` during Setup Stage 4/6 per [ADR-0017](ADR-0017-system-setup-and-bootstrap-process.md) & [ADR-0024](ADR-0024-quantum-safe-cryptography-encryption-at-rest-and-column-field-encryption.md)):
 
 ```text
 if age_years(T_sim) < 18 || pre_pubertal(character, T_sim) || deceased(character, T_sim):
@@ -181,7 +181,7 @@ When current == 0 (Satisfied — PrincessPink mirror of AD&D 0 HP):
 
 1. **Zero History Write Amplification & Eco Modus Compatibility ([ADR-0018](ADR-0018-eco-modus-on-demand-microservice-activation.md)):**
    - Recovery is computed **lazily on read and on encounter validation** from `(last_desire_updated_at_sim, T_sim)` rather than writing every simulation tick to PostgreSQL—avoiding history table bloat and allowing Tier 2 (`gameplay-sheets`, including `attr-desire-points`) and Tier 4B (`sim-*`) to sleep at **`0` replicas** cleanly while Desire Points continue advancing strictly as a function of simulated calendar time.
-2. **PostgreSQL 18+ Normalized Storage (`character_registry.*`, [ADR-0001](ADR-0001-minimum-postgresql-version.md)):**
+2. **PostgreSQL 19+ Normalized Storage (`character_registry.*`, [ADR-0001](ADR-0001-minimum-postgresql-version.md), [ADR-0024](ADR-0024-quantum-safe-cryptography-encryption-at-rest-and-column-field-encryption.md)):**
    - **`character_registry.character_intercourse_profiles`:** Adds `desire_points_max` (`SMALLINT CHECK (desire_points_max = 0 OR desire_points_max BETWEEN 6 AND 60)`), `desire_points_current` (`SMALLINT`, table-level `CHECK (desire_points_current >= 0 AND desire_points_current <= desire_points_max)` with write-time clamping when `DP_max` shifts), `desire_genetic_temperament` (`REAL CHECK BETWEEN 0.80 AND 1.20`), `desire_refractory_until_sim` (`TIMESTAMPTZ`, nullable — on `character_male_reproductive_profiles` per `data-models.md`), `last_desire_updated_at_sim` (`TIMESTAMPTZ NOT NULL`), and `desire_curve_version` (`TEXT NOT NULL`).
    - **`character_registry.group_desire_checkpoints` (Group-Local Overlay for `REPLAY_IMMUTABLE` Reappearance):** Keyed by `id` (`uuidv7()` PK) with `UNIQUE (group_id, character_id)`, storing `desire_points_current`, `desire_refractory_until_sim`, `last_desire_event_at_sim`, `consecutive_encounter_count`, and `updated_at`.
      - During **`LIVE_PRIMARY`** play: encounter depletions and material `DP_max` shifts append delta-only rows to canonical `CHARACTER_ATTRIBUTE_HISTORY` (`desire_points_checkpoint`, `desire_points_max`).
@@ -232,7 +232,7 @@ stateDiagram-v2
 sequenceDiagram
     participant Caller as GM (GROUP) or Mutual-Owner Player (PLAYER_STANDALONE)
     participant RP as sim-roleplay (snet-simulation)
-    participant Reg as character-registry (PG 18+)
+    participant Reg as character-registry (PG 19+)
     participant DP as attr-desire-points (snet-character-sheet)
     participant Ejac as sim-ejaculation (snet-simulation)
     participant Bus as NATS JetStream (TLS 1.3)
@@ -279,7 +279,7 @@ sequenceDiagram
 2. **End-to-End Biological & Pharmacological Accuracy:** Coupling `desire_points_current`, tonic `libido_score`, male `refractory_period_minutes`, `VIAGRA`'s peripheral-only mechanism, female ovarian-cycle/trimester/postpartum/climacterium curves, sleep/stress/immune/cardiovascular health (`CHARACTER_HEALTH_PROFILE`), `vaginismus`, and `PARTNER_BOND` synchrony produces emergent, scientifically meaningful population behavior verifiable in fixed-seed cohort tests (`make test-sim`) and `stats-*` scientific dashboards ([ADR-0015](ADR-0015-scientific-access-role-and-biology-statistics-microservices.md)).
 3. **Unblocks Remaining Phase 0 Gates (`#78`, `#51`, `#14`, `#54`):**
    - **`#78` (Female Breast Size Clinical Attribute — Fulfilled in [ADR-0021](ADR-0021-female-breast-size-clinical-appearance-pregnancy-desire-and-mortality.md)):** Directly consumes the `comfort_factor` modifier slot for gestational breast tenderness / mastalgia (`0.35–1.00×`) and layers dual age-modulated male `partner_breast_affinity` willingness onto pair evaluation without ever bypassing `0 DP` or refractory lockout.
-   - **`#51` (`docs/domain/data-models.md`):** Pins exact normalized PostgreSQL 18+ columns on `character_registry.character_intercourse_profiles` and `character_registry.group_desire_checkpoints` with zero cyclic FKs.
+   - **`#51` (`docs/domain/data-models.md`):** Pins exact normalized PostgreSQL 19+ columns on `character_registry.character_intercourse_profiles` and `character_registry.group_desire_checkpoints` with zero cyclic FKs.
    - **`#14` (Character Sheet Template):** Defines the exact AD&D-style top-banner Desire Points box, segmented SVG meter, state badges, male zero-erection callout, and `REALISTIC_FOG`-filtered modifier pills.
    - **`#54` (Phase 0 Audit):** Establishes concrete, testable biological, security, safety, and game-mechanics invariants.
 4. **Zero Infrastructure Overhead:** `attr-desire-points` deploys inside existing `character-sheet` / `snet-character-sheet` (Eco Modus Tier 2 `gameplay-sheets`), requiring zero new subnets ([ADR-0012](ADR-0012-private-subnet-isolation-and-encrypted-cloud-communication.md)), zero Always-On Tier 0 pods ([ADR-0018](ADR-0018-eco-modus-on-demand-microservice-activation.md)), and 100% pure Go 1.27+ ([ADR-0011](ADR-0011-go-as-sole-programming-language.md)).

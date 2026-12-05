@@ -232,7 +232,7 @@ func validateOriginSyntax(origin string) error {
 	return nil
 }
 
-// PostgresConfig configures PostgreSQL 18+ connectivity over pgx/v5 with
+// PostgresConfig configures PostgreSQL 19+ connectivity over pgx/v5 with
 // paired *_FILE secret indirection, Entra ID support, Eco Modus pool bounds,
 // mandatory cloud sslmode=verify-full (TLS 1.3), and strict rejection of
 // io_uring (ADR-0001, ADR-0006, ADR-0012, ADR-0018).
@@ -273,7 +273,7 @@ type PostgresConfig struct {
 	// mandatory "1.3" in cloud).
 	TLSMinVersion string `env:"DB_TLS_MIN_VERSION" default:"1.3"`
 
-	// IOMethod documents the PostgreSQL 18 AIO method ("worker" or "sync").
+	// IOMethod documents the PostgreSQL 19 AIO method ("worker" or "sync").
 	// Setting "io_uring" fails fast everywhere with [ErrUnsupportedPostgresIOMethod]
 	// because Azure Database for PostgreSQL Flexible Server does not support io_uring.
 	IOMethod string `env:"DB_IO_METHOD" default:"worker"`

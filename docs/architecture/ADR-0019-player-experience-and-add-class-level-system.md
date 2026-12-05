@@ -29,7 +29,7 @@ This choice directly determines bounded-context ownership (`gamification.*` vs. 
 
 ## Decision
 
-PrincessPink adopts a **Player-Level Experience & AD&D-Inspired Class Level System**, keyed strictly by **`user_id`** (active **`PLAYER`** and **`GAME_MASTER`** accounts only) and owned exclusively by **`gamification-service`** (`services/gamification-service/`, `character-sheet` namespace / `snet-character-sheet`) in its isolated PostgreSQL 18+ **`gamification.*`** schema.
+PrincessPink adopts a **Player-Level Experience & AD&D-Inspired Class Level System**, keyed strictly by **`user_id`** (active **`PLAYER`** and **`GAME_MASTER`** accounts only) and owned exclusively by **`gamification-service`** (`services/gamification-service/`, `character-sheet` namespace / `snet-character-sheet`) in its isolated PostgreSQL 19+ **`gamification.*`** schema.
 
 **Characters do NOT carry independent XP bars or class levels**—leaving `character_registry.*` 100% biologically and genealogically pure, preserving `REPLAY_IMMUTABLE` immutability, and preventing transfer-farming exploits. To maintain an intuitive tabletop link on individual character sheets (`frontend-sheets`, unblocking `#14`), `gamification-service` and `attr-milestones` expose a **read-only "Character XP Contribution" summary** strictly to a character's owning Player (projected from `gamification.xp_ledger` where `user_id == viewer_user_id AND source_character_id == character_id`), alongside the owning Player's active Class, Level, AD&D Title, and unlocked sheet/portrait cosmetics.
 
@@ -130,9 +130,9 @@ To ensure playing and simulating deliver genuinely exciting AD&D-style rewards w
 
 ---
 
-### 6. Normalized PostgreSQL 18+ Schema (`gamification.*`) & Bounded-Context Ownership
+### 6. Normalized PostgreSQL 19+ Schema (`gamification.*`) & Bounded-Context Ownership
 
-All progression tables reside strictly inside **`gamification.*`** (owned by `gamification-service` using `gamification_migrator` for DDL Jobs and `gamification_app` for DML pods per [ADR-0001](ADR-0001-minimum-postgresql-version.md) and [ADR-0017](ADR-0017-system-setup-and-bootstrap-process.md)), normalized to **≥3NF** with **zero cyclic foreign-key dependencies** and **zero cross-schema foreign keys** (full DDL specification in [`docs/domain/data-models.md` §5.6](../domain/data-models.md#56-bounded-context-6--scientific-gamification--add-player-progression-gamification)):
+All progression tables reside strictly inside **`gamification.*`** (owned by `gamification-service` using `gamification_migrator` for DDL Jobs and `gamification_app` for DML pods per [ADR-0001](ADR-0001-minimum-postgresql-version.md) and [ADR-0017](ADR-0017-system-setup-and-bootstrap-process.md), with `GAMIFICATION_KEK_FILE` column/field AEAD encryption per [ADR-0024](ADR-0024-quantum-safe-cryptography-encryption-at-rest-and-column-field-encryption.md)), normalized to **≥3NF** with **zero cyclic foreign-key dependencies** and **zero cross-schema foreign keys** (full DDL specification in [`docs/domain/data-models.md` §5.6](../domain/data-models.md#56-bounded-context-6--scientific-gamification--add-player-progression-gamification)):
 
 | Table / View | Key Columns & Constraints | Purpose |
 | :--- | :--- | :--- |
@@ -164,7 +164,7 @@ sequenceDiagram
     participant Sim as Simulation / Roleplay / User-Admin
     participant Bus as NATS JetStream (Durable Consumer)
     participant Gamify as gamification-service (snet-character-sheet)
-    participant PG as PostgreSQL 18+ (gamification.*)
+    participant PG as PostgreSQL 19+ (gamification.*)
     participant UA as user-admin (RBAC & Status)
     participant SheetUI as frontend-sheets / frontend-gm (Login Wall)
     participant Player as Logged-In Player / GM Browser
@@ -178,7 +178,7 @@ sequenceDiagram
     Gamify->>Bus: Relay gamification.xp.awarded & gamification.level.up (never mutates character_registry or sim-*)
 
     Note over Player,PG: 2. Authenticated Progression Hall & Character Sheet Rendering (Login Wall Enforced)
-    Player->>SheetUI: GET /sheets/progression (or GET /sheets/:owned_uuid) [Ed25519 JWT + Session Cookie]
+    Player->>SheetUI: GET /sheets/progression (or GET /sheets/:owned_uuid) [ML-DSA-65 JWT + Session Cookie]
     SheetUI->>Gamify: gRPC GetPlayerProgression(viewer_user_id) [mTLS TLS 1.3]
     Gamify->>UA: gRPC AuthorizeAction(viewer_user_id, PROGRESSION_READ_OWN) [deny SCIENTIST & SYSTEM_ADMIN]
     UA-->>Gamify: Authorized (role PLAYER or GAME_MASTER, status ACTIVE)
@@ -207,7 +207,7 @@ sequenceDiagram
    - **`#51` (`docs/domain/data-models.md`):** Clearly pins all progression tables to `gamification.*` (≥3NF, acyclic DAG, native `uuidv7()`, zero changes to `character_registry.*` or `user_admin.*`).
    - **`#14` (Character Sheet Template):** Defines exact sheet presentation slots (Player Level/Class/Title badge, unlocked Parchment Theme & Portrait Heraldic Frame, and read-only Character XP Contribution inside `attr-milestones`).
    - **`#54` (Phase 0 Audit):** Establishes testable invariants for zero biological distortion, `REALISTIC_FOG` anti-spoiler XP timing, anti-farming caps, and RBAC confinement.
-4. **Zero Infrastructure Overhead:** Reuses existing `gamification-service` (`snet-character-sheet`, Eco Modus Tier 2), `frontend-sheets`, `frontend-gm`, PostgreSQL 18+ `gamification.*`, and durable NATS JetStream—requiring zero new subnets, zero new Always-On pods, and 100% pure Go ([ADR-0011](ADR-0011-go-as-sole-programming-language.md), [ADR-0012](ADR-0012-private-subnet-isolation-and-encrypted-cloud-communication.md), [ADR-0018](ADR-0018-eco-modus-on-demand-microservice-activation.md)).
+4. **Zero Infrastructure Overhead:** Reuses existing `gamification-service` (`snet-character-sheet`, Eco Modus Tier 2), `frontend-sheets`, `frontend-gm`, PostgreSQL 19+ `gamification.*`, and durable NATS JetStream—requiring zero new subnets, zero new Always-On pods, and 100% pure Go ([ADR-0011](ADR-0011-go-as-sole-programming-language.md), [ADR-0012](ADR-0012-private-subnet-isolation-and-encrypted-cloud-communication.md), [ADR-0018](ADR-0018-eco-modus-on-demand-microservice-activation.md), [ADR-0024](ADR-0024-quantum-safe-cryptography-encryption-at-rest-and-column-field-encryption.md)).
 
 ---
 

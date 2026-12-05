@@ -1,7 +1,7 @@
 # `libs/uuid` — Shared RFC 9562 UUIDv7 Utilities
 
 - **Module Path:** `github.com/ladrost/princesspink/libs/uuid`
-- **Go Baseline:** Go 1.27+ (`go.work` workspace member; Linux-only per [`ADR-0023`](../../docs/architecture/ADR-0023-linux-binaries-only-for-dev-test-and-prod.md))
+- **Go Baseline:** Go 1.27.4+ (standalone Go module verified with `GOWORK=off` in CI; optional local gitignored `go.work`; Linux-only per [`ADR-0023`](../../docs/architecture/ADR-0023-linux-binaries-only-for-dev-test-and-prod.md))
 - **License:** [BSD-3-Clause](../../LICENSE)
 - **Governing Specifications:** [`docs/Concept.md`](../../docs/Concept.md), [`ADR-0001`](../../docs/architecture/ADR-0001-minimum-postgresql-version.md), [`ADR-0007`](../../docs/architecture/ADR-0007-shared-uuid-utilities.md), [`ADR-0014`](../../docs/architecture/ADR-0014-compulsory-go-and-open-source-source-code-documentation.md)
 
@@ -13,7 +13,7 @@
 
 Key responsibilities:
 
-1. **Monotonic RFC 9562 UUIDv7 Generation:** `New()` / `NewV7()` produce time-ordered, monotonically increasing UUIDv7 identifiers matching PostgreSQL 18+ native `uuidv7()` columns (`ADR-0001`) for optimal B-tree locality and cursor pagination. `MustNew()`, `MustParse()`, and `MustParseNonNil()` are provided strictly for tests and static initialization.
+1. **Monotonic RFC 9562 UUIDv7 Generation:** `New()` / `NewV7()` produce time-ordered, monotonically increasing UUIDv7 identifiers matching PostgreSQL 19+ native `uuidv7()` columns (`ADR-0001`) for optimal B-tree locality and cursor pagination. `MustNew()`, `MustParse()`, and `MustParseNonNil()` are provided strictly for tests and static initialization.
 2. **Strict Boundary Validation:** `Parse(string)` and `ParseNonNil(string)` enforce exact canonical 36-character RFC 9562 hyphenated syntax (`xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx`, case-insensitive ASCII hex on input, canonical lowercase on output), rejecting non-standard URN, bracketed, or 32-character encodings. `ParseNonNil` additionally rejects the nil UUID (`00000000-0000-0000-0000-000000000000`) with `ErrNilUUID`.
 3. **Typed Domain Identifiers:** Distinct lightweight 16-byte value types—`CharacterID`, `UserID`, `GroupID`, `WorldServerID`, and `CorrelationID`—prevent accidental cross-entity parameter swaps while remaining trivially convertible to `string` (for Protobuf `princesspink.common.v1.Uuid`), `[16]byte`, `pgtype.UUID`, and SQLite `TEXT`/`BLOB`.
 4. **Persistence & Wire Interoperability:** `UUID`, `NullUUID`, and every typed domain identifier implement:
@@ -32,13 +32,13 @@ Key responsibilities:
 
 > **NEVER use UUIDv7 or any function in `libs/uuid` for security secrets.**
 
-RFC 9562 UUIDv7 embeds a 48-bit millisecond Unix creation timestamp in its leading bits and is designed strictly for non-secret entity, event, outbox, audit, and correlation identifiers. For **session IDs, refresh tokens, CSRF tokens, password-reset codes, email-verification tokens, and unguessable invite secrets**, generate random bytes strictly with `crypto/rand` containing **at least 256 bits (32 bytes) of entropy** and persist only their SHA-256 hashes ([`ADR-0007`](../../docs/architecture/ADR-0007-shared-uuid-utilities.md), [`ADR-0010`](../../docs/architecture/ADR-0010-user-admin-auth-rbac-and-group-management.md)).
+RFC 9562 UUIDv7 embeds a 48-bit millisecond Unix creation timestamp in its leading bits and is designed strictly for non-secret entity, event, outbox, audit, and correlation identifiers. For **session IDs, refresh tokens, CSRF tokens, password-reset codes, email-verification tokens, and unguessable invite secrets**, generate random bytes strictly with `crypto/rand` containing **at least 256 bits (32 bytes) of entropy** and persist only their **SHA-384** hashes ([`ADR-0007`](../../docs/architecture/ADR-0007-shared-uuid-utilities.md), [`ADR-0010`](../../docs/architecture/ADR-0010-user-admin-auth-rbac-and-group-management.md), [`ADR-0024`](../../docs/architecture/ADR-0024-quantum-safe-cryptography-encryption-at-rest-and-column-field-encryption.md)).
 
 ---
 
 ## Owned Schemas, Interfaces & Configuration
 
-- **PostgreSQL Schemas / SQLite Artifacts Owned:** None (pure shared platform library). Provides persistence adapters for PostgreSQL 18+ `uuid` columns and SQLite `TEXT`/`BLOB` columns, plus canonical filename builders for `egg_reserve_<uuid>.sqlite` and `ejaculation_<uuid>.sqlite`.
+- **PostgreSQL Schemas / SQLite Artifacts Owned:** None (pure shared platform library). Provides persistence adapters for PostgreSQL 19+ `uuid` columns and SQLite `TEXT`/`BLOB` columns, plus canonical filename builders for `egg_reserve_<uuid>.sqlite` and `ejaculation_<uuid>.sqlite`.
 - **Network / RPC / WebSocket / NATS Interfaces:** None (in-process Go library only).
 - **Configuration (`libs/config`) Keys:** None.
 
