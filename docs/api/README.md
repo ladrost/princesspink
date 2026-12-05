@@ -1,9 +1,9 @@
 # PrincessPink — API Contracts & Contract-First Governance (`docs/api`)
 
-- **Status:** Authoritative Specification *(Phase 0 Complete — Gate 4 / Issue `#50`, Reconciled via Phase 0 Exit Audit `#54`; Protobuf contracts promoted to [`libs/proto/`](../../libs/proto/) in Phase 1 `P1-06` / `#107`; governs contract-first OpenAPI, WebSocket, gRPC/Protobuf, and NATS JetStream development across Phases 1–5)*
-- **Last Updated:** 2026-12-03
+- **Status:** Authoritative Specification *(Phase 0 Complete — Gate 4 / Issue `#50`, Reconciled via Phase 0 Exit Audit `#54`, Amended `2026-12-05` via `#128` / `P1-81` for PostgreSQL 19+, Quantum-Safe `ML-DSA-65` JWTs & PQ Hybrid TLS 1.3 per [`ADR-0024`](../architecture/ADR-0024-quantum-safe-cryptography-encryption-at-rest-and-column-field-encryption.md); Protobuf contracts promoted to [`libs/proto/`](../../libs/proto/) in Phase 1 `P1-06` / `#107`)*
+- **Last Updated:** 2026-12-05
 - **License:** [BSD-3-Clause](../../LICENSE)
-- **Authoritative References:** [`docs/Concept.md`](../Concept.md), [`docs/domain/data-models.md`](../domain/data-models.md), [`docs/ROADMAP.md`](../ROADMAP.md), [`docs/SETUP.md`](../SETUP.md), [`AGENTS.md`](../../AGENTS.md), [`CONTRIBUTING.md`](../../CONTRIBUTING.md), [`SECURITY.md`](../../SECURITY.md), [`ADR-0001`](../architecture/ADR-0001-minimum-postgresql-version.md)–[`ADR-0023`](../architecture/ADR-0023-linux-binaries-only-for-dev-test-and-prod.md)
+- **Authoritative References:** [`docs/Concept.md`](../Concept.md), [`docs/domain/data-models.md`](../domain/data-models.md), [`docs/ROADMAP.md`](../ROADMAP.md), [`docs/SETUP.md`](../SETUP.md), [`AGENTS.md`](../../AGENTS.md), [`CONTRIBUTING.md`](../../CONTRIBUTING.md), [`SECURITY.md`](../../SECURITY.md), [`ADR-0001`](../architecture/ADR-0001-minimum-postgresql-version.md)–[`ADR-0024`](../architecture/ADR-0024-quantum-safe-cryptography-encryption-at-rest-and-column-field-encryption.md)
 
 ---
 
@@ -33,7 +33,7 @@
 
 ## 1. Overview & Contract-First Principles
 
-**PrincessPink** is an open-source, pure-Go (`Go 1.27+`, [`ADR-0011`](../architecture/ADR-0011-go-as-sole-programming-language.md)), multi-module microservice platform modeling scientific population-level human reproduction and generational lineage through a pen-and-paper RPG interface. Every microservice owns its isolated PostgreSQL 18+ schema or SQLite store ([`docs/domain/data-models.md`](../domain/data-models.md)) and communicates strictly across explicit, versioned API boundaries.
+**PrincessPink** is an open-source, pure-Go (`Go 1.27.4+`, [`ADR-0011`](../architecture/ADR-0011-go-as-sole-programming-language.md)), multi-module microservice platform modeling scientific population-level human reproduction and generational lineage through a pen-and-paper RPG interface. Every microservice owns its isolated column-/field-encrypted PostgreSQL 19+ schema or encrypted SQLite store ([`docs/domain/data-models.md`](../domain/data-models.md), [`ADR-0024`](../architecture/ADR-0024-quantum-safe-cryptography-encryption-at-rest-and-column-field-encryption.md)) and communicates strictly across explicit, versioned API boundaries.
 
 To prevent tight coupling, implicit breaking changes, and security drift across 35+ independently versioned microservices, PrincessPink mandates **contract-first development** starting in Phase 0 and enforced continuously across Phases 1–5:
 
@@ -86,7 +86,7 @@ docs/api/
     └── websocket-contracts-v1.md              # ADR-0022 WebSocket classification (USER_FACING vs. INTERNAL_DATA_TRANSFER) & v1 chat frames
 
 libs/proto/                                    # Authoritative Phase 1+ Protobuf & gRPC module (promoted from docs/api/proto/; ADR-0005)
-├── go.mod                                     # Standalone Go 1.27 workspace module (github.com/ladrost/princesspink/libs/proto)
+├── go.mod                                     # Standalone Go 1.27+ module (github.com/ladrost/princesspink/libs/proto; GOWORK=off in CI)
 ├── README.md                                  # Module overview, buf workflow, grpcutil usage, and ADR links (ADR-0014)
 ├── buf.yaml                                   # Authoritative Buf v2 lint (STANDARD + COMMENTS) & breaking (FILE) configuration
 ├── buf.gen.yaml                               # Pinned Buf v2 Go Protobuf & gRPC code generation configuration
@@ -286,7 +286,7 @@ PrincessPink encodes critical safety and security invariants **directly into con
 
 Every gRPC server and client created through `libs/proto/grpcutil` enforces:
 
-1. **Mandatory Cloud mTLS ([`ADR-0012`](../architecture/ADR-0012-private-subnet-isolation-and-encrypted-cloud-communication.md)):** In `dev`, `staging`, and `prod`, `libs/config` fails fast if `insecure.NewCredentials()` or plaintext TLS is configured. All intra-subnet and cross-subnet gRPC hops authenticate mutually via TLS 1.3 (`cert-manager` / SPIFFE).
+1. **Mandatory Cloud Post-Quantum mTLS ([`ADR-0012`](../architecture/ADR-0012-private-subnet-isolation-and-encrypted-cloud-communication.md), [`ADR-0024`](../architecture/ADR-0024-quantum-safe-cryptography-encryption-at-rest-and-column-field-encryption.md)):** In `dev`, `staging`, and `prod`, `libs/config` fails fast if `insecure.NewCredentials()`, plaintext TLS, or classical-only fallback (`TLS_PQ_REQUIRED=false`) is configured. All intra-subnet and cross-subnet gRPC hops authenticate mutually via **Post-Quantum Hybrid TLS 1.3** (`SecP384r1MLKEM1024`, `X25519MLKEM768`, `ML-DSA-65`/`ML-DSA-87` internal PKI).
 2. **Mandatory Deadlines & Interceptors:** Every outbound gRPC client call must attach a bounded `context.Context` deadline (`200 ms–2 s` for sheet/auth reads; `5 s–15 s` for heavy simulation/export RPCs). `grpcutil` chains OpenTelemetry (`otelgrpc`), `libs/logging` context propagation, panic recovery, and Prometheus low-cardinality metrics automatically.
 3. **Standard gRPC Metadata Keys:** `x-correlation-id` (UUIDv7), `x-service-version` (SemVer), `traceparent`, and `tracestate`. Never place emails, passwords, MFA secrets, or raw refresh tokens in gRPC metadata.
 4. **Standard gRPC Health Protocol:** Every gRPC server registers `grpc.health.v1.Health` alongside HTTP `/healthz` and `/readyz` probes.
@@ -310,7 +310,7 @@ Every gRPC server and client created through `libs/proto/grpcutil` enforces:
 
 ## 6. Asynchronous NATS JetStream Event Contracts & Transactional Outbox
 
-All asynchronous cross-service state changes are serialized inside [`princesspink.common.v1.EventEnvelope`](../../libs/proto/princesspink/common/v1/common.proto), persisted atomically in the producer's PostgreSQL `<schema>.outbox_events` table in the same transaction as the domain mutation, and relayed onto encrypted **NATS JetStream** streams (`snet-messaging`, TLS 1.3 / mTLS).
+All asynchronous cross-service state changes are serialized inside [`princesspink.common.v1.EventEnvelope`](../../libs/proto/princesspink/common/v1/common.proto), persisted atomically as AEAD-sealed `payload_enc` (`ppenc1`, [`ADR-0024`](../architecture/ADR-0024-quantum-safe-cryptography-encryption-at-rest-and-column-field-encryption.md)) in the producer's PostgreSQL 19+ `<schema>.outbox_events` table in the same transaction as the domain mutation, and relayed onto encrypted **NATS JetStream** streams (`snet-messaging`, Post-Quantum Hybrid TLS 1.3 / mTLS + AES-256 JetStream disk encryption).
 
 - **At-Least-Once Idempotent Delivery:** Every consumer deduplicates on `EventEnvelope.event_id` (UUIDv7) using a dedicated idempotency table (for example, `stats.ingested_events` or `gamification.xp_ledger.idempotency_key`).
 - **Eco Modus Sleep Safety ([`ADR-0018`](../architecture/ADR-0018-eco-modus-on-demand-microservice-activation.md)):** Durable pull consumers (`DeliverAll`, `AckExplicit`) are pre-registered during Stage 6 Setup ([`ADR-0017`](../architecture/ADR-0017-system-setup-and-bootstrap-process.md)) with `MaxAge >= 14 days` so sleeping tiers (`statistics`, `gameplay-sheets`, `simulation`) resume with zero lost domain facts.

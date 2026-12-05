@@ -74,9 +74,9 @@ To keep individual microservices concise and consistent, `libs/proto/grpcutil` p
 
 | Option | Description | Evaluation |
 | :--- | :--- | :--- |
-| **1. Centralized `libs/proto` Module with `buf` + gRPC** | Single versioned contract module in `go.work`, linted and breaking-checked by `buf`, with shared `grpcutil` interceptors. | **Selected.** Strong typing, binary HTTP/2 performance for parallel `attr-*` fan-out, automated breaking-change prevention across independently versioned services, and zero `protoc` plugin version drift. |
+| **1. Centralized `libs/proto` Module with `buf` + gRPC** | Single versioned standalone contract module (`libs/proto`), linted and breaking-checked by `buf`, with shared `grpcutil` interceptors. | **Selected.** Strong typing, binary HTTP/2 performance for parallel `attr-*` fan-out, automated breaking-change prevention across independently versioned services, and zero `protoc` plugin version drift. |
 | **2. Raw `protoc` Shell Scripts** | Invoke `protoc` with manually installed `protoc-gen-go` / `protoc-gen-go-grpc` binaries. | **Rejected.** Fragile across developer machines and CI runners; lacks built-in lint and git-branch breaking-change verification. |
-| **3. Separate Proto Repositories per Microservice** | Publish each service's `.proto` files in its own repository or Go module. | **Rejected.** Creates heavy cross-repo release ceremony during early multi-service iteration while `go.work` already manages modular boundaries cleanly within the monorepo. |
+| **3. Separate Proto Repositories per Microservice** | Publish each service's `.proto` files in its own repository or Go module. | **Rejected.** Creates heavy cross-repo release ceremony during early multi-service iteration while our multi-module repository layout already manages modular boundaries cleanly within the monorepo. |
 | **4. Internal REST / JSON over HTTP/1.1** | Use JSON/HTTP between `sheet-aggregator`, `attr-*`, `chat-*`, and `sim-*`. | **Rejected.** Higher serialization overhead and latency for 15+ parallel attribute calls, weaker compile-time contract enforcement, and no native bi-directional streaming for `frontend-chat` ↔ `chat-service`. |
 
 ---

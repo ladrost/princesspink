@@ -6,7 +6,7 @@
 // All domain entities, events, transactional outbox records, audit logs, and
 // correlation identifiers across PrincessPink microservices use time-ordered
 // RFC 9562 UUIDv7 values generated through this package so Go-generated IDs
-// match PostgreSQL 18+ native uuidv7() columns, preserve B-tree index locality,
+// match PostgreSQL 19+ native uuidv7() columns, preserve B-tree index locality,
 // and support cursor-based pagination.
 //
 // # Generation and Strict Validation

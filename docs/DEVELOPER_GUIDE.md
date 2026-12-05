@@ -1,11 +1,11 @@
 # PrincessPink — Developer Guide
 
-- **Status:** Authoritative Engineering Guide *(Phase 1 — Platform Foundation In Progress: `Makefile`, all five `libs/*` modules, and Linux CI/Qodana complete; active playbook across Phases 1–5)*
-- **Last Updated:** 2026-12-04
+- **Status:** Authoritative Engineering Guide *(Phase 1 — Platform Foundation In Progress: `Makefile`, `libs/{uuid,config,logging,telemetry,proto}`, Linux CI/Qodana, and Quantum-Safe / PostgreSQL 19+ Baseline `#128` complete; active playbook across Phases 1–5)*
+- **Last Updated:** 2026-12-05
 - **License:** [BSD-3-Clause](../LICENSE)
-- **Go Baseline:** Go **1.27+** (`toolchain go1.27.4` in [`go.work`](../go.work), [`ADR-0011`](architecture/ADR-0011-go-as-sole-programming-language.md))
+- **Go Baseline:** Go **1.27.4+** (`GO_VERSION: '1.27.4'`, `GOWORK=off` in CI; optional local gitignored `go.work` via `make work-use`, [`ADR-0011`](architecture/ADR-0011-go-as-sole-programming-language.md))
 - **Target OS & Binaries:** **Linux binaries exclusively** (`GOOS=linux`, `CGO_ENABLED=0`, `linux/amd64` & `linux/arm64` across Dev, Test & Prod; [`ADR-0023`](architecture/ADR-0023-linux-binaries-only-for-dev-test-and-prod.md))
-- **Authoritative References:** [`docs/Concept.md`](Concept.md), [`docs/domain/data-models.md`](domain/data-models.md), [`docs/api/README.md`](api/README.md), [`docs/architecture/system-context.md`](architecture/system-context.md), [`docs/architecture/c4-model.md`](architecture/c4-model.md), [`docs/SETUP.md`](SETUP.md), [`docs/ROADMAP.md`](ROADMAP.md), [`CONTRIBUTING.md`](../CONTRIBUTING.md), [`AGENTS.md`](../AGENTS.md), [`SECURITY.md`](../SECURITY.md), [`ADR-0001`](architecture/ADR-0001-minimum-postgresql-version.md)–[`ADR-0023`](architecture/ADR-0023-linux-binaries-only-for-dev-test-and-prod.md)
+- **Authoritative References:** [`docs/Concept.md`](Concept.md), [`docs/domain/data-models.md`](domain/data-models.md), [`docs/api/README.md`](api/README.md), [`docs/architecture/system-context.md`](architecture/system-context.md), [`docs/architecture/c4-model.md`](architecture/c4-model.md), [`docs/SETUP.md`](SETUP.md), [`docs/ROADMAP.md`](ROADMAP.md), [`CONTRIBUTING.md`](../CONTRIBUTING.md), [`AGENTS.md`](../AGENTS.md), [`SECURITY.md`](../SECURITY.md), [`ADR-0001`](architecture/ADR-0001-minimum-postgresql-version.md)–[`ADR-0024`](architecture/ADR-0024-quantum-safe-cryptography-encryption-at-rest-and-column-field-encryption.md)
 
 ---
 
@@ -43,17 +43,18 @@
   - [6.3 gRPC, Protocol Buffers & `buf` Workflow (`libs/proto`, `ADR-0005`)](#63-grpc-protocol-buffers--buf-workflow-libsproto-adr-0005)
   - [6.4 Typed 12-Factor Configuration & Secrets (`libs/config`, `ADR-0006`)](#64-typed-12-factor-configuration--secrets-libsconfig-adr-0006)
   - [6.5 RFC 9562 UUIDv7 & Safe SQLite Filenames (`libs/uuid`, `ADR-0007`)](#65-rfc-9562-uuidv7--safe-sqlite-filenames-libsuuid-adr-0007)
+  - [6.6 Quantum-Safe Cryptography, Encryption at Rest & Column/Field AEAD (`libs/crypto`, `ADR-0024`)](#66-quantum-safe-cryptography-encryption-at-rest--columnfield-aead-libscrypto-adr-0024)
 - [7. Persistence, Events & Scientific Simulation Engineering](#7-persistence-events--scientific-simulation-engineering)
-  - [7.1 PostgreSQL 18+ Engineering (`pgx/v5`, ≥3NF Acyclic Schemas, `RETURNING OLD, NEW`)](#71-postgresql-18-engineering-pgxv5-3nf-acyclic-schemas-returning-old-new)
+  - [7.1 PostgreSQL 19+ Engineering (`pgx/v5`, ≥3NF Acyclic Schemas, `RETURNING OLD, NEW`, `REPACK`)](#71-postgresql-19-engineering-pgxv5-3nf-acyclic-schemas-returning-old-new-repack)
   - [7.2 Transactional Outbox & Idempotent NATS JetStream Consumers](#72-transactional-outbox--idempotent-nats-jetstream-consumers)
-  - [7.3 Pure-Go SQLite (`modernc.org/sqlite`): Reference Curves & Gamete Artifacts](#73-pure-go-sqlite-moderncorgsqlite-reference-curves--gamete-artifacts)
+  - [7.3 Pure-Go SQLite (`modernc.org/sqlite`): Encrypted Reference Curves & Gamete Artifacts](#73-pure-go-sqlite-moderncorgsqlite-encrypted-reference-curves--gamete-artifacts)
   - [7.4 Deterministic Stochasticity (`math/rand/v2`) & Scientific Traceability](#74-deterministic-stochasticity-mathrandv2--scientific-traceability)
   - [7.5 Critical Domain Invariants Every Developer Must Preserve](#75-critical-domain-invariants-every-developer-must-preserve)
 - [8. Edge Web, Authentication, Security & WebSocket Engineering](#8-edge-web-authentication-security--websocket-engineering)
   - [8.1 Strict 6-Page Public Allow-List, Default-Deny Login Wall & RFC 9457 Errors](#81-strict-6-page-public-allow-list-default-deny-login-wall--rfc-9457-errors)
   - [8.2 Authentication, 4-Role RBAC & Defense-in-Depth Authorization](#82-authentication-4-role-rbac--defense-in-depth-authorization)
   - [8.3 WebSocket Engineering & Binary Classification (`ADR-0022`)](#83-websocket-engineering--binary-classification-adr-0022)
-  - [8.4 Private Subnets, End-to-End Cloud Encryption & Private SysAdmin Rules](#84-private-subnets-end-to-end-cloud-encryption--private-sysadmin-rules)
+  - [8.4 Private Subnets, Quantum-Safe Cloud Encryption & Private SysAdmin Rules](#84-private-subnets-quantum-safe-cloud-encryption--private-sysadmin-rules)
 - [9. Testing Pyramid, Static Analysis, Debugging & Profiling](#9-testing-pyramid-static-analysis-debugging--profiling)
   - [9.1 Layered Testing Strategy & Build Tags](#91-layered-testing-strategy--build-tags)
   - [9.2 Writing Clean, Race-Free, Reproducible Go Tests](#92-writing-clean-race-free-reproducible-go-tests)
@@ -75,7 +76,7 @@ It bridges high-level architectural specifications and everyday engineering exec
 
 1. **Modern Software Engineering Principles:** Domain-Driven Design (DDD) bounded contexts, clean/hexagonal microservice layering, contract-first API evolution, defense-in-depth security, fail-fast configuration, deterministic reproducibility, and observability-by-default.
 2. **Go & Open-Source Community Best Practices:** [Effective Go](https://go.dev/doc/effective_go), [Go Code Review Comments](https://go.dev/wiki/CodeReviewComments), [Go Doc Comments](https://go.dev/doc/comment), [Go Proverbs](https://go-proverbs.github.io/), REUSE/SPDX license hygiene, Semantic Versioning, Keep a Changelog, and transparent peer review.
-3. **PrincessPink's Authoritative Architectural Rules:** Every constraint established in [`docs/Concept.md`](Concept.md), [`docs/domain/data-models.md`](domain/data-models.md), [`docs/api/README.md`](api/README.md), [`docs/architecture/c4-model.md`](architecture/c4-model.md), [`docs/SETUP.md`](SETUP.md), and [`ADR-0001`](architecture/ADR-0001-minimum-postgresql-version.md)–[`ADR-0023`](architecture/ADR-0023-linux-binaries-only-for-dev-test-and-prod.md).
+3. **PrincessPink's Authoritative Architectural Rules:** Every constraint established in [`docs/Concept.md`](Concept.md), [`docs/domain/data-models.md`](domain/data-models.md), [`docs/api/README.md`](api/README.md), [`docs/architecture/c4-model.md`](architecture/c4-model.md), [`docs/SETUP.md`](SETUP.md), and [`ADR-0001`](architecture/ADR-0001-minimum-postgresql-version.md)–[`ADR-0024`](architecture/ADR-0024-quantum-safe-cryptography-encryption-at-rest-and-column-field-encryption.md).
 
 ### 1.1 How This Guide Complements Existing Docs
 
@@ -103,8 +104,8 @@ Every line of code, HTML/HTMX template, SVG graphic, SQL migration, `.proto` com
 3. **Linux Binaries Only Across Dev, Test & Prod ([`ADR-0023`](architecture/ADR-0023-linux-binaries-only-for-dev-test-and-prod.md)):** Compile, test, package, and run strictly `GOOS=linux` (`linux/amd64` and `linux/arm64`). Never build, test, or release Windows or macOS binaries, and never commit `*_windows.go` or `*_darwin.go` shims. End-users enjoy PrincessPink purely in any modern browser on any OS ([`ADR-0022`](architecture/ADR-0022-websocket-website-ui-counterparts-and-internal-data-transfer.md)).
 4. **Contract-First & Strictly Bounded Microservices:** Design OpenAPI/WebSocket/Protobuf contracts before writing handlers ([`docs/api/README.md`](api/README.md)), enforce single-writer per PostgreSQL schema with zero cross-schema foreign keys ([`docs/domain/data-models.md`](domain/data-models.md)), and keep every service independently versioned (`services/<svc>/VERSION`).
 5. **Compulsory Documentation & Quality Gates ([`ADR-0014`](architecture/ADR-0014-compulsory-go-and-open-source-source-code-documentation.md)):** Documentation is code. Every authored Go file carries `SPDX-License-Identifier: BSD-3-Clause`, every package has a `doc.go`, every exported symbol has a complete Go doc comment, every `libs/` package has runnable `Example*` tests, and bare `//nolint` / `//revive:disable` / `//noinspection` bypasses are forbidden.
-6. **Zero-Trust Security & Privacy by Default ([`ADR-0010`](architecture/ADR-0010-user-admin-auth-rbac-and-group-management.md), [`ADR-0012`](architecture/ADR-0012-private-subnet-isolation-and-encrypted-cloud-communication.md), [`ADR-0013`](architecture/ADR-0013-static-website-service-and-public-results-presentation.md)):** Enforce the strict 6-page public allow-list, default-deny login wall, 4-role RBAC with `SYSTEM_ADMIN` single-role exclusivity, private 1:1 namespace-to-subnet isolation, end-to-end TLS 1.3 / mTLS in all cloud environments, zero PII in logs/JWTs/events/metrics, and k-anonymity (`k >= 10`) on biology statistics.
-7. **Scientific Reproducibility & Eco Modus Readiness ([`ADR-0018`](architecture/ADR-0018-eco-modus-on-demand-microservice-activation.md)):** Use explicit deterministic PRNG seeds (`math/rand/v2`), store biological parameters exclusively in SHA-256-verified read-only SQLite reference curves or versioned `GROUP.simulation_config` JSONB (never hardcoded magic constants or env vars), and design every service for `< 200 ms` cold start and clean `SIGTERM` graceful drain.
+6. **Zero-Trust Quantum-Safe Security & Privacy by Default ([`ADR-0010`](architecture/ADR-0010-user-admin-auth-rbac-and-group-management.md), [`ADR-0012`](architecture/ADR-0012-private-subnet-isolation-and-encrypted-cloud-communication.md), [`ADR-0013`](architecture/ADR-0013-static-website-service-and-public-results-presentation.md), [`ADR-0024`](architecture/ADR-0024-quantum-safe-cryptography-encryption-at-rest-and-column-field-encryption.md)):** Enforce the strict 6-page public allow-list, default-deny login wall, 4-role RBAC with `SYSTEM_ADMIN` single-role exclusivity, private 1:1 namespace-to-subnet isolation, end-to-end **Post-Quantum Hybrid TLS 1.3 / mTLS** (`SecP384r1MLKEM1024`/`X25519MLKEM768`, `ML-DSA-65`/`87` PKI & JWTs), **Double CMK Disk Encryption at Rest**, **Column-/Field-Level AEAD (`libs/crypto`)** across all 8 PostgreSQL 19+ schemas and 4 SQLite persistence patterns, zero PII in logs/JWTs/events/metrics, and k-anonymity (`k >= 10`) on biology statistics.
+7. **Scientific Reproducibility & Eco Modus Readiness ([`ADR-0018`](architecture/ADR-0018-eco-modus-on-demand-microservice-activation.md)):** Use explicit deterministic PRNG seeds (`math/rand/v2`), store biological parameters exclusively in `ML-DSA-65` & `SHA-384`-verified read-only SQLite reference curves or versioned `GROUP.simulation_config` JSONB (never hardcoded magic constants or env vars), and design every service for `< 200 ms` cold start and clean `SIGTERM` graceful drain.
 
 ---
 
@@ -131,11 +132,11 @@ Root [`Makefile`](../Makefile) enforces this mechanically:
 
 | Tool | Required Version | Purpose |
 | :--- | :--- | :--- |
-| **Go** | **1.27+** (`toolchain go1.27.4` in [`go.work`](../go.work)) | Compiler, workspace manager, `gofmt`, `go vet`, `go test`, `go doc`, `pprof` |
+| **Go** | **1.27.4+** (`GO_VERSION: '1.27.4'`, `GOWORK=off` in CI) | Compiler, native PQ stdlib (`crypto/mlkem`, `crypto/mldsa`, `crypto/hpke`, `crypto/hkdf`), `gofmt`, `go vet`, `go test`, `go doc`, `pprof` |
 | **Git** | 2.38+ | Version control, branch workflow, scoped release tags |
 | **GNU `make` & Bash** | GNU Make 4+, Bash 5+ | Canonical multi-module automation ([`Makefile`](../Makefile)) |
 | **Go CLI tools (`make tools`)** | `golangci-lint` v2, `govulncheck`, `buf` | Linting (`.golangci.yml`), CVE reachability, Protobuf lint/breaking/codegen |
-| **Docker Engine + Compose** | Current stable *(Phase 1+)* | Local `postgres:18-alpine`, NATS JetStream, Testcontainers, Linux OCI builds |
+| **Docker Engine + Compose** | Current stable *(Phase 1+)* | Local `postgres:19-alpine`, disk-encrypted NATS JetStream, Testcontainers, Linux OCI builds |
 | **JetBrains Qodana CLI** | Optional *(recommended)* | Cross-file GoLand static analysis & doc checks ([`qodana.yaml`](../qodana.yaml)) |
 | **Trivy** | Optional *(Phase 1+)* | Container image vulnerability scanning (`HIGH`, `CRITICAL`) |
 | **`kubectl` / `kind` / `k3d`** | Optional *(Phase 5)* | Local Kubernetes manifest, `NetworkPolicy`, and KEDA validation |
@@ -160,28 +161,28 @@ make check
 make doc
 ```
 
-> **Phase 1 Progress Note:** PrincessPink is in **Phase 1 — Platform Foundation** ([`docs/ROADMAP.md` §6](ROADMAP.md#6-phase-1--platform-foundation-kanban--scrum-task-board), **8 of 19 tasks complete**). All five shared platform modules under `libs/` (`uuid`, `config`, `logging`, `telemetry`, `proto`), root `Makefile` `MODULE=`/`SERVICE=` scoping, and Linux-only GitHub Actions CI with JetBrains Qodana (`.github/workflows/ci.yml`) are merged on `main` and validated automatically by `make check`, `make doc`, `make proto-lint`, and `make proto-gen-check`; remaining Phase 1 tasks deliver `compose.yaml` (`P1-09` / `#109`), `services/user-admin` (`P1-10`–`P1-16`), service doc templates (`P1-17` / `#16`), release/security workflows (`P1-18` / `#117`), and the Go upgrade checklist (`P1-19` / `#75`).
+> **Phase 1 Progress Note:** PrincessPink is in **Phase 1 — Platform Foundation** ([`docs/ROADMAP.md` §6](ROADMAP.md#6-phase-1--platform-foundation-kanban--scrum-task-board), **9 of 22 tasks complete**). Shared platform modules `libs/{uuid,config,logging,telemetry,proto}`, root `Makefile` `MODULE=`/`SERVICE=` scoping, Linux-only GitHub Actions CI with JetBrains Qodana (`.github/workflows/ci.yml`, Go `1.27.4`, `GOWORK=off`), and the Quantum-Safe / PostgreSQL 19+ baseline (`P1-81` / `#128`, `ADR-0024`) are complete; remaining Phase 1 tasks deliver local PG 19+ `compose.yaml` (`P1-09` / `#109`), `libs/crypto` (`P1-20`), PQ Hybrid TLS 1.3 / PG 19+ `libs/config` hardening (`P1-21`), `services/user-admin` (`P1-10`–`P1-16`), service doc templates (`P1-17` / `#16`), release/security workflows (`P1-18` / `#117`), and the Go upgrade checklist (`P1-19` / `#75`).
 
-#### Multi-Module Workspace (`go.work`) Rules
+#### Multi-Module Repository & Optional Local `go.work` Rules
 
-PrincessPink has **no root `go.mod`**. Every shared library (`libs/<name>/go.mod`) and every microservice (`services/<name>/go.mod`) is an independent Go module joined by root [`go.work`](../go.work):
+PrincessPink has **no root `go.mod`**, and **`go.work` / `go.work.sum` are gitignored** ([`.gitignore`](../.gitignore)). Every shared library (`libs/<name>/go.mod`) and every microservice (`services/<name>/go.mod`) is an independently buildable Go module verified in CI with **`GOWORK=off`**:
 
 ```bash
-# After creating or renaming any module under libs/ or services/:
-make work-use       # Runs `go work use` across all discovered libs/* and services/*
-make work-sync      # Synchronizes minimal version selection (MVS) across workspace go.mod files
+# Optional: create/refresh a local gitignored go.work for cross-module IDE editing:
+make work-use       # Initializes (if missing) or updates local go.work across libs/* and services/*
+make work-sync      # Synchronizes minimal version selection (MVS) when local go.work is present
 make tidy           # Tidies go.mod / go.sum across all modules (or MODULE=<path> / SERVICE=<name>)
-make deps           # Downloads and verifies module checksums (`go mod verify`)
+make deps           # Downloads and verifies standalone module checksums (`go mod verify`)
 ```
 
-**Important Go Workspace Pitfall:** `go.work` lets you develop changes across `libs/` and `services/` seamlessly without temporary `replace` directives—**never** commit local filesystem `replace` directives inside `services/*/go.mod`. Always verify that each module still builds cleanly against its declared module dependencies and keep `go.work` committed and clean.
+**Important Multi-Module Pitfall:** A local gitignored `go.work` lets you develop changes across `libs/` and `services/` conveniently without temporary `replace` directives—**never** commit local filesystem `replace` directives inside `services/*/go.mod` and **never** rely on `go.work` for CI builds. Always run `GOWORK=off make check` before pushing to prove every standalone `go.mod` resolves cleanly on its own!
 
 #### Recommended IDE Configuration
 
 - **JetBrains GoLand (Primary Recommended IDE):**
-  - Open the repository root; GoLand detects `go.work` automatically and configures multi-module indexing.
+  - Run `make work-use` once after cloning if you want GoLand to index all `libs/` and `services/` together via a local gitignored `go.work`, or open individual module directories.
   - Enable **Actions on Save**: `Reformat code` + `gofmt -s` (`Tools | Actions on Save`).
-  - Point **Qodana** (`Tools | Qodana`) to root [`qodana.yaml`](../qodana.yaml) to catch cross-file dataflow, nil-dereference, concurrency, and `ADR-0014` Go doc issues before pushing.
+  - Point **Qodana** (`Tools | Qodana`) to root [`qodana.yaml`](../qodana.yaml) (which runs `bootstrap: make deps` without needing `go.work`) to catch cross-file dataflow, nil-dereference, concurrency, and `ADR-0014` Go doc issues before pushing.
   - On Windows/macOS hosts, use GoLand's **WSL2** or **Dev Containers / Docker** Go SDK & Run Target so builds and tests execute strictly inside Linux (`ADR-0023`).
 - **VS Code (`gopls`):**
   - Use the **Dev Containers** or **Remote - WSL** extension on macOS/Windows.
@@ -193,27 +194,27 @@ PrincessPink uses **Root `Makefile` + Docker Compose (`compose.yaml`)** as its p
 
 ```bash
 # Fast inner-loop workflow (Phase 1+):
-make dev-up                                # Start postgres:18-alpine, NATS JetStream & core profile
-make setup-local                           # Generate untracked .local/secrets/ (0600) + run migrate & bootstrap
-make setup-verify                          # Run Stage 8 health, PG 18+, 6-page allow-list & login-wall assertions
+make dev-up                                # Start postgres:19-alpine, encrypted NATS JetStream & core profile
+make setup-local                           # Generate untracked .local/secrets/ KEKs (0600) + run migrate & bootstrap
+make setup-verify                          # Run Stage 8 health, PG 19+, encryption_keys, 6-page allow-list & login-wall assertions
 
 # Run & test only the microservice you are actively working on:
 make build SERVICE=user-admin              # Static Linux binary -> bin/user-admin (with VERSION -ldflags)
 make test-race SERVICE=user-admin          # Linux race-detector unit & Example* tests
-make check SERVICE=user-admin              # fmt-check, vet, lint, test-race, vuln scoped to one service
+GOWORK=off make check SERVICE=user-admin   # CI-parity standalone fmt-check, vet, lint, test-race, vuln
 
 # Reset local state cleanly (ENVIRONMENT=local only) or stop containers:
 make setup-reset-local                     # Wipe volumes to verify clean greenfield bootstrap
 make dev-down                              # Stop containers while preserving volumes
 ```
 
-**Fast Inner-Loop Debugging Tip:** Start only infrastructure (`postgres:18-alpine` and NATS JetStream) via Docker Compose, and execute the single microservice you are modifying directly on Linux (`go run ./cmd/<svc> serve` or GoLand debugger with Delve) pointing at Compose loopback ports and `.local/secrets/*` via `*_FILE`. Never commit `.local/` or `.env` (both are gitignored in [`.gitignore`](../.gitignore)).
+**Fast Inner-Loop Debugging Tip:** Start only infrastructure (`postgres:19-alpine` and disk-encrypted NATS JetStream) via Docker Compose, and execute the single microservice you are modifying directly on Linux (`go run ./cmd/<svc> serve` or GoLand debugger with Delve) pointing at Compose loopback ports and `.local/secrets/*` via `*_FILE`. Never commit `.local/` or `.env` (both are gitignored in [`.gitignore`](../.gitignore)).
 
 ### 2.4 Regular Go Toolchain Upgrade Policy (`#75`)
 
-Go releases two major versions per year (February and August) and supports the two most recent releases under the [Go Security Policy](https://go.dev/security/policy). PrincessPink stays current with Go 1.27+ rather than accumulating multi-year runtime debt.
+Go releases two major versions per year (February and August) and supports the two most recent releases under the [Go Security Policy](https://go.dev/security/policy). PrincessPink stays current with Go 1.27.4+ rather than accumulating multi-year runtime debt.
 
-> **Upcoming Phase 1 Deliverable (`P1-19` / [Issue `#75`](https://github.com/ladrost/princesspink/issues/75)):** Now that Phase 1 has established real `libs/*/go.mod` modules, `.github/workflows/ci.yml`, and `.github/dependabot.yml` (with `services/user-admin/go.mod`, multi-stage `Dockerfile`, and `release-service.yml`/`security.yml` landing in Waves 1C–1D), task `P1-19` will publish and dry-run validate the dedicated **Semi-Annual Go Version Upgrade Checklist** (`docs/GO_UPGRADE_CHECKLIST.md`) covering atomic updates to `go.work`, all module `go.mod` directives, Docker builder base images (`golang:1.27-*`), `.github/workflows/` Go/`golangci-lint`/Qodana pins, `.golangci.yml`, `qodana.yaml`, `make check`, `make qodana`, `make test-sim`, `make test-integration`, and documentation.
+> **Upcoming Phase 1 Deliverable (`P1-19` / [Issue `#75`](https://github.com/ladrost/princesspink/issues/75)):** Now that Phase 1 has established standalone `libs/*/go.mod` modules, `.github/workflows/ci.yml` (`GO_VERSION: '1.27.4'`, `GOWORK: off`), and `.github/dependabot.yml` (with `libs/crypto`, `services/user-admin/go.mod`, multi-stage `Dockerfile`, and `release-service.yml`/`security.yml` landing in Waves 1B–1D), task `P1-19` will publish and dry-run validate the dedicated **Semi-Annual Go Version Upgrade Checklist** (`docs/GO_UPGRADE_CHECKLIST.md`) covering atomic updates to all module `go.mod` directives, Docker builder base images (`golang:1.27-*`), `.github/workflows/` `GO_VERSION`/`golangci-lint`/Qodana pins, `.golangci.yml`, `qodana.yaml`, `Makefile`, PQ stdlib regression checks (`ADR-0024`), optional local `go.work` regeneration, `GOWORK=off make check`, `make qodana`, `make test-sim`, `make test-integration`, and documentation.
 
 ---
 
@@ -222,31 +223,31 @@ Go releases two major versions per year (February and August) and supports the t
 ### 3.1 Repository Layout & Module Boundaries (`libs/` vs. `services/`)
 
 ```text
-princesspink/                                  # Multi-module Go 1.27+ workspace (NO root go.mod)
-├── go.work                                    # toolchain go1.27.4; synced via `make work-use && make work-sync`
+princesspink/                                  # Multi-module Go 1.27.4+ repository (NO root go.mod; go.work gitignored)
 ├── Makefile                                   # Linux-only (GOOS=linux, CGO_ENABLED=0) build/test/lint/Compose CLI
 ├── .golangci.yml                              # golangci-lint v2 (ADR-0014 docs, gosec, sloglint, spancheck, protogetter)
-├── qodana.yaml                                # JetBrains Qodana Go static analysis & doc inspection profile
-├── .github/                                   # Linux-only CI/CD (ci.yml + Qodana active), dependabot.yml & templates
+├── qodana.yaml                                # JetBrains Qodana Go static analysis & doc profile (bootstrap: make deps)
+├── .github/                                   # Linux-only CI/CD (ci.yml + Qodana active, GOWORK=off), dependabot.yml & templates
 ├── docs/                                      # Authoritative architecture, domain, API, setup, roadmap & dev docs
-├── libs/                                      # 5 mandatory shared platform modules (ZERO service business logic)
+├── libs/                                      # 6 mandatory shared platform modules (ZERO service business logic)
 │   ├── logging/                               # ADR-0003: log/slog JSON ContextHandler, PII ReplaceAttr, middleware
 │   ├── telemetry/                             # ADR-0004: OTel Init/Shutdown, W3C NATS carrier, :9090 probes/metrics
-│   ├── proto/                                 # ADR-0005: buf-governed .proto contracts, gen/go/, mTLS grpcutil
-│   ├── config/                                # ADR-0006: generic Load[T], *_FILE secrets, Secret redaction, TLS fail-fast
-│   └── uuid/                                  # ADR-0007: RFC 9562 UUIDv7 NewV7/ParseNonNil & safe SQLite filenames
+│   ├── proto/                                 # ADR-0005: buf-governed .proto contracts, gen/go/, PQ mTLS grpcutil
+│   ├── config/                                # ADR-0006: generic Load[T], *_FILE secrets/KEKs, Secret redaction, PQ TLS fail-fast
+│   ├── uuid/                                  # ADR-0007: RFC 9562 UUIDv7 NewV7/ParseNonNil & safe SQLite filenames
+│   └── crypto/                                # ADR-0024: ppenc1 AEAD, HMAC-SHA-384 blind idx, ML-KEM-1024 HPKE, ML-DSA, sqlitevfs
 └── services/                                  # 35+ independently versioned microservices (strict internal/ boundary)
     └── <service-name>/
 ```
 
-**The Golden Rule of `libs/`:** Shared libraries exist strictly for **horizontal platform plumbing** (logging, telemetry, transport contracts, config, UUIDs). Never place domain entities (`Character`, `Group`, `Pregnancy`), SQL queries, biological formulas, or service-specific business logic inside `libs/`. Remember the Go proverb: *"A little copying is better than a little dependency."*
+**The Golden Rule of `libs/`:** Shared libraries exist strictly for **horizontal platform plumbing** (logging, telemetry, transport contracts, config, UUIDs, quantum-safe cryptography). Never place domain entities (`Character`, `Group`, `Pregnancy`), SQL queries, biological formulas, or service-specific business logic inside `libs/`. Remember the Go proverb: *"A little copying is better than a little dependency."*
 
 ### 3.2 Monorepo Anti-Coupling Laws
 
-Using a single Git repository with `go.work` must **never** turn PrincessPink into a distributed monolith. Enforce these five hard boundaries (detailed in [`docs/domain/data-models.md` §2.3](domain/data-models.md#23-monorepo-anti-coupling-rules)):
+Using a single multi-module Git repository must **never** turn PrincessPink into a distributed monolith. Enforce these five hard boundaries (detailed in [`docs/domain/data-models.md` §2.3](domain/data-models.md#23-monorepo-anti-coupling-rules)):
 
 1. **Compiler-Enforced `internal/` Encapsulation:** Put all service domain models, repositories, handlers, and migrations under `services/<service-name>/internal/`. The Go compiler physically prevents any other module from importing another service's `internal/` packages.
-2. **Zero Cross-Schema Foreign Keys or SQL Joins:** Each of the **8 PostgreSQL 18+ schemas** (`user_admin.*`, `website.*`, `chat.*`, `character_registry.*`, `sim_clock.*`, `gamification.*`, `stats.*`, `sysadmin.*`) belongs to a single Bounded Context. Cross-context IDs (`owner_user_id`, `group_id`, `character_id`) are opaque `UUID` values validated over mTLS gRPC (`libs/proto`) or reconciled via NATS JetStream events.
+2. **Zero Cross-Schema Foreign Keys or SQL Joins:** Each of the **8 PostgreSQL 19+ schemas** (`user_admin.*`, `website.*`, `chat.*`, `character_registry.*`, `sim_clock.*`, `gamification.*`, `stats.*`, `sysadmin.*`) belongs to a single Bounded Context with its own isolated Root KEK (`ADR-0024`). Cross-context IDs (`owner_user_id`, `group_id`, `character_id`) are opaque `UUID` values validated over PQ mTLS gRPC (`libs/proto`) or reconciled via NATS JetStream events.
 3. **Single-Writer Principle per Schema:** Exactly one microservice mutates each schema (for example, only `character-registry` writes `character_registry.*`; `sheet-aggregator` and `attr-*` hold **zero** PostgreSQL credentials; `frontend-*` pods hold **zero** PostgreSQL credentials and have zero network route to `snet-postgresql`).
 4. **Least-Privilege Migrator vs. App Roles (`ADR-0017`):** Runtime serving pods connect as `<schema>_app` (DML only; `REVOKE UPDATE, DELETE` on append-only ledgers). Schema migrations execute strictly in ephemeral `<service> migrate` Jobs connecting as `<schema>_migrator` (DDL only).
 5. **Independent Service Semantic Versioning:** Every microservice owns its own `services/<service-name>/VERSION` file and release tag `<service-name>/v<MAJOR.MINOR.PATCH>`. Services must remain wire-compatible across staggered releases via `buf breaking` (`ADR-0005`).
@@ -285,8 +286,8 @@ services/<service-name>/
 
 1. Create `services/<service-name>/` following the layout above (`go mod init github.com/ladrost/princesspink/services/<service-name>`).
 2. Add `VERSION` (`0.1.0`), `README.md` (`ADR-0014`), `CHANGELOG.md` (Keep a Changelog), and Linux-only `Dockerfile` (`ADR-0023`).
-3. Register the module in the workspace: `make work-use && make work-sync`.
-4. Confirm discovery automatically: `make versions` lists `<service-name> 0.1.0`, and `make check SERVICE=<service-name>` passes cleanly.
+3. Optionally register the module in your local gitignored `go.work` (`make work-use && make work-sync`) and confirm standalone resolution with `GOWORK=off make check SERVICE=<service-name>`.
+4. Confirm discovery automatically: `make versions` lists `<service-name> 0.1.0`, and `GOWORK=off make check SERVICE=<service-name>` passes cleanly.
 
 ### 3.4 Canonical Entry Point (`main.go`) & Eco Modus Graceful Lifecycle (`SIGTERM`)
 
@@ -678,8 +679,8 @@ Every third-party Go dependency increases compile time, binary size, and CVE exp
    - Edge HTTP/HTMX: `github.com/gin-gonic/gin`
    - WebSockets: `github.com/coder/websocket` (pure-Go, `context.Context`-native, `CGO_ENABLED=0`)
    - Internal RPC & Protobuf: `google.golang.org/grpc`, `google.golang.org/protobuf`
-   - PostgreSQL 18+: `github.com/jackc/pgx/v5`
-   - SQLite (pure-Go): `modernc.org/sqlite` (preserves `CGO_ENABLED=0`)
+   - PostgreSQL 19+: `github.com/jackc/pgx/v5`
+   - SQLite (pure-Go): `modernc.org/sqlite` (preserves `CGO_ENABLED=0`, paired with `libs/crypto/sqlitevfs`)
    - Messaging: `github.com/nats-io/nats.go`
    - Observability: `go.opentelemetry.io/otel` (`otelgin`, `otelgrpc`, Prometheus exporter)
    - Cryptography & Sync: `golang.org/x/crypto/argon2`, `golang.org/x/sync/errgroup`, `golang.org/x/sync/semaphore`
@@ -689,7 +690,7 @@ Every third-party Go dependency increases compile time, binary size, and CVE exp
    - Confirm license compatibility with PrincessPink's **BSD-3-Clause** [`LICENSE`](../LICENSE) (reject GPL/AGPL/non-OSI licenses).
    - Confirm pure-Go **`CGO_ENABLED=0`** Linux compatibility (`ADR-0011`, `ADR-0023`).
    - Verify active maintenance and zero reachable vulnerabilities via `make vuln` (`govulncheck ./...`).
-   - Run `make tidy && make deps && make work-sync`.
+   - Run `make tidy && make deps` (plus `make work-sync` if using an optional local `go.work`).
 
 ---
 
@@ -786,7 +787,7 @@ func ExamplePool_HasDesire() {
 ```
 - **Per-Module & Per-Service `README.md`:** Every `libs/<module>/` and `services/<service>/` must include a concise `README.md` covering:
   1. Bounded responsibility and links to [`docs/Concept.md`](Concept.md) and governing ADRs.
-  2. Owned PostgreSQL 18+ schema/tables or SQLite reference/gamete artifacts.
+  2. Owned PostgreSQL 19+ schema/tables (with `ADR-0024` Tier 0–3 encryption annotations) or encrypted SQLite reference/gamete artifacts.
   3. Exposed gRPC/Protobuf, HTTP, WebSocket (explicitly stating `USER_FACING` paired routes vs. `INTERNAL_DATA_TRANSFER` direct ownership per `ADR-0022`), and NATS JetStream subjects.
   4. Operational `libs/config` environment variables & `*_FILE` secret paths.
   5. Local commands (`make check SERVICE=<name>`, `make doc SERVICE=<name>`, `make test-integration SERVICE=<name>`).
@@ -808,15 +809,16 @@ func ExamplePool_HasDesire() {
 
 ## 6. Mandatory Shared Platform Libraries (`libs/*`)
 
-Every microservice must use PrincessPink's five shared libraries under `libs/` rather than introducing competing third-party frameworks.
+Every microservice must use PrincessPink's six shared libraries under `libs/` rather than introducing competing third-party frameworks.
 
 | Shared Module | Governing ADR | Replaces / Forbids | Mandatory Responsibility |
 | :--- | :--- | :--- | :--- |
 | **`libs/logging`** | [`ADR-0003`](architecture/ADR-0003-shared-logging-library.md) | Zap, Zerolog, `fmt.Println`, global `slog.*` | Stdlib `log/slog` JSON stdout logger, `ContextHandler`, PII/secret `ReplaceAttr`, `NewTestLogger(t)`, Gin/gRPC/NATS hooks. |
 | **`libs/telemetry`** | [`ADR-0004`](architecture/ADR-0004-shared-opentelemetry-observability.md) | Ad-hoc Jaeger/Prom setup, `WithInsecure()` in cloud | OTel `Init`/`Shutdown`, W3C Trace Context + `NATSHeaderCarrier`, Prometheus `/metrics`, `/healthz`, `/readyz`. |
-| **`libs/proto`** | [`ADR-0005`](architecture/ADR-0005-shared-grpc-protobuf-contracts.md) | Raw `protoc` scripts, `insecure.NewCredentials()` in cloud | `buf`-governed `.proto` schemas, committed `gen/go/`, `grpcutil` mTLS factories, interceptors & `grpc.health.v1`. |
-| **`libs/config`** | [`ADR-0006`](architecture/ADR-0006-shared-configuration-library.md) | Viper, scattered `os.Getenv`, implicit `.env`, magic bio constants | Typed `config.Load[T](ctx)`, `*_FILE` secret indirection, `config.Secret` redaction, cloud TLS fail-fast. |
+| **`libs/proto`** | [`ADR-0005`](architecture/ADR-0005-shared-grpc-protobuf-contracts.md) | Raw `protoc` scripts, `insecure.NewCredentials()` in cloud | `buf`-governed `.proto` schemas, committed `gen/go/`, `grpcutil` PQ mTLS factories, interceptors & `grpc.health.v1`. |
+| **`libs/config`** | [`ADR-0006`](architecture/ADR-0006-shared-configuration-library.md) | Viper, scattered `os.Getenv`, implicit `.env`, magic bio constants | Typed `config.Load[T](ctx)`, `*_FILE` secret/KEK indirection, `config.Secret` redaction, PQ Hybrid TLS 1.3 & PG 19+ fail-fast. |
 | **`libs/uuid`** | [`ADR-0007`](architecture/ADR-0007-shared-uuid-utilities.md) | Direct `google/uuid` imports, UUIDv4 for entities, UUID as secrets | RFC 9562 UUIDv7 `NewV7`/`ParseNonNil`, typed IDs, safe canonical SQLite artifact filename builders. |
+| **`libs/crypto`** *(Wave 1B `P1-20`)* | [`ADR-0024`](architecture/ADR-0024-quantum-safe-cryptography-encryption-at-rest-and-column-field-encryption.md) | Hand-rolled AES/HMAC, CGo SQLCipher, classical-only KEK/JWT wrappers | `ppenc1` AEAD (`AES-256-GCM`/`XChaCha20-Poly1305`) with row/column/path AAD, `HKDF-SHA-384`, `HMAC-SHA-384` blind indexes, `_ppenc` JSONB fields, `hpke.MLKEM1024P384()` DEK wrap, FIPS 204 `ML-DSA-65`/`87`, `ppenc-stream1` Blob AEAD, pure-Go `sqlitevfs`. |
 
 ### 6.1 Structured Non-PII Logging (`libs/logging`, `ADR-0003`)
 
@@ -863,32 +865,43 @@ make proto-gen-check # Verifies zero uncommitted diffs under libs/proto/gen/go/
 
 ### 6.5 RFC 9562 UUIDv7 & Safe SQLite Filenames (`libs/uuid`, `ADR-0007`)
 
-- Generate all entity, event, outbox, and correlation IDs as time-ordered **RFC 9562 UUIDv7** via `libs/uuid` (`NewV7()`), matching PostgreSQL 18+ native `uuidv7()`. Do not import `github.com/google/uuid` directly or generate UUIDv4 for domain entities.
+- Generate all entity, event, outbox, and correlation IDs as time-ordered **RFC 9562 UUIDv7** via `libs/uuid` (`NewV7()`), matching PostgreSQL 19+ native `uuidv7()`. Do not import `github.com/google/uuid` directly or generate UUIDv4 for domain entities.
 - Validate all incoming IDs at HTTP/gRPC/NATS boundaries with `uuid.ParseNonNil(...)`, rejecting nil (`00000000-0000-0000-0000-000000000000`) and malformed UUIDs with `400 Bad Request` / `codes.InvalidArgument`.
-- **SQLite Path-Traversal Prevention:** Construct per-female and per-ejaculation SQLite artifact filenames **strictly** through `libs/uuid` canonical lowercase helpers (`egg_reserve_<uuid>.sqlite`, `ejaculation_<uuid>.sqlite`), never concatenating untrusted raw strings into filesystem or Azure Blob paths.
-- **Cryptographic Secret Boundary:** Because UUIDv7 embeds a millisecond timestamp, **never** use UUIDs for session IDs, refresh tokens, CSRF tokens, password-reset codes, email-verification tokens, or invite secrets. Generate security tokens strictly with `crypto/rand` (≥ 256 bits) and store only their SHA-256 hashes in PostgreSQL.
+- **SQLite Path-Traversal Prevention:** Construct per-female and per-ejaculation SQLite artifact filenames **strictly** through `libs/uuid` canonical lowercase helpers (`egg_reserve_<uuid>.sqlite.enc`, `ejaculation_<uuid>.sqlite.enc`), never concatenating untrusted raw strings into filesystem or Azure Blob paths.
+- **Cryptographic Secret Boundary:** Because UUIDv7 embeds a millisecond timestamp, **never** use UUIDs for session IDs, refresh tokens, CSRF tokens, password-reset codes, email-verification tokens, or invite secrets. Generate security tokens strictly with `crypto/rand` (≥ 256 bits) and store only their **SHA-384** hashes in PostgreSQL ([`ADR-0024`](architecture/ADR-0024-quantum-safe-cryptography-encryption-at-rest-and-column-field-encryption.md)).
+
+### 6.6 Quantum-Safe Cryptography, Encryption at Rest & Column/Field AEAD (`libs/crypto`, `ADR-0024`)
+
+Every stateful microservice storing PII, credentials, private messages, character names, genomes, hereditary cancer risks, PRNG seeds, rationales, audit states, outbox payloads, or SQLite gamete artifacts **must** use **`libs/crypto`** (pure Go 1.27.4, `CGO_ENABLED=0`, landing in Phase 1 `P1-20`):
+
+- **Per-Schema Isolated KEK & DEK Ring:** Load strictly the owning schema's Root KEK via `EncryptionConfig` (`<SCHEMA>_KEK_FILE`) and unwrap DEKs from `<schema>.encryption_keys` (`hpke.MLKEM1024P384() + HKDF-SHA-384 + AES-256-GCM`). Never share KEKs across bounded contexts.
+- **Mandatory Row/Column/Path AAD:** Every `Seal` / `Open` call must pass canonical structured AAD (`<schema>.<table>.<column>|<pk_uuid>|<key_version>`, plus `<json_pointer_path>` for Tier 3 `{"_ppenc": "..."}` JSONB fields) so transplanting ciphertexts across rows or columns fails AEAD authentication immediately.
+- **Blind Indexing (`HMAC-SHA-384`):** For encrypted columns requiring `UNIQUE` or exact-match queries (`users.email_bidx`, `gm_campaign_presets.name_bidx`), normalize canonically, compute `libs/crypto.BlindIndex` with an independent HKDF-derived blind-index subkey, and never log or pass plaintext in unparameterized SQL.
+- **Post-Quantum Signatures & Transport:** Sign access JWTs and read-only scientific SQLite manifests with Go 1.27.4 native **`crypto/mldsa` (`ML-DSA-65`)** and rely on `libs/config` (`TLS_PQ_REQUIRED=true`) for mandatory **Post-Quantum Hybrid TLS 1.3** (`SecP384r1MLKEM1024`, `X25519MLKEM768`, `SecP256r1MLKEM768`, `MLKEM1024`) across all cloud hops.
 
 ---
 
 ## 7. Persistence, Events & Scientific Simulation Engineering
 
-### 7.1 PostgreSQL 18+ Engineering (`pgx/v5`, ≥3NF Acyclic Schemas, `RETURNING OLD, NEW`)
+### 7.1 PostgreSQL 19+ Engineering (`pgx/v5`, ≥3NF Acyclic Schemas, `RETURNING OLD, NEW`, `REPACK`)
 
-PrincessPink mandates **PostgreSQL 18+** ([`ADR-0001`](architecture/ADR-0001-minimum-postgresql-version.md)) accessed exclusively via **`pgx/v5`** with parameterized queries (zero SQL string concatenation):
+PrincessPink mandates **PostgreSQL 19+** ([`ADR-0001`](architecture/ADR-0001-minimum-postgresql-version.md)) accessed exclusively via **`pgx/v5`** with parameterized queries (zero SQL string concatenation):
 
-1. **Authoritative Schema Reference:** Implement migrations strictly matching the ≥3NF, **zero-cycle** DDL in [`docs/domain/data-models.md`](domain/data-models.md) (zero mutual FK cycles and zero self-referential FK loops—e.g., `website.page_publications` breaks `pages ⇄ page_revisions`, and `character_registry.character_parents` avoids a `characters` self-FK).
-2. **Leverage PostgreSQL 18 Native Features:**
-   - Use native `DEFAULT uuidv7()` on primary keys (no third-party UUID extensions needed).
-   - Use **`RETURNING OLD, NEW`** inside `UPDATE` statements for single-round-trip atomic audit capture (`user_admin.audit_logs`), race-free `NPC_OWNERSHIP_CLAIM` (`UPDATE ... WHERE owner_user_id IS NULL RETURNING OLD, NEW`), and atomic `CHARACTER_TRANSFER` acceptance/reversal.
-   - Use bounded **`WITH RECURSIVE ... CYCLE`** queries (`max_depth = 10`, `max_nodes = 250`) for pedigree-collapse-safe lineage DAG traversal (`LineageService`).
-   - **Never enable `io_uring`:** Azure Database for PostgreSQL Flexible Server uses `io_method = worker`; pre-flight setup checks fail fast if `io_uring` is enabled.
+1. **Authoritative Schema & Encryption Reference:** Implement migrations strictly matching the ≥3NF, **zero-cycle**, Tier 0–3 column-/field-encrypted DDL in [`docs/domain/data-models.md`](domain/data-models.md) (including Level-0 `<schema>.encryption_keys` DEK rings, zero mutual FK cycles, and zero self-referential FK loops).
+2. **Leverage PostgreSQL 19 Native Features:**
+   - Use native `DEFAULT uuidv7()` on primary keys and `data_checksums = on`.
+   - Use **`RETURNING OLD, NEW`** inside `UPDATE` statements for single-round-trip atomic encrypted audit capture (`user_admin.audit_logs`), race-free `NPC_OWNERSHIP_CLAIM`, and atomic `CHARACTER_TRANSFER` acceptance/reversal.
+   - Use **`ON CONFLICT DO SELECT`** for atomic single-round-trip get-or-create upserts (e.g., DM channels, daily XP cap buckets, idempotent bootstrap seeds).
+   - Use lock-free **`REPACK (CONCURRENTLY)`** after online column re-encryption rotations and for bloat reclamation on append-heavy tables.
+   - Use bounded **`WITH RECURSIVE ... CYCLE`** (optionally paired with PostgreSQL 19 **SQL/PGQ**, `max_depth = 10`, `max_nodes = 250`) for pedigree-collapse-safe lineage DAG traversal (`LineageService`).
+   - **AIO Guardrail:** Use PostgreSQL 19 auto-scaling `io_method = worker` (`io_min_workers`/`io_max_workers`); **never** supply removed PG 18 `io_workers` or forbidden `io_uring` on Azure Database for PostgreSQL Flexible Server.
 3. **Locking & Concurrency Safety:**
    - Prevent deadlocks on multi-character operations (`ValidateSimulationPairAndTimelines` for 2-character simulation pairs) by locking character rows via `SELECT ... FOR UPDATE` in **canonical ascending UUID order** (`min(id1, id2)` then `max(id1, id2)`).
    - Respect PostgreSQL `EXCLUDE USING gist` temporal non-overlap constraints on `character_registry.pregnancies` and partial unique indexes (`UNIQUE (character_id) WHERE status = 'PENDING'` on `character_transfers`, single active `LIVE_PRIMARY` Group per character).
 4. **Migration Discipline:**
    - Embed numbered, idempotent SQL migrations inside `services/<svc>/internal/repository/migrations/` via `//go:embed`.
    - Execute migrations exclusively through `<service> migrate` Jobs using `<schema>_migrator` credentials—never inside `serve` startup.
-   - Include `COMMENT ON TABLE` / `COMMENT ON COLUMN` and explicit `REVOKE UPDATE, DELETE` on append-only ledgers (`user_admin.audit_logs`, `character_registry.character_attribute_history`, `gamification.xp_ledger`, `stats.export_audits`, `chat.moderation_logs`).
+   - Include `COMMENT ON TABLE` / `COMMENT ON COLUMN` (recording `ADR-0024` Tier 0–3 encryption classification) and explicit `REVOKE UPDATE, DELETE` on append-only ledgers (`user_admin.audit_logs`, `character_registry.character_attribute_history`, `gamification.xp_ledger`, `stats.export_audits`, `chat.moderation_logs`) plus `REVOKE DELETE` on `<schema>.encryption_keys`.
 
 ### 7.2 Transactional Outbox & Idempotent NATS JetStream Consumers
 
@@ -897,14 +910,14 @@ Never call NATS `Publish` inside a business handler after `tx.Commit()` without 
 ```mermaid
 sequenceDiagram
     participant Svc as Stateful Service (e.g., user-admin)
-    participant PG as PostgreSQL 18+ (<schema>.*)
+    participant PG as PostgreSQL 19+ (<schema>.*)
     participant Relay as Outbox Relay Goroutine
-    participant NATS as NATS JetStream (TLS 1.3 / mTLS)
+    participant NATS as NATS JetStream (PQ TLS 1.3 / mTLS)
     participant Cons as Idempotent Consumer (e.g., stats-ingestor)
 
     Svc->>PG: BEGIN TX
-    Svc->>PG: Domain DML (RETURNING OLD, NEW -> audit_logs)
-    Svc->>PG: INSERT INTO <schema>.outbox_events (id=uuidv7(), payload=EventEnvelope)
+    Svc->>PG: Domain DML (RETURNING OLD, NEW -> encrypted audit_logs)
+    Svc->>PG: INSERT INTO <schema>.outbox_events (id=uuidv7(), payload_enc=ppenc1(EventEnvelope))
     Svc->>PG: COMMIT TX (atomic!)
     Relay->>PG: Poll unpublished outbox_events (FOR UPDATE SKIP LOCKED)
     Relay->>NATS: Publish Protobuf EventEnvelope + W3C traceparent + Nats-Msg-Id=event_id
@@ -918,16 +931,16 @@ sequenceDiagram
 - Set `Nats-Msg-Id` to `event_id` for JetStream deduplication AND enforce consumer-side DB idempotency (`ON CONFLICT (event_id) DO NOTHING`) because delivery is **at-least-once**.
 - Pre-register durable pull consumers (`DeliverAll`, `AckExplicit`, stream `MaxAge >= 14 days`) during Stage 6 Setup so Eco Modus sleeping tiers (`statistics`, `gameplay-sheets`, `simulation`) resume with zero lost facts ([`ADR-0018`](architecture/ADR-0018-eco-modus-on-demand-microservice-activation.md)).
 
-### 7.3 Pure-Go SQLite (`modernc.org/sqlite`): Reference Curves & Gamete Artifacts
+### 7.3 Pure-Go SQLite (`modernc.org/sqlite`): Encrypted Reference Curves & Gamete Artifacts
 
-Use pure-Go **`modernc.org/sqlite`** exclusively to preserve `CGO_ENABLED=0` static Linux builds across all four SQLite persistence patterns ([`docs/domain/data-models.md` §6](domain/data-models.md#6-local--artifact-sqlite-data-models-simulation--reference-context)):
+Use pure-Go **`modernc.org/sqlite`** paired with **`libs/crypto/sqlitevfs`** & **`ppenc-stream1`** ([`ADR-0024`](architecture/ADR-0024-quantum-safe-cryptography-encryption-at-rest-and-column-field-encryption.md)) exclusively to preserve `CGO_ENABLED=0` static Linux builds across all four SQLite persistence patterns ([`docs/domain/data-models.md` §6](domain/data-models.md#6-local--artifact-sqlite-data-models-simulation--reference-context)):
 
-| SQLite Pattern | Open Flags / Concurrency Mode | Mandatory Engineering Rules |
+| SQLite Pattern | Open Flags / Encryption & Concurrency Mode | Mandatory Engineering Rules |
 | :--- | :--- | :--- |
-| **Read-Only Scientific Reference DBs** (`desire_reference_curves.sqlite`, `mammary_reference_curves.sqlite`, `genetics_reference.sqlite`, etc.) | `?mode=ro&immutable=1` | Verify `dataset_metadata.content_sha256` against the signed manifest at startup; unlimited horizontal `Deployment` scaling; **zero hardcoded biological constants in Go code**. |
-| **Per-Female Egg-Reserve DB** (`egg_reserve_<character_uuid>.sqlite`) | Per-UUID Blob lease + WAL + `PRAGMA busy_timeout=5000` | Validate filename strictly via `libs/uuid`; retain/archive permanently in Azure Blob `egg-reserves` (never auto-delete on menopause/death so `REPLAY_IMMUTABLE` females can hydrate oocytes); flush `PRAGMA wal_checkpoint(TRUNCATE)` + upload + release lease on `SIGTERM`. |
-| **Per-Ejaculation Sperm-Cohort DB** (`ejaculation_<event_uuid>.sqlite`) | Single-transaction batch on tmpfs → sealed `?mode=ro&immutable=1` | Validate filename via `libs/uuid`; build once in a single transaction inside `sim-ejaculation`, seal read-only, upload to Blob `ejaculation-cohorts` for `sim-sperm-race` / `sim-gamete-surface` / `sim-conception`. |
-| **Optional Ephemeral Calculation Cache** | Single-writer `StatefulSet` PVC + WAL | Must remain 100% rebuildable; canonical biological outcomes always persist to PostgreSQL (`character_registry.*`). |
+| **Read-Only Scientific Reference DBs** (`desire_reference_curves.sqlite`, `mammary_reference_curves.sqlite`, `genetics_reference.sqlite`, etc.) | `?mode=ro&immutable=1` + `ML-DSA-65` & `SHA-384` manifest verification | Verify `dataset_metadata.{content_sha384,signature_mldsa65}` against trusted build key at startup; unlimited horizontal `Deployment` scaling; **zero hardcoded biological constants in Go code**. |
+| **Per-Female Egg-Reserve DB** (`egg_reserve_<character_uuid>.sqlite.enc`) | `libs/crypto/sqlitevfs` (`PRAGMA reserve_bytes=28`) + per-UUID Blob lease + `ppenc-stream1` | Validate filename strictly via `libs/uuid`; wrap unique per-female 256-bit DEK via `hpke.MLKEM1024P384()` in `artifact_dek_wrapped`; encrypt `haploid_dna_enc`/`surface_profile_enc`/`prng_seed_enc`; retain permanently in CMK Azure Blob `egg-reserves`; flush `PRAGMA wal_checkpoint(TRUNCATE)` + stream-seal + release lease on `SIGTERM`. |
+| **Per-Ejaculation Sperm-Cohort DB** (`ejaculation_<event_uuid>.sqlite.enc`) | RAM `tmpfs` (`emptyDir: Memory`) / `sqlitevfs` → sealed `ppenc-stream1` | Validate filename via `libs/uuid`; unique per-event ML-KEM-1024-wrapped DEK enabling **instant crypto-shredding** upon TTL expiry; encrypt `haploid_dna_enc`/`surface_profile_enc`/`prng_seed_enc`; upload to CMK Blob `ejaculation-cohorts`. |
+| **Optional Ephemeral Calculation Cache** | Single-writer CMK `StatefulSet` PVC + `libs/crypto/sqlitevfs` + WAL | Zero plaintext disk/WAL pages; column-level `*_enc` on cached biological data; must remain 100% rebuildable from PostgreSQL 19+ (`character_registry.*`). |
 
 ### 7.4 Deterministic Stochasticity (`math/rand/v2`) & Scientific Traceability
 
@@ -1006,7 +1019,7 @@ Per [`ADR-0013`](architecture/ADR-0013-static-website-service-and-public-results
 
 Enforce authorization **twice**—at `frontend-gateway` (coarse route + role + revocation cache) **and** synchronously in backend services via `user-admin.AuthorizationService` (`ADR-0010`):
 
-- **Cryptography:** Hash passwords with `golang.org/x/crypto/argon2` (Argon2id: ≥ 64 MiB memory, time 3, parallelism ≥ 2, 16-byte `crypto/rand` salt, 32-byte key), guarded by a bounded concurrency semaphore and constant-time dummy hashing on unknown emails to prevent timing/enumeration leaks. Issue short-lived (`10–15 min`) non-PII **Ed25519 (`EdDSA`)** access JWTs paired with rotating `HttpOnly; Secure; SameSite=Strict` refresh cookies with reuse detection.
+- **Cryptography ([`ADR-0024`](architecture/ADR-0024-quantum-safe-cryptography-encryption-at-rest-and-column-field-encryption.md)):** Hash passwords with `golang.org/x/crypto/argon2` (Argon2id: ≥ 64 MiB memory, time 3, parallelism ≥ 2, 16-byte `crypto/rand` salt, 32-byte key) wrapped in `libs/crypto` `ppenc1` AEAD (`password_hash_enc`), guarded by a bounded concurrency semaphore and constant-time dummy hashing on unknown `email_bidx` lookups. Issue short-lived (`10–15 min`) non-PII **FIPS 204 `ML-DSA-65`** (+ transitional `Ed25519` JWKS) access JWTs paired with rotating `HttpOnly; Secure; SameSite=Strict` refresh cookies stored as **SHA-384** digests with reuse detection (configure edge header buffers `>= 16 KiB` for `ML-DSA-65` JWTs).
 - **4-Role Governance Invariants:**
   - Public SignUp (`/auth/sign-up`) accepts strictly typed `RegistrationRole` (`PLAYER` | `SCIENTIST` only). Never permit registering `GAME_MASTER` or `SYSTEM_ADMIN`.
   - `PLAYER` → `GAME_MASTER` occurs strictly via peer `GM_PROMOTION_REQUEST` (`requester != target_gm`), except the very first GM nominated by MFA-verified `SYSTEM_ADMIN` when `active_gm_count == 0`.
@@ -1024,10 +1037,10 @@ Before implementing **any** WebSocket endpoint, classify it explicitly under [`A
 | **Network & Auth** | Behind default-deny login wall (`zero public WebSockets on the 6 public pages`), `HttpOnly; Secure; SameSite=Strict` cookie auth (**never `?token=` in URL**), exact `Origin` allow-list (anti-CSWSH), immediate revocation close (`1008`/`4401`). | Strictly private VNet subnets (`snet-*`) via NSG + default-deny `NetworkPolicy`; zero route from `snet-ingress` or `frontend-gateway`; mandatory **mTLS `wss://` (TLS 1.3)** + SPIFFE peer SAN check (`libs/config` fails fast on `ws://` in cloud). |
 | **Pure-Go Library & Resilience** | Pure-Go `github.com/coder/websocket` (`CGO_ENABLED=0`), `SetReadLimit`, bounded queues, ping/pong keepalives, content-policy & `REALISTIC_FOG` filtering, same-origin `/eco/status` HTTP preflight before `new WebSocket(...)` + `1001` reconnect UX, low-cardinality metrics (`ws_class="user_facing"`). | Pure-Go `github.com/coder/websocket` (`CGO_ENABLED=0`), explicit `context.Context` deadlines, `SetReadLimit`, bounded buffers/backpressure, ping/pong, jittered backoff reconnect, UUIDv7 idempotency, `CloseGoingAway (1001)` on `SIGTERM`, metrics (`ws_class="internal_data_transfer"`). |
 
-### 8.4 Private Subnets, End-to-End Cloud Encryption & Private SysAdmin Rules
+### 8.4 Private Subnets, Quantum-Safe Cloud Encryption & Private SysAdmin Rules
 
-- **1:1 Namespace-to-Private-Subnet Isolation (`ADR-0012`):** Every backend service and PostgreSQL 18+ runs in a private, non-public Azure VNet subnet (`14` subnets total; same namespace = same subnet; different namespaces = different subnets). Never expose backend services or `/metrics` on public load balancers.
-- **Zero Plaintext Cloud Hops:** In `dev`, `staging`, and `prod`, every hop—Azure Front Door → `snet-ingress` → `snet-frontend`, intra- and cross-subnet gRPC, NATS JetStream, PostgreSQL (`sslmode=verify-full`), OTLP/Prometheus, and Azure Private Endpoints—must use TLS 1.3 / mTLS.
+- **1:1 Namespace-to-Private-Subnet Isolation (`ADR-0012`):** Every backend service and PostgreSQL 19+ runs in a private, non-public Azure VNet subnet (`14` subnets total; same namespace = same subnet; different namespaces = different subnets). Never expose backend services or `/metrics` on public load balancers.
+- **Zero Plaintext Cloud Hops & Post-Quantum Hybrid TLS 1.3 (`ADR-0012`, `ADR-0024`):** In `dev`, `staging`, and `prod`, every hop—Azure Front Door → `snet-ingress` → `snet-frontend`, intra- and cross-subnet gRPC, NATS JetStream, PostgreSQL 19+ (`sslmode=verify-full`), OTLP/Prometheus, and Azure Private Endpoints—must use **Post-Quantum Hybrid TLS 1.3 / mTLS** (`SecP384r1MLKEM1024`, `X25519MLKEM768`, `ML-DSA-65`/`87` PKI, `TLS_PQ_REQUIRED=true` fail-fast in `libs/config`), paired with CMK Double Encryption at Rest and `libs/crypto` column-/field-level AEAD across every schema and SQLite store.
 - **Private Technical System Administration (`ADR-0016`):** Any operational action added to `sysadmin-service` (`snet-sysadmin`, Private ILB only) must be a compile-time `PredefinedActionId` in `ActionRegistry`, prefer pure-Go `azure-sdk-for-go` / `client-go` / mTLS gRPC, use the dedicated RG-scoped Azure identity (`id-princesspink-sysadmin-<env>`), require fresh `<= 5 min` MFA step-up on `HIGH_IMPACT_PROTECTED` actions, and **never** invoke `/bin/sh` (ephemeral `sysadmin-azcli-runner` Jobs execute `/usr/bin/az` solely through `exec.CommandContext` with fixed `[]string` argv).
 
 ---
@@ -1043,7 +1056,7 @@ All test and benchmark suites execute **strictly as Linux binaries** (`require-l
 | **1. Unit & Example Tests** | *(none)* | `make test`, `make test-race`, `make test-cover` | Fast, deterministic, race-checked (`-race -count=1`) tests for `domain/`, `service/`, `transport/`, RBAC, validation, negative edge cases, and runnable `Example*` doc tests (`libs/`). |
 | **2. Deterministic Simulation Tests** | `//go:build simulation` | `make test-sim` | Fixed-seed (`math/rand/v2`) population cohort tests verifying Mendelian ABO/RhD & ~50/50 sex ratios, gamete surface-fit selection, fertility bounds, `0 DP` / refractory locks, mastalgia/breast-cancer hazards, prenatal-loss curves, `FEMALE_ORGASM` (`VAGINAL` vs. `CLITORAL`), `REPLAY_IMMUTABLE` consistency, and `k >= 10` disclosure control. |
 | **3. Contract Tests** | *(buf / YAML)* | `make proto-lint`, `make proto-breaking`, `make proto-gen-check` | Verifies `.proto` `STANDARD` + `COMMENTS` hygiene, wire/source backward compatibility against `main`, clean committed `libs/proto/gen/go/`, and valid OpenAPI 3.1.0 specs. |
-| **4. Integration Tests** | `//go:build integration` | `make test-integration` | Containerized Testcontainers suites using **`postgres:18-alpine`** and **NATS JetStream** verifying SQL migrations, `uuidv7()`, `RETURNING OLD, NEW`, transactional outbox, double-run setup idempotency (`ADR-0017`), RBAC/cross-owner isolation, and SQLite WAL flush. |
+| **4. Integration Tests** | `//go:build integration` | `make test-integration` | Containerized Testcontainers suites using **`postgres:19-alpine`** and **NATS JetStream** verifying SQL migrations, `uuidv7()`, `RETURNING OLD, NEW`, `ON CONFLICT DO SELECT`, zero-plaintext column/field AEAD (`ADR-0024`), transactional outbox, double-run setup idempotency (`ADR-0017`), RBAC/cross-owner isolation, and encrypted `sqlitevfs` WAL flush. |
 | **5. Fuzzing & Benchmarks** | *(std `Fuzz*` / `Benchmark*`)* | `go test -fuzz=...`, `make bench` | Fuzz parsers (UUIDv7, `dd/MM/YYYY` `SimDate`, Markdown sanitizer, WebSocket frames); benchmark allocation-heavy gamete loops and `sheet-aggregator` fan-out (`-benchmem`). |
 
 **Test Integrity Law:** Never skip, delete, comment out, or weaken assertions on a failing test, and never introduce fake stubs to mask broken behavior. Fix the root cause.
@@ -1158,7 +1171,7 @@ Qodana (`jetbrains/qodana-go`, `qodana.recommended`, `failThreshold: 0`) runs au
 
 Go's built-in diagnostic tools eliminate guesswork during performance tuning and bug investigation:
 
-1. **Interactive Debugging (`Delve` / GoLand):** Run your target microservice directly on Linux against Docker Compose PostgreSQL 18+ and NATS with GoLand's debugger or `dlv debug ./cmd/<svc> -- serve`.
+1. **Interactive Debugging (`Delve` / GoLand):** Run your target microservice directly on Linux against Docker Compose PostgreSQL 19+ and disk-encrypted NATS with GoLand's debugger or `dlv debug ./cmd/<svc> -- serve`.
 2. **CPU, Heap, Goroutine & Mutex Profiling (`pprof`):**
    - Benchmark-driven profiling (preferred during development):
      ```bash
@@ -1204,7 +1217,7 @@ AI coding tools (such as JetBrains Junie or GitHub Copilot) are welcome open-sou
 
 GitHub Actions workflows under `.github/workflows/` ([`ADR-0009`](architecture/ADR-0009-github-actions-ci-cd.md), [`ADR-0023`](architecture/ADR-0023-linux-binaries-only-for-dev-test-and-prod.md)) run **strictly on Linux (`ubuntu-latest`)** and invoke the exact same root `Makefile` targets you run locally:
 
-- **`ci.yml` (PR & `main` — *Active on `main` via `P1-07`/`#108` & `P1-08`/`#17`, alongside Go `.github/dependabot.yml`*):** Change-aware module matrix (`MODULE=<path>` / `SERVICE=<svc>` for isolated edits; full-workspace fan-out whenever `libs/**`, `go.work`, `Makefile`, `.golangci.yml`, `qodana.yaml`, or workflows change), running `make check`, `make doc`, JetBrains Qodana (`qodana.yaml`, `failThreshold: 0`), `make test-sim`, `make test-integration` (`postgres:18-alpine` + NATS), and `make proto-lint` / `make proto-breaking` / `make proto-gen-check`.
+- **`ci.yml` (PR & `main` — *Active on `main` via `P1-07`/`#108`, `P1-08`/`#17`, & `P1-81`/`#128`, alongside Go `.github/dependabot.yml`*):** Runs with explicit `GO_VERSION: '1.27.4'` and `GOWORK: off` (zero reliance on gitignored `go.work`); change-aware module matrix (`MODULE=<path>` / `SERVICE=<svc>` for isolated edits; full-workspace fan-out whenever `libs/**`, `Makefile`, `.golangci.yml`, `qodana.yaml`, or workflows change), running `make check`, `make doc`, JetBrains Qodana (`qodana.yaml` with `bootstrap: make deps`, `failThreshold: 0`), `make test-sim`, `make test-integration` (`postgres:19-alpine` + NATS), and `make proto-lint` / `make proto-breaking` / `make proto-gen-check`.
 - **`security.yml` (Weekly & On-Demand — *Planned in `P1-18`/`#117`*):** Full-workspace `govulncheck`, CodeQL for Go, and Trivy re-scans of active Linux ACR images.
 - **`release-service.yml` (Scoped Git Tag `<service>/v<MAJOR.MINOR.PATCH>` — *Planned in `P1-18`/`#117`*):**
   - Each microservice maintains its own SemVer in `services/<service>/VERSION` and release notes in `services/<service>/CHANGELOG.md`.
@@ -1221,8 +1234,8 @@ GitHub Actions workflows under `.github/workflows/` ([`ADR-0009`](architecture/A
 Before marking any pull request ready for review, verify every applicable item:
 
 - [ ] **Content & Safety Policy:** Strictly zero violence, zero gore, zero nudity, zero explicit prose, head-and-shoulders-only portraits (zero breast attributes in `portrait-renderer`), and child-safety `PRE_PUBERTAL` locks intact.
-- [ ] **Go 1.27+ & Linux-Only Binaries (`ADR-0011`, `ADR-0023`):** Pure-Go `CGO_ENABLED=0` targeting `GOOS=linux` (`linux/amd64`, `linux/arm64`) only; zero Windows/macOS builds, CI runners, or `*_windows.go`/`*_darwin.go` shims; `go.work` synchronized (`make work-use && make work-sync`).
-- [ ] **Compulsory Documentation (`ADR-0014`):** `SPDX-License-Identifier: BSD-3-Clause` header on every authored Go file, `doc.go` for packages, complete-sentence Go doc comments on all exported symbols, runnable `Example*` tests for `libs/`, updated module/service `README.md` and `CHANGELOG.md`, `COMMENTS`-linted `.proto` / OpenAPI / SQL docs, high-signal "why" comments only, zero commented-out code or untracked `TODO`s.
-- [ ] **Shared Libraries & Bounded Contexts:** Uses `libs/logging`, `libs/telemetry`, `libs/proto`, `libs/config`, and `libs/uuid` exclusively; zero cross-schema FKs/JOINs or cross-service `internal/` imports; zero PII/secrets in logs, JWTs, metrics, or errors; low-cardinality Prometheus labels only.
-- [ ] **Security, Networking, WebSockets & Eco Modus:** Preserves strict 6-page public allow-list and login wall (`ADR-0013`), 4-role RBAC & `SYSTEM_ADMIN` exclusivity (`ADR-0010`), cloud TLS 1.3 / mTLS fail-fast (`ADR-0012`), `ADR-0022` WebSocket classification (`USER_FACING` paired UI vs. `INTERNAL_DATA_TRANSFER` direct asking-service ownership), and fast `/readyz` + clean `SIGTERM` graceful drain (`ADR-0018`).
+- [ ] **Go 1.27.4+ & Linux-Only Binaries (`ADR-0011`, `ADR-0023`):** Pure-Go `CGO_ENABLED=0` targeting `GOOS=linux` (`linux/amd64`, `linux/arm64`) only; zero Windows/macOS builds, CI runners, or `*_windows.go`/`*_darwin.go` shims; standalone `go.mod` passes `GOWORK=off make check` (do not commit gitignored `go.work`).
+- [ ] **Compulsory Documentation (`ADR-0014`):** `SPDX-License-Identifier: BSD-3-Clause` header on every authored Go file, `doc.go` for packages, complete-sentence Go doc comments on all exported symbols, runnable `Example*` tests for `libs/`, updated module/service `README.md` and `CHANGELOG.md`, `COMMENTS`-linted `.proto` / OpenAPI / SQL docs (including `ADR-0024` Tier 0–3 encryption comments), high-signal "why" comments only, zero commented-out code or untracked `TODO`s.
+- [ ] **Shared Libraries, Quantum-Safe Encryption & Bounded Contexts (`ADR-0024`):** Uses `libs/logging`, `libs/telemetry`, `libs/proto`, `libs/config`, `libs/uuid`, and `libs/crypto` exclusively; PostgreSQL 19+ & SQLite column-/field-level AEAD + AAD enforced; zero cross-schema FKs/JOINs or cross-service `internal/` imports; zero PII/secrets in logs, JWTs, metrics, or errors; low-cardinality Prometheus labels only.
+- [ ] **Security, Networking, WebSockets & Eco Modus:** Preserves strict 6-page public allow-list and login wall (`ADR-0013`), 4-role RBAC & `SYSTEM_ADMIN` exclusivity (`ADR-0010`), cloud Post-Quantum Hybrid TLS 1.3 / mTLS fail-fast (`ADR-0012`, `ADR-0024`), `ADR-0022` WebSocket classification (`USER_FACING` paired UI vs. `INTERNAL_DATA_TRANSFER` direct asking-service ownership), and fast `/readyz` + clean `SIGTERM` graceful drain (`ADR-0018`).
 - [ ] **Quality & Verification Gates:** `make check` (or `make check MODULE=<path>` / `make check SERVICE=<name>`) and `make doc` pass on Linux; applicable `make test-sim`, `make test-integration`, `make proto-lint`, `make proto-breaking`, `make proto-gen`, `make proto-gen-check` (committed `libs/proto/gen/go/`), `make qodana`, and `make docker-scan` pass cleanly; zero skipped/weakened tests and zero bare `//nolint`/`//revive:disable`/`//noinspection` directives; no `.local/`, `.env`, `bin/`, or `.coverage/` artifacts committed.
