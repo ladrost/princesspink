@@ -11,6 +11,10 @@
 # Test binary, built with `go test -c`
 *.test
 
+# Go-Workspaces (local development environments)
+go.work
+go.work.sum
+
 # Code coverage profiles and other test artifacts
 *.out
 coverage.html
@@ -20,7 +24,7 @@ coverage.xml
 profile.cov
 
 # Dependency directories (remove the comment below to include it)
-# vendor/
+ vendor/
 
 # env file
 .env
