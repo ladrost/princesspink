@@ -29,8 +29,8 @@ github.com/klauspost/compress v1.20.5 h1:rJj5VjH4xQxbnLphg6eqUcDxRFCw1jpMdDY9qXl
 github.com/klauspost/compress v1.20.5/go.mod h1:LUdAzn7YLVvxLpc7y3V1m40wESHTgc1422pwwBSKYuI=
 github.com/kylelemons/godebug v1.1.0 h1:RPNrshWIDI6G2gRW9EHilWtl7Z6Sb1BR0xunSBf0SNc=
 github.com/kylelemons/godebug v1.1.0/go.mod h1:9/0rRGxNHcop5bhtWyNeEfOS8JIWk580+fNqagV/RAw=
-github.com/ladrost/princesspink/libs/config v0.0.0-20261203111841-b85e4ca0824d h1:pK4T/HYyznr/UN7C3xhLOItSiIwmv8AkwNHlDbyuQls=
-github.com/ladrost/princesspink/libs/config v0.0.0-20261203111841-b85e4ca0824d/go.mod h1:SGU9ektbga9dyC93bMlHsRbuTvIvyTnB+2sJtYOFFcM=
+github.com/ladrost/princesspink/libs/config v0.0.0-20261204160745-90bf2d1fb3a6 h1:lvrPvYdkluQXaadt0HZep1j3Jz9qarRTmG42LZsbNiM=
+github.com/ladrost/princesspink/libs/config v0.0.0-20261204160745-90bf2d1fb3a6/go.mod h1:SGU9ektbga9dyC93bMlHsRbuTvIvyTnB+2sJtYOFFcM=
 github.com/ladrost/princesspink/libs/logging v0.0.0-20261203111841-b85e4ca0824d h1:d+///p2RvIdsd/cRP9xlcluWlffB6bwqc3i1z2PPiGo=
 github.com/ladrost/princesspink/libs/logging v0.0.0-20261203111841-b85e4ca0824d/go.mod h1:skpXuEEUE5gXFzk7tOfY9+jSfBD5r4u7wEZjJXUL3Yo=
 github.com/ladrost/princesspink/libs/telemetry v0.0.0-20261203111841-b85e4ca0824d h1:UVgMe8KJcYTxQ9u6yMqhwbRT+TGNEytNgm7NRpfMiq0=

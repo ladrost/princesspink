@@ -3,7 +3,7 @@ module github.com/ladrost/princesspink/libs/proto
 go 1.27
 
 require (
-	github.com/ladrost/princesspink/libs/config v0.0.0-20261203111841-b85e4ca0824d
+	github.com/ladrost/princesspink/libs/config v0.0.0-20261204160745-90bf2d1fb3a6
 	github.com/ladrost/princesspink/libs/logging v0.0.0-20261203111841-b85e4ca0824d
 	github.com/ladrost/princesspink/libs/telemetry v0.0.0-20261203111841-b85e4ca0824d
 	github.com/ladrost/princesspink/libs/uuid v0.0.0-20261203111841-b85e4ca0824d
