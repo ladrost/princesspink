@@ -1,0 +1,70 @@
+# Local Linux Development Stack (`compose.yaml` & `deploy/local/`)
+
+- **Governing Specifications:** [`ADR-0001`](../../docs/architecture/ADR-0001-minimum-postgresql-version.md) (PostgreSQL 19+), [`ADR-0004`](../../docs/architecture/ADR-0004-shared-opentelemetry-observability.md) (OpenTelemetry & Prometheus), [`ADR-0008`](../../docs/architecture/ADR-0008-multi-module-makefile-build-automation.md) (`Makefile`), [`ADR-0010`](../../docs/architecture/ADR-0010-user-admin-auth-rbac-and-group-management.md) (`user-admin`), [`ADR-0017`](../../docs/architecture/ADR-0017-system-setup-and-bootstrap-process.md) (System Setup & Role Isolation), [`ADR-0023`](../../docs/architecture/ADR-0023-linux-binaries-only-for-dev-test-and-prod.md) (Linux-Only Policy), [`ADR-0024`](../../docs/architecture/ADR-0024-quantum-safe-cryptography-encryption-at-rest-and-column-field-encryption.md) (Quantum-Safe Encryption at Rest & Per-Context KEKs), and [`docs/SETUP.md` §3.2](../../docs/SETUP.md#32-phase-1-local-linux-runtime-setup-make-dev-up--make-setup-local)
+
+---
+
+## Purpose
+
+This directory contains the declarative configuration, PostgreSQL 19+ initialization SQL, NATS JetStream stream manifests, optional local observability configuration, and idempotent local secret bootstrap scripts used by root [`compose.yaml`](../../compose.yaml) to run PrincessPink's local Linux backing infrastructure without any cloud dependencies.
+
+---
+
+## Services & Loopback Endpoints
+
+All host-published ports bind strictly to `127.0.0.1`:
+
+| Service | Image | Profile | Host Loopback Endpoint(s) | Purpose |
+| :--- | :--- | :--- | :--- | :--- |
+| **`postgres`** | `postgres:19-alpine` | *(default)* | `127.0.0.1:5432` (`POSTGRES_PORT`) | PostgreSQL 19+ (`PGDATA` under `/var/lib/postgresql`, `data_checksums = on`, `io_method = worker`, `io_min_workers=2`, `io_max_workers=8`, native `uuidv7()`, isolated `user_admin` schema, least-privilege `user_admin_migrator` & `user_admin_app` roles). |
+| **`nats`** | `nats:2-alpine` | *(default)* | `127.0.0.1:4222` (`NATS_PORT`), `127.0.0.1:8222` (`NATS_MONITOR_PORT`) | NATS Server with JetStream (`-js`) and native AES-256 disk encryption (`jetstream { cipher: aes ... }`) backed by `.local/secrets/nats-js-key`. |
+| **`nats-init`** | `natsio/nats-box:0.19.5` | *(default, one-shot)* | — | Idempotently reconciles declarative stream manifests under `deploy/local/nats/streams/` (currently `USERS_GOVERNANCE` for `system.>`, `user.>`, `group.>`, `eco.>`). |
+| **`otel-collector`** | `otel/opentelemetry-collector-contrib:0.142.0` | `observability` | `127.0.0.1:4317` (gRPC), `127.0.0.1:4318` (HTTP), `127.0.0.1:8889` (Prom), `127.0.0.1:13133` (health) | Optional local OTLP receiver & Prometheus metrics bridge. |
+| **`prometheus`** | `prom/prometheus:v3.16.0` | `observability` | `127.0.0.1:9091` (`PROMETHEUS_PORT`) | Optional local Prometheus UI scraping OTel Collector and local host Go services on `:9090/metrics`. |
+
+---
+
+## Local Synthetic Secrets & Per-Context KEKs (`.local/secrets/`)
+
+Running `make dev-up` executes [`deploy/local/init-secrets.sh`](init-secrets.sh) idempotently before starting containers. It creates `.local/secrets/` (`0700`, gitignored via root [`.gitignore`](../../.gitignore)) with mode `0600` files without ever overwriting existing non-empty files:
+
+- **PostgreSQL 19+ local synthetic passwords (256-bit hex):**
+  - `.local/secrets/pg-superuser-password`
+  - `.local/secrets/user-admin-migrator-password`
+  - `.local/secrets/user-admin-app-password`
+- **NATS JetStream AES-256 disk encryption key (256-bit hex):**
+  - `.local/secrets/nats-js-key`
+- **Isolated per-bounded-context synthetic Root KEKs for `ADR-0024` parity (512-bit hex):**
+  - `.local/secrets/kek-user-admin` (`USER_ADMIN_KEK_FILE`)
+  - `.local/secrets/kek-website` (`WEBSITE_KEK_FILE`)
+  - `.local/secrets/kek-chat` (`CHAT_KEK_FILE`)
+  - `.local/secrets/kek-character-registry` (`CHARACTER_REGISTRY_KEK_FILE`)
+  - `.local/secrets/kek-sim-clock` (`SIM_CLOCK_KEK_FILE`)
+  - `.local/secrets/kek-gamification` (`GAMIFICATION_KEK_FILE`)
+  - `.local/secrets/kek-stats` (`STATS_KEK_FILE`)
+  - `.local/secrets/kek-sysadmin` (`SYSADMIN_KEK_FILE`)
+  - `.local/secrets/kek-sqlite-gametes` (`SQLITE_GAMETES_KEK_FILE`)
+
+> **Never commit `.local/` or `.env` files to Git.**
+
+---
+
+## Common Commands
+
+```bash
+# Start default Linux backing stack (PostgreSQL 19+, AES-256 encrypted NATS JetStream, USERS_GOVERNANCE)
+make dev-up
+
+# Start backing stack plus optional local OpenTelemetry Collector and Prometheus
+COMPOSE_PROFILES=observability make dev-up
+
+# Stop containers cleanly while preserving named volumes (postgres_data, nats_data, prometheus_data)
+make dev-down
+
+# Inspect PostgreSQL 19+ baseline settings
+docker compose exec postgres psql -U postgres -d princesspink -c \
+  "SELECT current_setting('server_version_num'), current_setting('data_checksums'), current_setting('io_method'), current_setting('io_min_workers'), current_setting('io_max_workers'), uuidv7();"
+
+# Verify USERS_GOVERNANCE stream configuration
+docker compose run --rm --entrypoint nats nats-init --server=nats://nats:4222 stream info USERS_GOVERNANCE
+```

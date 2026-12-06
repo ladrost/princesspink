@@ -1,0 +1,179 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# PrincessPink — Local Linux Development & Test Stack (ADR-0001, ADR-0017, ADR-0023, ADR-0024)
+#
+# Usage:
+#   make dev-up                                    # Start PostgreSQL 19+, AES-256 encrypted NATS JetStream & USERS_GOVERNANCE
+#   COMPOSE_PROFILES=observability make dev-up     # Also start local OpenTelemetry Collector & Prometheus
+#   make dev-down                                  # Stop containers while preserving persistent volumes
+#
+# All host ports bind strictly to 127.0.0.1 loopback. Local synthetic secrets
+# and per-context KEK files live under gitignored .local/secrets/ (mode 0600)
+# and are generated idempotently by deploy/local/init-secrets.sh.
+
+name: princesspink
+
+services:
+  postgres:
+    image: postgres:19-alpine
+    entrypoint:
+      - "bash"
+      - "/usr/local/bin/pp-postgres-entrypoint.sh"
+    command:
+      - "postgres"
+      - "-c"
+      - "io_method=worker"
+      - "-c"
+      - "io_min_workers=2"
+      - "-c"
+      - "io_max_workers=8"
+      - "-c"
+      - "password_encryption=scram-sha-256"
+      - "-c"
+      - "md5_password_warnings=on"
+      - "-c"
+      - "shared_buffers=256MB"
+      - "-c"
+      - "max_connections=100"
+      - "-c"
+      - "log_min_duration_statement=500"
+    environment:
+      POSTGRES_DB: princesspink
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD_FILE: /run/pp-secrets/pg-superuser-password
+      POSTGRES_INITDB_ARGS: "--data-checksums --encoding=UTF8"
+      POSTGRES_HOST_AUTH_METHOD: scram-sha-256
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      # Official PostgreSQL 18/19 Docker image stores PGDATA under /var/lib/postgresql/19/docker.
+      - postgres_data:/var/lib/postgresql
+      - ./deploy/local/postgres/entrypoint.sh:/usr/local/bin/pp-postgres-entrypoint.sh:ro
+      - ./deploy/local/postgres/healthcheck.sh:/usr/local/bin/pp-postgres-healthcheck.sh:ro
+      - ./deploy/local/postgres/initdb/01-init-user-admin.sql:/docker-entrypoint-initdb.d/01-init-user-admin.sql:ro
+    secrets:
+      - source: pg_superuser_password
+        target: pg-superuser-password
+      - source: user_admin_migrator_password
+        target: user-admin-migrator-password
+      - source: user_admin_app_password
+        target: user-admin-app-password
+    healthcheck:
+      test: ["CMD", "bash", "/usr/local/bin/pp-postgres-healthcheck.sh"]
+      interval: 5s
+      timeout: 5s
+      retries: 15
+      start_period: 15s
+    restart: unless-stopped
+    networks:
+      - princesspink-local
+
+  nats:
+    image: nats:2-alpine
+    entrypoint:
+      - "/bin/sh"
+      - "/usr/local/bin/pp-nats-entrypoint.sh"
+    ports:
+      - "127.0.0.1:${NATS_PORT:-4222}:4222"
+      - "127.0.0.1:${NATS_MONITOR_PORT:-8222}:8222"
+    volumes:
+      - nats_data:/data/jetstream
+      - ./deploy/local/nats/entrypoint.sh:/usr/local/bin/pp-nats-entrypoint.sh:ro
+      - ./deploy/local/nats/nats-server.conf:/etc/nats/nats-server.conf:ro
+    secrets:
+      - source: nats_js_key
+        target: nats-js-key
+    healthcheck:
+      test:
+        - "CMD-SHELL"
+        - "wget -qO- 'http://127.0.0.1:8222/healthz?js-enabled-only=true' >/dev/null && wget -qO- 'http://127.0.0.1:8222/jsz' | grep -q '\"store_dir\"'"
+      interval: 5s
+      timeout: 5s
+      retries: 15
+      start_period: 5s
+    restart: unless-stopped
+    networks:
+      - princesspink-local
+
+  nats-init:
+    image: natsio/nats-box:0.19.5
+    depends_on:
+      nats:
+        condition: service_healthy
+    environment:
+      NATS_URL: nats://nats:4222
+    entrypoint:
+      - "/bin/sh"
+      - "/usr/local/bin/init-streams.sh"
+    volumes:
+      - ./deploy/local/nats/init-streams.sh:/usr/local/bin/init-streams.sh:ro
+      - ./deploy/local/nats/streams:/etc/nats/streams:ro
+    restart: "no"
+    networks:
+      - princesspink-local
+
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.142.0
+    profiles:
+      - observability
+    command:
+      - "--config=/etc/otelcol-contrib/config.yaml"
+    ports:
+      - "127.0.0.1:${OTEL_GRPC_PORT:-4317}:4317"
+      - "127.0.0.1:${OTEL_HTTP_PORT:-4318}:4318"
+      - "127.0.0.1:${OTEL_PROM_EXPORTER_PORT:-8889}:8889"
+      - "127.0.0.1:${OTEL_HEALTH_PORT:-13133}:13133"
+    volumes:
+      - ./deploy/local/observability/otel-collector.yaml:/etc/otelcol-contrib/config.yaml:ro
+    restart: unless-stopped
+    networks:
+      - princesspink-local
+
+  prometheus:
+    image: prom/prometheus:v3.16.0
+    profiles:
+      - observability
+    depends_on:
+      otel-collector:
+        condition: service_started
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.path=/prometheus"
+      - "--storage.tsdb.retention.time=7d"
+      - "--web.enable-lifecycle"
+    ports:
+      # Bound to 9091 on host by default so local Go microservices can bind their
+      # standard SERVER_ADMIN_PORT / TELEMETRY_ADMIN_PORT :9090 without collision.
+      - "127.0.0.1:${PROMETHEUS_PORT:-9091}:9090"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - ./deploy/local/observability/prometheus.yaml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- 'http://127.0.0.1:9090/-/healthy' >/dev/null"]
+      interval: 5s
+      timeout: 5s
+      retries: 15
+      start_period: 10s
+    restart: unless-stopped
+    networks:
+      - princesspink-local
+
+secrets:
+  pg_superuser_password:
+    file: ./.local/secrets/pg-superuser-password
+  user_admin_migrator_password:
+    file: ./.local/secrets/user-admin-migrator-password
+  user_admin_app_password:
+    file: ./.local/secrets/user-admin-app-password
+  nats_js_key:
+    file: ./.local/secrets/nats-js-key
+
+volumes:
+  postgres_data:
+  nats_data:
+  prometheus_data:
+
+networks:
+  princesspink-local:
+    driver: bridge
