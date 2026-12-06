@@ -44,7 +44,7 @@ func assertNoPlaintextOnDisk(t *testing.T, filePath string, forbidden ...[]byte)
 	}
 }
 
-func checkpointCloseAndReadFile(t *testing.T, ctx context.Context, reg *sqlitevfs.Registration, db *sql.DB, dir, name string) []byte {
+func checkpointCloseAndReadFile(ctx context.Context, t *testing.T, reg *sqlitevfs.Registration, db *sql.DB, dir, name string) []byte {
 	t.Helper()
 	if err := reg.CheckpointAndClose(ctx, db); err != nil {
 		t.Fatalf("CheckpointAndClose: %v", err)
@@ -121,19 +121,23 @@ func TestEncryptedSQLiteWALAndZeroPlaintextOnDisk(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BeginTx: %v", err)
 	}
-	stmt, err := tx.PrepareContext(ctx, `INSERT INTO records (id, secret_marker, payload) VALUES (?, ?, ?)`)
-	if err != nil {
-		t.Fatalf("Prepare: %v", err)
-	}
-	for i := 1; i <= 250; i++ {
-		body := bytes.Repeat([]byte(fmt.Sprintf("%s-%04d|", sentinel, i)), 8)
-		if _, execErr := stmt.ExecContext(ctx, i, sentinel+"-"+strconv.Itoa(i), body); execErr != nil {
-			t.Fatalf("INSERT %d: %v", i, execErr)
+	func() {
+		stmt, prepErr := tx.PrepareContext(ctx, `INSERT INTO records (id, secret_marker, payload) VALUES (?, ?, ?)`)
+		if prepErr != nil {
+			t.Fatalf("Prepare: %v", prepErr)
 		}
-	}
-	if err = stmt.Close(); err != nil {
-		t.Fatalf("stmt.Close: %v", err)
-	}
+		defer func() {
+			if closeErr := stmt.Close(); closeErr != nil {
+				t.Errorf("stmt.Close: %v", closeErr)
+			}
+		}()
+		for i := 1; i <= 250; i++ {
+			body := bytes.Repeat([]byte(fmt.Sprintf("%s-%04d|", sentinel, i)), 8)
+			if _, execErr := stmt.ExecContext(ctx, i, sentinel+"-"+strconv.Itoa(i), body); execErr != nil {
+				t.Fatalf("INSERT %d: %v", i, execErr)
+			}
+		}
+	}()
 	if err = tx.Commit(); err != nil {
 		t.Fatalf("Commit: %v", err)
 	}
@@ -310,7 +314,7 @@ func TestEncryptedSQLiteTamperPageSwapWrongKeyAndWrongScope(t *testing.T) {
 			t.Fatalf("INSERT: %v", err)
 		}
 	}
-	origBytes := checkpointCloseAndReadFile(t, ctx, reg, db, baseDir, dbFile)
+	origBytes := checkpointCloseAndReadFile(ctx, t, reg, db, baseDir, dbFile)
 	if len(origBytes) < 4*sqlitevfs.DefaultPageSize {
 		t.Fatalf("expected >= 4 pages, got %d bytes", len(origBytes))
 	}
@@ -535,7 +539,7 @@ func TestEndToEndGameteDBWithColumnAEADAndStreamBlobSealing(t *testing.T) {
 		t.Fatalf("INSERT: %v", err)
 	}
 	// 2. Seal on-disk encrypted SQLite artifact into ppenc-stream1 for Azure Blob upload.
-	rawSQLite := checkpointCloseAndReadFile(t, ctx, reg, db, dir, dbName)
+	rawSQLite := checkpointCloseAndReadFile(ctx, t, reg, db, dir, dbName)
 	blobAAD := []byte("egg_reserve|" + charUUID)
 	sealedBlob, err := ppcrypto.SealStreamBytes(ctx, artifactDEK, blobAAD, rawSQLite)
 	if err != nil {
