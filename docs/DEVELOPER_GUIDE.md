@@ -1,7 +1,7 @@
 # PrincessPink — Developer Guide
 
-- **Status:** Authoritative Engineering Guide *(Phase 1 — Platform Foundation In Progress: `Makefile`, `libs/{uuid,config,logging,telemetry,proto}`, Linux CI/Qodana, and Quantum-Safe / PostgreSQL 19+ Baseline `#128` complete; active playbook across Phases 1–5)*
-- **Last Updated:** 2026-12-05
+- **Status:** Authoritative Engineering Guide *(Phase 1 — Platform Foundation In Progress: Waves 1A & 1B complete & signed off [12 of 22 board tasks Done] — `Makefile`, all six `libs/{uuid,config,logging,telemetry,proto,crypto}`, Linux CI/Qodana, PQ Hybrid TLS 1.3 / `EncryptionConfig` / PG 19+ guardrails, and local Linux PG 19+ `compose.yaml` complete; active playbook across Phases 1–5)*
+- **Last Updated:** 2026-12-06
 - **License:** [BSD-3-Clause](../LICENSE)
 - **Go Baseline:** Go **1.27.4+** (`GO_VERSION: '1.27.4'`, `GOWORK=off` in CI; optional local gitignored `go.work` via `make work-use`, [`ADR-0011`](architecture/ADR-0011-go-as-sole-programming-language.md))
 - **Target OS & Binaries:** **Linux binaries exclusively** (`GOOS=linux`, `CGO_ENABLED=0`, `linux/amd64` & `linux/arm64` across Dev, Test & Prod; [`ADR-0023`](architecture/ADR-0023-linux-binaries-only-for-dev-test-and-prod.md))
@@ -161,7 +161,7 @@ make check
 make doc
 ```
 
-> **Phase 1 Progress Note:** PrincessPink is in **Phase 1 — Platform Foundation** ([`docs/ROADMAP.md` §6](ROADMAP.md#6-phase-1--platform-foundation-kanban--scrum-task-board), **9 of 22 tasks complete**). Shared platform modules `libs/{uuid,config,logging,telemetry,proto}`, root `Makefile` `MODULE=`/`SERVICE=` scoping, Linux-only GitHub Actions CI with JetBrains Qodana (`.github/workflows/ci.yml`, Go `1.27.4`, `GOWORK=off`), and the Quantum-Safe / PostgreSQL 19+ baseline (`P1-81` / `#128`, `ADR-0024`) are complete; remaining Phase 1 tasks deliver local PG 19+ `compose.yaml` (`P1-09` / `#109`), `libs/crypto` (`P1-20`), PQ Hybrid TLS 1.3 / PG 19+ `libs/config` hardening (`P1-21`), `services/user-admin` (`P1-10`–`P1-16`), service doc templates (`P1-17` / `#16`), release/security workflows (`P1-18` / `#117`), and the Go upgrade checklist (`P1-19` / `#75`).
+> **Phase 1 Progress Note:** PrincessPink is in **Phase 1 — Platform Foundation** ([`docs/ROADMAP.md` §6](ROADMAP.md#6-phase-1--platform-foundation-kanban--scrum-task-board), **12 of 22 board tasks complete — Waves 1A & 1B signed off**). All six shared platform modules `libs/{uuid,config,logging,telemetry,proto,crypto}`, root `Makefile` `MODULE=`/`SERVICE=` scoping, Linux-only GitHub Actions CI with JetBrains Qodana (`.github/workflows/ci.yml`, Go `1.27.4`, `GOWORK=off`), PQ Hybrid TLS 1.3 / `EncryptionConfig` / PostgreSQL 19+ guardrails (`P1-21` / `#132`), the Quantum-Safe / PostgreSQL 19+ baseline (`P1-81` / `#128`, `ADR-0024`), and the local Linux PG 19+ / AES-256 NATS `compose.yaml` + `deploy/local/` stack (`P1-09` / `#109`, `make dev-up` / `make dev-down`) are complete; remaining Phase 1 board tasks deliver Wave 1C `services/user-admin` & local setup automation (`P1-10`–`P1-16` / `#110`–`#116`) and Wave 1D service doc templates (`P1-17` / `#16`), release/security workflows (`P1-18` / `#117`), and the Go upgrade checklist (`P1-19` / `#75`).
 
 #### Multi-Module Repository & Optional Local `go.work` Rules
 
@@ -214,7 +214,7 @@ make dev-down                              # Stop containers while preserving vo
 
 Go releases two major versions per year (February and August) and supports the two most recent releases under the [Go Security Policy](https://go.dev/security/policy). PrincessPink stays current with Go 1.27.4+ rather than accumulating multi-year runtime debt.
 
-> **Upcoming Phase 1 Deliverable (`P1-19` / [Issue `#75`](https://github.com/ladrost/princesspink/issues/75)):** Now that Phase 1 has established standalone `libs/*/go.mod` modules, `.github/workflows/ci.yml` (`GO_VERSION: '1.27.4'`, `GOWORK: off`), and `.github/dependabot.yml` (with `libs/crypto`, `services/user-admin/go.mod`, multi-stage `Dockerfile`, and `release-service.yml`/`security.yml` landing in Waves 1B–1D), task `P1-19` will publish and dry-run validate the dedicated **Semi-Annual Go Version Upgrade Checklist** (`docs/GO_UPGRADE_CHECKLIST.md`) covering atomic updates to all module `go.mod` directives, Docker builder base images (`golang:1.27-*`), `.github/workflows/` `GO_VERSION`/`golangci-lint`/Qodana pins, `.golangci.yml`, `qodana.yaml`, `Makefile`, PQ stdlib regression checks (`ADR-0024`), optional local `go.work` regeneration, `GOWORK=off make check`, `make qodana`, `make test-sim`, `make test-integration`, and documentation.
+> **Upcoming Phase 1 Deliverable (`P1-19` / [Issue `#75`](https://github.com/ladrost/princesspink/issues/75)):** Now that Waves 1A & 1B have established all six standalone `libs/*/go.mod` modules (including `libs/crypto`), `.github/workflows/ci.yml` (`GO_VERSION: '1.27.4'`, `GOWORK: off`), and `.github/dependabot.yml` (with `services/user-admin/go.mod`, multi-stage `Dockerfile`, and `release-service.yml`/`security.yml` landing in Waves 1C–1D), task `P1-19` will publish and dry-run validate the dedicated **Semi-Annual Go Version Upgrade Checklist** (`docs/GO_UPGRADE_CHECKLIST.md`) covering atomic updates to all module `go.mod` directives, Docker builder base images (`golang:1.27-*`), `.github/workflows/` `GO_VERSION`/`golangci-lint`/Qodana pins, `.golangci.yml`, `qodana.yaml`, `Makefile`, PQ stdlib regression checks (`ADR-0024`), optional local `go.work` regeneration, `GOWORK=off make check`, `make qodana`, `make test-sim`, `make test-integration`, and documentation.
 
 ---
 
@@ -225,11 +225,13 @@ Go releases two major versions per year (February and August) and supports the t
 ```text
 princesspink/                                  # Multi-module Go 1.27.4+ repository (NO root go.mod; go.work gitignored)
 ├── Makefile                                   # Linux-only (GOOS=linux, CGO_ENABLED=0) build/test/lint/Compose CLI
+├── compose.yaml                               # Local Linux stack: postgres:19-alpine, AES-256 NATS, optional observability
 ├── .golangci.yml                              # golangci-lint v2 (ADR-0014 docs, gosec, sloglint, spancheck, protogetter)
 ├── qodana.yaml                                # JetBrains Qodana Go static analysis & doc profile (bootstrap: make deps)
 ├── .github/                                   # Linux-only CI/CD (ci.yml + Qodana active, GOWORK=off), dependabot.yml & templates
+├── deploy/local/                              # Local Linux Compose init SQL, NATS stream manifests, secrets & observability configs
 ├── docs/                                      # Authoritative architecture, domain, API, setup, roadmap & dev docs
-├── libs/                                      # 6 mandatory shared platform modules (ZERO service business logic)
+├── libs/                                      # All 6 mandatory shared platform modules (ZERO service business logic)
 │   ├── logging/                               # ADR-0003: log/slog JSON ContextHandler, PII ReplaceAttr, middleware
 │   ├── telemetry/                             # ADR-0004: OTel Init/Shutdown, W3C NATS carrier, :9090 probes/metrics
 │   ├── proto/                                 # ADR-0005: buf-governed .proto contracts, gen/go/, PQ mTLS grpcutil
@@ -818,7 +820,7 @@ Every microservice must use PrincessPink's six shared libraries under `libs/` ra
 | **`libs/proto`** | [`ADR-0005`](architecture/ADR-0005-shared-grpc-protobuf-contracts.md) | Raw `protoc` scripts, `insecure.NewCredentials()` in cloud | `buf`-governed `.proto` schemas, committed `gen/go/`, `grpcutil` PQ mTLS factories, interceptors & `grpc.health.v1`. |
 | **`libs/config`** | [`ADR-0006`](architecture/ADR-0006-shared-configuration-library.md) | Viper, scattered `os.Getenv`, implicit `.env`, magic bio constants | Typed `config.Load[T](ctx)`, `*_FILE` secret/KEK indirection, `config.Secret` redaction, PQ Hybrid TLS 1.3 & PG 19+ fail-fast. |
 | **`libs/uuid`** | [`ADR-0007`](architecture/ADR-0007-shared-uuid-utilities.md) | Direct `google/uuid` imports, UUIDv4 for entities, UUID as secrets | RFC 9562 UUIDv7 `NewV7`/`ParseNonNil`, typed IDs, safe canonical SQLite artifact filename builders. |
-| **`libs/crypto`** *(Wave 1B `P1-20`)* | [`ADR-0024`](architecture/ADR-0024-quantum-safe-cryptography-encryption-at-rest-and-column-field-encryption.md) | Hand-rolled AES/HMAC, CGo SQLCipher, classical-only KEK/JWT wrappers | `ppenc1` AEAD (`AES-256-GCM`/`XChaCha20-Poly1305`) with row/column/path AAD, `HKDF-SHA-384`, `HMAC-SHA-384` blind indexes, `_ppenc` JSONB fields, `hpke.MLKEM1024P384()` DEK wrap, FIPS 204 `ML-DSA-65`/`87`, `ppenc-stream1` Blob AEAD, pure-Go `sqlitevfs`. |
+| **`libs/crypto`** | [`ADR-0024`](architecture/ADR-0024-quantum-safe-cryptography-encryption-at-rest-and-column-field-encryption.md) | Hand-rolled AES/HMAC, CGo SQLCipher, classical-only KEK/JWT wrappers | `ppenc1` AEAD (`AES-256-GCM`/`XChaCha20-Poly1305`) with row/column/path AAD, `HKDF-SHA-384`, `HMAC-SHA-384` blind indexes, `_ppenc` JSONB fields, `hpke.MLKEM1024P384()` DEK wrap, FIPS 204 `ML-DSA-65`/`87`, `ppenc-stream1` Blob AEAD, pure-Go `sqlitevfs`. |
 
 ### 6.1 Structured Non-PII Logging (`libs/logging`, `ADR-0003`)
 
@@ -858,9 +860,9 @@ make proto-gen-check # Verifies zero uncommitted diffs under libs/proto/gen/go/
 
 ### 6.4 Typed 12-Factor Configuration & Secrets (`libs/config`, `ADR-0006`)
 
-- Define a service-local `internal/config.Config` struct embedding shared `libs/config` blocks (`ServiceInfo`, `ServerConfig`, `WebSocketConfig`, `PostgresConfig`, `NATSConfig`, `TelemetryConfig`, `LogConfig`, `SQLiteConfig`, `EcoModeConfig`, `SysAdminAzureConfig`) and load it once at startup with `config.Load[Config](ctx)`.
+- Define a service-local `internal/config.Config` struct embedding shared `libs/config` blocks (`ServiceInfo`, `ServerConfig`, `WebSocketConfig`, `PostgresConfig`, `EncryptionConfig`, `NATSConfig`, `TelemetryConfig`, `LogConfig`, `SQLiteConfig`, `EcoModeConfig`, `SysAdminAzureConfig`) and load it once at startup with `config.Load[Config](ctx)`.
 - **Secret Handling:** Wrap every secret in `config.Secret` (whose `String()`, `MarshalJSON()`, and `LogValue()` always emit `"[REDACTED]"`) and read secrets via `*_FILE` indirection (Azure Key Vault Secrets Store CSI in AKS; `.local/secrets/*` mode `0600` locally).
-- **Cloud Encryption Fail-Fast (`ADR-0012`):** In `dev`, `staging`, and `prod`, `config.Load` must fail immediately before opening any listener if TLS 1.3 / mTLS is disabled, `sslmode != verify-full`, plaintext `ws://` or wildcard `*` `AllowedOrigins` is passed, or `local_mock` SysAdmin auth is selected.
+- **Cloud Encryption, PQ TLS & PG 19+ Fail-Fast (`ADR-0001`, `ADR-0012`, `ADR-0024`):** In `dev`, `staging`, and `prod`, `config.Load` fails immediately before opening any listener if TLS 1.3 / mTLS or Post-Quantum Hybrid TLS (`TLS_PQ_REQUIRED=true`) is disabled, if `EncryptionConfig` keys are missing/weak/reused, if PostgreSQL `sslmode != verify-full` or removed PG 18 `io_workers` / forbidden `io_uring` is set, if plaintext `ws://` or wildcard `*` `AllowedOrigins` is passed, or if `local_mock` SysAdmin auth is selected.
 - **No Scientific Magic Constants in Env Vars:** Operational config (`libs/config`) controls ports, timeouts, pool sizes, and endpoints only—never biological rates, probabilities, or progression curves.
 
 ### 6.5 RFC 9562 UUIDv7 & Safe SQLite Filenames (`libs/uuid`, `ADR-0007`)
@@ -872,7 +874,7 @@ make proto-gen-check # Verifies zero uncommitted diffs under libs/proto/gen/go/
 
 ### 6.6 Quantum-Safe Cryptography, Encryption at Rest & Column/Field AEAD (`libs/crypto`, `ADR-0024`)
 
-Every stateful microservice storing PII, credentials, private messages, character names, genomes, hereditary cancer risks, PRNG seeds, rationales, audit states, outbox payloads, or SQLite gamete artifacts **must** use **`libs/crypto`** (pure Go 1.27.4, `CGO_ENABLED=0`, landing in Phase 1 `P1-20`):
+Every stateful microservice storing PII, credentials, private messages, character names, genomes, hereditary cancer risks, PRNG seeds, rationales, audit states, outbox payloads, or SQLite gamete artifacts **must** use **`libs/crypto`** (pure Go 1.27.4, `CGO_ENABLED=0`, implemented in Phase 1 `P1-20` / `#131` — see [`libs/crypto/README.md`](../libs/crypto/README.md)):
 
 - **Per-Schema Isolated KEK & DEK Ring:** Load strictly the owning schema's Root KEK via `EncryptionConfig` (`<SCHEMA>_KEK_FILE`) and unwrap DEKs from `<schema>.encryption_keys` (`hpke.MLKEM1024P384() + HKDF-SHA-384 + AES-256-GCM`). Never share KEKs across bounded contexts.
 - **Mandatory Row/Column/Path AAD:** Every `Seal` / `Open` call must pass canonical structured AAD (`<schema>.<table>.<column>|<pk_uuid>|<key_version>`, plus `<json_pointer_path>` for Tier 3 `{"_ppenc": "..."}` JSONB fields) so transplanting ciphertexts across rows or columns fails AEAD authentication immediately.

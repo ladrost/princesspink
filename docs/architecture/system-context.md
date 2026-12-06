@@ -1,7 +1,7 @@
 # PrincessPink — System Context & Infrastructure Strategy
 
-- **Status:** Authoritative Specification *(Phase 0 Complete — Gate 2 / Issue `#49`, Reconciled via Phase 0 Exit Audit `#54`, Amended `2026-12-05` via `#128` / `P1-81`: Upgraded to PostgreSQL 19+, Standalone Go 1.27.4 CI Without `go.work`, and Quantum-Safe Encryption at Rest + Column-/Field-Level Encryption per [`ADR-0024`](ADR-0024-quantum-safe-cryptography-encryption-at-rest-and-column-field-encryption.md))*
-- **Last Updated:** 2026-12-05
+- **Status:** Authoritative Specification *(Phase 0 Complete — Gate 2 / Issue `#49`, Reconciled via Phase 0 Exit Audit `#54`, Amended `2026-12-05` via `#128` / `P1-81` for PG 19+ & [`ADR-0024`](ADR-0024-quantum-safe-cryptography-encryption-at-rest-and-column-field-encryption.md); Wave 1B Local Linux Compose Stack `P1-09` [`#109`], `libs/crypto` `P1-20` [`#131`] & PQ TLS/PG 19+ Guardrails `P1-21` [`#132`] Reconciled `2026-12-06`)*
+- **Last Updated:** 2026-12-06
 - **License:** [BSD-3-Clause](../../LICENSE)
 - **Companion C4 Blueprint (Levels 1–4):** [`docs/architecture/c4-model.md`](c4-model.md)
 - **Authoritative References:** [`docs/Concept.md`](../Concept.md), [`docs/domain/data-models.md`](../domain/data-models.md), [`docs/api/README.md`](../api/README.md), [`docs/SETUP.md`](../SETUP.md), [`docs/ROADMAP.md`](../ROADMAP.md), [`Makefile`](../../Makefile), [`AGENTS.md`](../../AGENTS.md), [`CONTRIBUTING.md`](../../CONTRIBUTING.md), [`SECURITY.md`](../../SECURITY.md), [`ADR-0001`](ADR-0001-minimum-postgresql-version.md)–[`ADR-0024`](ADR-0024-quantum-safe-cryptography-encryption-at-rest-and-column-field-encryption.md)
@@ -396,18 +396,20 @@ Because PrincessPink grows from 1 backend service in Phase 1 (`user-admin`) to 3
 | **Container Build & CVE Scan** | `make docker-build SERVICE=<svc>`<br>`make docker-scan SERVICE=<svc>` | **Phase 1+** | Builds versioned Linux `distroless/static` OCI image and scans with Trivy (`HIGH,CRITICAL` fail gate). |
 | **Clean Reset / Shutdown** | `make dev-down`<br>`make setup-reset-local` | **Phase 1+** | Stops Compose stack preserving volumes (`dev-down`), or wipes local Compose volumes & `.local/` strictly under `ENVIRONMENT=local` to test clean first-run bootstrap (`setup-reset-local`). |
 
-#### Planned Incremental Docker Compose Profiles (`compose.yaml`, Phases 1–5)
+#### Incremental Docker Compose Profiles (`compose.yaml`, Phases 1–5)
 
-| Compose Profile | Target Phase | Containers Started | Use Case |
+*(Root [`compose.yaml`](../../compose.yaml) and [`deploy/local/README.md`](../../deploy/local/README.md) are active as of Wave 1B `P1-09` / `#109` for the default base infrastructure stack and opt-in `observability` profile; higher-level service profiles activate incrementally across Wave 1C and Phases 2–5.)*
+
+| Compose Profile | Status / Target Phase | Containers Started | Use Case |
 | :--- | :---: | :--- | :--- |
-| **`infra`** *(default base)* | Phase 1 | `postgres:19-alpine`, `nats` (JetStream AES-256 disk enc) | Fastest GoLand/CLI inner loop: run infra in Docker, run target Go service natively on Linux. |
-| **`core`** | Phase 1–2 | `infra` + `user-admin`, `website-service`, `frontend-gateway`, `frontend-website` | Auth, 6-page allow-list, static website, and user governance testing. |
-| **`gameplay`** | Phase 2 | `core` + `character-registry`, `sheet-aggregator`, core `attr-*`, `portrait-renderer`, `frontend-sheets`, `frontend-gm` *(plus `gamification-service` in Phase 4)* | Character sheet, lineage tree, transfer, and (Phase 4+) progression workflows. |
-| **`chat`** | Phase 2 | `core` + `chat-world-registry`, `chat-service`, `frontend-chat` | World/Group/DM WebSocket (`wss://`) and server-selection workflows. |
-| **`simulation`** | Phase 3–4 | `gameplay` + `sim-*` services + read-only reference `.sqlite` & gamete volumes | Full end-to-end biological reproduction, gestation, prenatal loss, and aging testing. |
-| **`statistics`** | Phase 4 | `core` + `stats-ingestor`, `stats-aggregator`, 5 `stats-*`, `frontend-science` | Biology Scientist Observatory, CQRS de-identification, and `k >= 10` testing. |
-| **`sysadmin`** | Phase 5 | `core` + `frontend-sysadmin` (`127.0.0.1` loopback), `sysadmin-service` (`SYSADMIN_AZURE_PROVIDER=local_mock`) | Private technical operations console testing without touching cloud Azure subscriptions. |
-| **`observability`** | Phase 1+ *(opt-in)* | OpenTelemetry Collector, Jaeger, Prometheus, optional `eco-orchestrator` | Local trace/metric inspection and Eco Modus event debugging. |
+| **`infra`** *(default base)* | **Active (Phase 1 `P1-09`)** | `postgres:19-alpine` (least-privilege `user_admin` roles), `nats` (JetStream AES-256 disk enc) + `nats-init` (`USERS_GOVERNANCE`) | Fastest GoLand/CLI inner loop: run infra in Docker (`make dev-up`), run target Go service natively on Linux. |
+| **`observability`** *(opt-in)* | **Active (Phase 1 `P1-09`)** | OpenTelemetry Collector (`127.0.0.1:4317`/`4318`) & Prometheus (`127.0.0.1:9091`) *(optional Jaeger / `eco-orchestrator` in later phases)* | Local trace/metric inspection (`COMPOSE_PROFILES=observability make dev-up`) and Eco Modus event debugging. |
+| **`core`** | Planned (Phase 1 Wave 1C–Phase 2) | `infra` + `user-admin`, `website-service`, `frontend-gateway`, `frontend-website` | Auth, 6-page allow-list, static website, and user governance testing. |
+| **`gameplay`** | Planned (Phase 2) | `core` + `character-registry`, `sheet-aggregator`, core `attr-*`, `portrait-renderer`, `frontend-sheets`, `frontend-gm` *(plus `gamification-service` in Phase 4)* | Character sheet, lineage tree, transfer, and (Phase 4+) progression workflows. |
+| **`chat`** | Planned (Phase 2) | `core` + `chat-world-registry`, `chat-service`, `frontend-chat` | World/Group/DM WebSocket (`wss://`) and server-selection workflows. |
+| **`simulation`** | Planned (Phase 3–4) | `gameplay` + `sim-*` services + read-only reference `.sqlite` & gamete volumes | Full end-to-end biological reproduction, gestation, prenatal loss, and aging testing. |
+| **`statistics`** | Planned (Phase 4) | `core` + `stats-ingestor`, `stats-aggregator`, 5 `stats-*`, `frontend-science` | Biology Scientist Observatory, CQRS de-identification, and `k >= 10` testing. |
+| **`sysadmin`** | Planned (Phase 5) | `core` + `frontend-sysadmin` (`127.0.0.1` loopback), `sysadmin-service` (`SYSADMIN_AZURE_PROVIDER=local_mock`) | Private technical operations console testing without touching cloud Azure subscriptions. |
 
 ### 5.5 Local vs. Cloud Environment Parity Matrix
 
