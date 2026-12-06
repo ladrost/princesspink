@@ -77,7 +77,7 @@ Use these exact commands today to prepare a local Linux contributor workstation:
    - **Go 1.27.4+** (CI enforces `GO_VERSION: '1.27.4'` with `GOWORK=off`; `go.work` is gitignored and optional for local development via `make work-use`)
    - **Git**
    - **GNU `make` & Bash**
-   - *(Optional for Phase 1+ containers, integration tests, and extended analysis)* **Docker Engine + Docker Compose** (preferably on LUKS2 / encrypted Linux filesystem), **PostgreSQL 19+** (`postgres:19-alpine` via Docker recommended), **JetBrains Qodana CLI** (`qodana`), and **Trivy** (`trivy`).
+   - *(Optional for Phase 1+ containers, integration tests, and extended analysis)* **Docker Engine + Docker Compose** (preferably on LUKS2 / encrypted Linux filesystem), **PostgreSQL 19+** (`postgres:19-alpine` via Docker recommended), **JetBrains Qodana CLI** (`qodana`, installed via `make tools-qodana` — do not use `go install github.com/JetBrains/qodana-cli@latest`), and **Trivy** (`trivy`).
 2. **Clone the Repository & Verify Tooling:**
 
    ```bash
@@ -89,9 +89,12 @@ Use these exact commands today to prepare a local Linux contributor workstation:
 
    # Install core Go developer tools (govulncheck, golangci-lint v2, buf)
    make tools
+
+   # Optional: install pinned Linux Qodana CLI (SHA-256 verified)
+   make tools-qodana
    ```
 
-   Ensure `$(go env GOPATH)/bin` is on your `PATH`.
+   Ensure `$(go env GOPATH)/bin` is on your `PATH` (`Makefile` also appends `$(go env GOBIN)` / `$(go env GOPATH)/bin` and `~/.local/bin` automatically for `make` targets).
 3. **Run Baseline Quality Gates:**
 
    ```bash
@@ -101,7 +104,8 @@ Use these exact commands today to prepare a local Linux contributor workstation:
    # Render Go package docs and executable examples
    make doc
 
-   # Optional: Run JetBrains Qodana static analysis (requires Qodana CLI)
+   # Optional: Run JetBrains Qodana static analysis
+   # (requires `make tools-qodana` and QODANA_TOKEN in env or gitignored .local/secrets/qodana-token [chmod 600])
    make qodana
    ```
 

@@ -137,7 +137,7 @@ Root [`Makefile`](../Makefile) enforces this mechanically:
 | **GNU `make` & Bash** | GNU Make 4+, Bash 5+ | Canonical multi-module automation ([`Makefile`](../Makefile)) |
 | **Go CLI tools (`make tools`)** | `golangci-lint` v2, `govulncheck`, `buf` | Linting (`.golangci.yml`), CVE reachability, Protobuf lint/breaking/codegen |
 | **Docker Engine + Compose** | Current stable *(Phase 1+)* | Local `postgres:19-alpine`, disk-encrypted NATS JetStream, Testcontainers, Linux OCI builds |
-| **JetBrains Qodana CLI** | Optional *(recommended)* | Cross-file GoLand static analysis & doc checks ([`qodana.yaml`](../qodana.yaml)) |
+| **JetBrains Qodana CLI** | Optional *(recommended; pinned `v2026.3.2` via `make tools-qodana`)* | Cross-file GoLand static analysis & doc checks ([`qodana.yaml`](../qodana.yaml)) — **do not** use `go install github.com/JetBrains/qodana-cli@latest` (see [§9.3](#93-static-analysis-linting--security-gates-golangciyml-qodanayaml)) |
 | **Trivy** | Optional *(Phase 1+)* | Container image vulnerability scanning (`HIGH`, `CRITICAL`) |
 | **`kubectl` / `kind` / `k3d`** | Optional *(Phase 5)* | Local Kubernetes manifest, `NetworkPolicy`, and KEDA validation |
 
@@ -155,6 +155,9 @@ make help
 # 3. Install pinned Go developer tools (govulncheck, golangci-lint v2, buf)
 make tools
 export PATH="$(go env GOPATH)/bin:$PATH"
+
+# 3b. Optional (recommended): install pinned Linux Qodana CLI (SHA-256 verified)
+make tools-qodana
 
 # 4. Run the full baseline quality gate
 make check
@@ -182,7 +185,7 @@ make deps           # Downloads and verifies standalone module checksums (`go mo
 - **JetBrains GoLand (Primary Recommended IDE):**
   - Run `make work-use` once after cloning if you want GoLand to index all `libs/` and `services/` together via a local gitignored `go.work`, or open individual module directories.
   - Enable **Actions on Save**: `Reformat code` + `gofmt -s` (`Tools | Actions on Save`).
-  - Point **Qodana** (`Tools | Qodana`) to root [`qodana.yaml`](../qodana.yaml) (which runs `bootstrap: make deps` without needing `go.work`) to catch cross-file dataflow, nil-dereference, concurrency, and `ADR-0014` Go doc issues before pushing.
+  - Point **Qodana** (`Tools | Qodana`) to root [`qodana.yaml`](../qodana.yaml) (which runs `bootstrap: make deps` without needing `go.work`) to catch cross-file dataflow, nil-dereference, concurrency, and `ADR-0014` Go doc issues before pushing. For CLI and JetBrains Junie runs, install the pinned Linux binary via `make tools-qodana` and store your Qodana Cloud project token in gitignored `.local/secrets/qodana-token` (see [§9.3](#93-static-analysis-linting--security-gates-golangciyml-qodanayaml)).
   - On Windows/macOS hosts, use GoLand's **WSL2** or **Dev Containers / Docker** Go SDK & Run Target so builds and tests execute strictly inside Linux (`ADR-0023`).
 - **VS Code (`gopls`):**
   - Use the **Dev Containers** or **Remote - WSL** extension on macOS/Windows.
@@ -262,6 +265,7 @@ Every microservice under `services/<service-name>/` follows a uniform hexagonal/
 services/<service-name>/
 ├── go.mod                          # Standalone Go 1.27 module: github.com/ladrost/princesspink/services/<service-name>
 ├── go.sum
+├── LICENSE                         # Exact copy of root BSD-3-Clause LICENSE (required for deterministic Qodana License Audit)
 ├── VERSION                         # Independent SemVer (e.g., 0.1.0) read automatically by root Makefile
 ├── README.md                       # Compulsory ADR-0014 service doc (purpose, schema, RPC/HTTP/WS/NATS, config, ADRs)
 ├── CHANGELOG.md                    # Keep a Changelog per-service history (#16)
@@ -287,7 +291,7 @@ services/<service-name>/
 #### Scaffolding Checklist for a New Microservice
 
 1. Create `services/<service-name>/` following the layout above (`go mod init github.com/ladrost/princesspink/services/<service-name>`).
-2. Add `VERSION` (`0.1.0`), `README.md` (`ADR-0014`), `CHANGELOG.md` (Keep a Changelog), and Linux-only `Dockerfile` (`ADR-0023`).
+2. Add `LICENSE` (exact copy of root [`LICENSE`](../LICENSE) so Qodana License Audit recognizes the standalone module cleanly), `VERSION` (`0.1.0`), `README.md` (`ADR-0014`), `CHANGELOG.md` (Keep a Changelog), and Linux-only `Dockerfile` (`ADR-0023`).
 3. Optionally register the module in your local gitignored `go.work` (`make work-use && make work-sync`) and confirm standalone resolution with `GOWORK=off make check SERVICE=<service-name>`.
 4. Confirm discovery automatically: `make versions` lists `<service-name> 0.1.0`, and `GOWORK=off make check SERVICE=<service-name>` passes cleanly.
 
@@ -1167,7 +1171,68 @@ make docker-scan           # Trivy scan on built Linux images (HIGH, CRITICAL)
 
 #### JetBrains Qodana ([`qodana.yaml`](../qodana.yaml))
 
-Qodana (`jetbrains/qodana-go`, `qodana.recommended`, `failThreshold: 0`) runs automatically on Linux GitHub Actions CI (`.github/workflows/ci.yml` `qodana` job with SARIF upload) and locally via `make qodana` / GoLand, complementing `golangci-lint` with deep cross-file IDE dataflow, nil-dereference, unused-symbol, concurrency, and explicit Go doc inspections (`GoExportedElementShouldHaveComment`, `GoCommentStart`, `GoCommentLeadingSpace`), excluding `libs/proto/gen`, `bin`, and `.coverage`. Fix reported warnings at the root cause—never silence them with bare `//noinspection`.
+Qodana (`qodana-go` in native mode [`withinDocker: false`], `qodana.recommended`, `failThreshold: 0`) runs automatically on Linux GitHub Actions CI (`.github/workflows/ci.yml` `qodana` job with SARIF upload) and locally via `make qodana` / GoLand, complementing `golangci-lint` with deep cross-file IDE dataflow, nil-dereference, unused-symbol, concurrency, explicit Go doc inspections (`GoExportedElementShouldHaveComment`, `GoCommentStart`, `GoCommentLeadingSpace`), and **third-party License Audit** (`CheckDependencyLicenses`, `raiseLicenseProblems: true`, and `failureConditions.dependencyLicenses: {failOnProhibited: true, failOnUnknown: true}` under the `BSD-3-Clause` project license), excluding `libs/proto/gen`, `bin`, `.coverage`, and `.local`. Fix reported warnings at the root cause—never silence them with bare `//noinspection`.
+
+##### Third-Party License Audit Policy (`CheckDependencyLicenses`)
+
+- **Strict `BSD-3-Clause` Compatibility Gate:** [`qodana.yaml`](../qodana.yaml) enables `CheckDependencyLicenses`, sets `raiseLicenseProblems: true` so findings appear in CLI output and SARIF reports, and enforces `failureConditions.dependencyLicenses` (`failOnProhibited: true` and `failOnUnknown: true`).
+- **Per-Module `LICENSE` Files:** Every standalone Go module (`libs/<mod>/` and `services/<svc>/`) includes a copy of root [`LICENSE`](../LICENSE) (`BSD-3-Clause`) so Qodana resolves first-party modules deterministically without relying on remote `pkg.go.dev` lookups.
+- **Narrow Exceptions Only:** Only `BSD-3-CLAUSE-NO-TRADEMARK` (standard permissive Go/BSD-3-Clause text used by `github.com/klauspost/compress`) is added under `licenseRules.allowed` for `BSD-3-Clause`. `github.com/hashicorp/golang-lru/v2` (`MPL-2.0`) is narrowly listed in `dependencyIgnores` strictly because it appears only in upstream `modernc.org/libc.test`'s unlinked test graph (`go list -deps` and `go list -test -deps` confirm zero linkage into PrincessPink binaries or tests on `linux/amd64` and `linux/arm64`), keeping `MPL-2.0` and all other copyleft licenses prohibited globally. Never globally allow copyleft licenses in `licenseRules`.
+
+##### Installing Qodana CLI on Linux (`make tools-qodana`)
+
+> **Important Pitfall — Do NOT Use `go install github.com/JetBrains/qodana-cli@latest`:** Although JetBrains' Quick Start page lists `go install github.com/JetBrains/qodana-cli@latest`, the upstream `github.com/JetBrains/qodana-cli` module never added a v2+ Go module suffix and moved its entrypoint to `./cli`. As a result, `go install ...@latest` silently installs the obsolete May 2022 **`v1.1.1`** build named **`qodana-cli`** (`qodana version dev`), which lacks native mode (`--within-docker`), `--only-directory`, and modern `qodana-go` support required by [`qodana.yaml`](../qodana.yaml) and [`Makefile`](../Makefile). If you previously ran that command, remove the unused legacy binary (`rm -f "$(go env GOPATH)/bin/qodana-cli"`).
+
+Install the pinned Linux Qodana CLI (`QODANA_VERSION`, matching `.github/workflows/ci.yml`'s `v2026.3.2`) directly from JetBrains' official GitHub Release tarball with SHA-256 verification:
+
+```bash
+# Recommended: downloads & SHA-256-verifies Linux qodana (x86_64 or arm64) into $(go env GOBIN) or $(go env GOPATH)/bin
+make tools-qodana
+
+# Alternative: JetBrains official Linux installer (installs to ~/.local/bin/qodana by default)
+curl -fsSL https://jb.gg/qodana-cli/install | bash -s -- v2026.3.2
+```
+
+Root [`Makefile`](../Makefile) automatically appends both `$(go env GOBIN)` / `$(go env GOPATH)/bin` and `~/.local/bin` to `PATH`, so `make qodana` locates `qodana` reliably in interactive terminals, CI, and non-login shells used by IDE agents such as **JetBrains Junie**.
+
+##### Where to Store `QODANA_TOKEN`
+
+Because `qodana-go` requires a Qodana Cloud project token (open-source projects receive a free Qodana Cloud license), store `QODANA_TOKEN` according to your execution context:
+
+| Context | Recommended Location | Notes |
+| :--- | :--- | :--- |
+| **Local Linux `make qodana` & JetBrains Junie *(Recommended)*** | **`.local/secrets/qodana-token`** *(mode `0600`, single-line raw token)* | Gitignored via `.local/` in [`.gitignore`](../.gitignore), excluded from Qodana scans in [`qodana.yaml`](../qodana.yaml), untouched by `deploy/local/init-secrets.sh`, and loaded automatically by `make qodana` via `QODANA_TOKEN_FILE` without echoing the secret or requiring shell profile exports in non-login agent subshells. |
+| **Interactive Shell / Direct `qodana scan`** | `export QODANA_TOKEN="<token>"` *(or `QODANA_LICENSE_ONLY_TOKEN`)* | Environment variables take precedence over `QODANA_TOKEN_FILE` in `make qodana`. Prefer interactive/history-safe entry over hardcoding tokens in shell history. |
+| **JetBrains GoLand IDE** | `Tools \| Qodana` / Qodana Cloud sign-in | Managed directly by GoLand's built-in Qodana plugin. |
+| **GitHub Actions CI (`.github/workflows/ci.yml`)** | Repository Actions secret **`QODANA_TOKEN`** | Configured under `Settings → Secrets and variables → Actions → Repository secrets`; fork PRs skip Qodana safely when unavailable. |
+
+To create `.local/secrets/qodana-token` locally without leaking the token into shell history:
+
+```bash
+mkdir -p .local/secrets && chmod 700 .local/secrets
+read -rs -p 'QODANA_TOKEN: ' tok && printf '%s\n' "$tok" > .local/secrets/qodana-token && unset tok && echo
+chmod 600 .local/secrets/qodana-token
+```
+
+Then run full-workspace or single-module scans:
+
+```bash
+make qodana                          # Full workspace scan (loads .local/secrets/qodana-token automatically)
+make qodana MODULE=libs/uuid         # Fast scoped scan for one shared library
+make qodana SERVICE=user-admin       # Fast scoped scan for one microservice
+```
+
+> **Note on `GOWORK=off` and `make qodana`:** Do **not** run `GOWORK=off make qodana` while a local gitignored `go.work` file exists in the repository root—GoLand/Qodana detects `go.work` and runs `go list` from `.`, which fails under `GOWORK=off` and silently skips dependency & license audit (`Makefile` fails fast if both are present). In CI (where `go.work` does not exist), `GOWORK=off` scans every standalone `libs/*` and `services/*` module cleanly; locally, either run `make qodana` normally or remove gitignored `go.work` / `go.work.sum` before testing standalone mode.
+
+**Security Rule:** Never commit `.local/secrets/qodana-token` or `.env`, never place tokens in `qodana.yaml`, `Makefile`, or `.junie/`, and never pass `--token` on the command line (CLI arguments are visible in process listings).
+
+##### Running Qodana via JetBrains Junie
+
+Always let Junie invoke Qodana through **`make qodana`** (or `make qodana MODULE=<path>` / `SERVICE=<name>`) rather than calling `qodana` directly:
+
+- `Makefile` resolves `qodana` from `$(go env GOBIN)` / `$(go env GOPATH)/bin` and `~/.local/bin` even when Junie runs in a minimal non-login shell.
+- `Makefile` loads `QODANA_TOKEN` from `.local/secrets/qodana-token` inside the subshell environment so Junie never needs to read or print the token file itself—and it works even under Junie's `--sandbox` mode because `.local/secrets/qodana-token` lives inside the repository root.
+- If you run Junie CLI without Brave mode and want to avoid repeated approval prompts for Qodana commands, you may optionally add a prefix rule for `make qodana` in your user-level `~/.junie/allowlist.json` (`rules.executables`).
 
 ### 9.4 Debugging & Performance Profiling (`pprof`, `trace`, Delve, `benchstat`)
 
@@ -1213,7 +1278,7 @@ AI coding tools (such as JetBrains Junie or GitHub Copilot) are welcome open-sou
 
 - Always point the assistant to [`AGENTS.md`](../AGENTS.md), this Developer Guide, and the specific ADRs governing the task.
 - Review **every single line** of generated code, SQL, tests, and comments yourself—watch carefully for subtle violations such as hardcoded biological magic numbers, bare `//nolint` directives, syntax-narrating comment bloat, missing `REPLAY_IMMUTABLE` or `0 DP` guards, direct `google/uuid` usage, or cross-schema coupling.
-- Execute the real `Makefile` verification commands (`make check`, `make doc`, `make test-sim`, `make test-integration`) locally on Linux before opening a PR; the human author remains fully accountable for code quality, security, and BSD-3-Clause license compliance.
+- Execute the real `Makefile` verification commands (`make check`, `make doc`, `make qodana`, plus applicable `make test-sim` and `make test-integration`) locally on Linux before opening a PR; the human author remains fully accountable for code quality, security, and BSD-3-Clause license compliance. For Qodana in Junie sessions, ensure `make tools-qodana` has installed `qodana` and place your project token in gitignored `.local/secrets/qodana-token` (`chmod 600`; see [§9.3](#93-static-analysis-linting--security-gates-golangciyml-qodanayaml))—never read, print, or commit secret files.
 
 ### 10.3 GitHub Actions CI/CD Parity & Independent SemVer Releases
 

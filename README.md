@@ -151,8 +151,14 @@ make help
 # Install pinned Go developer tooling (golangci-lint v2, govulncheck, buf)
 make tools
 
+# Optional: install pinned Linux Qodana CLI (SHA-256 verified)
+make tools-qodana
+
 # Run the full CI quality gate (fmt-check, vet, lint, test-race, vuln)
 make check
+
+# Optional: run JetBrains Qodana Go static analysis (reads QODANA_TOKEN or .local/secrets/qodana-token)
+make qodana
 
 # Scope checks to a single shared library or microservice
 make check MODULE=libs/uuid

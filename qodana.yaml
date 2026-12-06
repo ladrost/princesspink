@@ -16,9 +16,38 @@ bootstrap: make deps
 
 failThreshold: 0
 
+# Surface License Audit findings in Qodana problems/SARIF output and enforce
+# license compliance as a quality gate (requires Qodana Ultimate Plus).
+raiseLicenseProblems: true
+failureConditions:
+  dependencyLicenses:
+    failOnProhibited: true
+    failOnUnknown: true
+
+# Standard permissive BSD-3-Clause variant used by github.com/klauspost/compress
+# (classified as Permissive in Qodana's license dictionary but uncategorized in
+# the default BSD-3-Clause compatibility matrix).
+licenseRules:
+  - keys:
+      - "BSD-3-Clause"
+    allowed:
+      - "BSD-3-CLAUSE-NO-TRADEMARK"
+
+# Unlinked upstream test-only transitive dependency of modernc.org/libc.test
+# (modernc.org/sqlite -> modernc.org/libc -> modernc.org/libc.test ->
+# modernc.org/ccgo/v4 -> modernc.org/gc/v3 -> github.com/hashicorp/golang-lru/v2,
+# MPL-2.0). Absent from PrincessPink runtime and test build graphs on
+# linux/amd64 and linux/arm64; scoped here rather than allowing MPL-2.0 globally
+# in licenseRules so real copyleft dependencies remain strictly prohibited.
+dependencyIgnores:
+  - name: "github.com/hashicorp/golang-lru/v2"
+
 profile:
   name: qodana.recommended
   inspections:
+    # Third-party dependency license audit (ADR-0009, LICENSE: BSD-3-Clause)
+    - inspection: CheckDependencyLicenses
+      enabled: true
     # Compulsory Go source code documentation inspections (ADR-0014)
     - inspection: GoExportedElementShouldHaveComment
       enabled: true
@@ -69,3 +98,4 @@ profile:
         - "libs/proto/gen"
         - "bin"
         - ".coverage"
+        - ".local"

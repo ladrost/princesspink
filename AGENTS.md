@@ -135,9 +135,9 @@ Respect these domain rules across all services and tests:
 
 - **Multi-Module Layout:** Go **1.27.4+** is the sole programming language for the project ([ADR-0011](docs/architecture/ADR-0011-go-as-sole-programming-language.md); no planned polyglot splits with Python, Rust, C++, or other languages), organized as standalone Go modules under `libs/<module>` and `services/<service>` (no root `go.mod`; CI runs `GO_VERSION: '1.27.4'` with `GOWORK=off`; `go.work` / `go.work.sum` are gitignored optional local developer convenience files created via `make work-use`).
 - **Target OS & Binaries — Linux Only in Dev, Test & Prod ([ADR-0023](docs/architecture/ADR-0023-linux-binaries-only-for-dev-test-and-prod.md)):** Every build, test run, container image, and release artifact across **Dev**, **Test**, and **Prod** targets **Linux binaries exclusively** (`GOOS=linux`, `CGO_ENABLED=0`, `linux/amd64` and `linux/arm64`). **Windows and macOS binaries are neither published, tested, nor used.** Never add `GOOS=windows`/`GOOS=darwin` targets, non-Linux `PLATFORMS`, `windows-latest`/`macos-latest` CI runners, Windows/macOS release binaries, or `*_windows.go`/`*_darwin.go` (`//go:build windows` / `//go:build darwin`) code; Windows/macOS contributors must work inside a Linux execution environment (Linux Dev Container / Docker Linux container, Linux VM, or Windows WSL2 running Linux).
-- **Shared Packages (`libs/`):** Reusable platform libraries (`libs/logging`, `libs/telemetry`, `libs/proto`, `libs/config`, `libs/uuid`, and `libs/crypto`). Keep them small, well-tested, free of service-specific business logic, and equipped with `README.md`, package `doc.go`, and runnable `Example*` tests ([ADR-0014](docs/architecture/ADR-0014-compulsory-go-and-open-source-source-code-documentation.md)).
+- **Shared Packages (`libs/`):** Reusable platform libraries (`libs/logging`, `libs/telemetry`, `libs/proto`, `libs/config`, `libs/uuid`, and `libs/crypto`). Keep them small, well-tested, free of service-specific business logic, and equipped with `LICENSE` (copy of root BSD-3-Clause [`LICENSE`](LICENSE) for deterministic Qodana License Audit resolution), `README.md`, package `doc.go`, and runnable `Example*` tests ([ADR-0014](docs/architecture/ADR-0014-compulsory-go-and-open-source-source-code-documentation.md)).
 - **Microservices (`services/<service-name>/`):** Independently buildable, deployable, and semantically versioned services:
-  - Must contain `go.mod`, a `VERSION` file (SemVer, e.g. `0.1.0`), `README.md`, `cmd/<service-name>/main.go` (or `cmd/server/main.go`), and `internal/` packages (with `doc.go` for multi-file packages) for private domain/adapter code.
+  - Must contain `go.mod`, `LICENSE` (copy of root BSD-3-Clause [`LICENSE`](LICENSE)), a `VERSION` file (SemVer, e.g. `0.1.0`), `README.md`, `cmd/<service-name>/main.go` (or `cmd/server/main.go`), and `internal/` packages (with `doc.go` for multi-file packages) for private domain/adapter code.
   - Release tags follow `<service-name>/v<VERSION>`.
   - Embed `Version`, `Commit`, and `BuildDate` via `-ldflags` (handled automatically by `make build`).
 - **Communication Boundaries, WebSocket Classification & Cloud Network Isolation ([ADR-0012](docs/architecture/ADR-0012-private-subnet-isolation-and-encrypted-cloud-communication.md), [ADR-0022](docs/architecture/ADR-0022-websocket-website-ui-counterparts-and-internal-data-transfer.md)):**
@@ -251,10 +251,11 @@ Always use the root `Makefile` (ADR-0008) to build, lint, scan, and test so loca
 1. **`gofmt -s`** (`make fmt`, `make fmt-check`) — Enforces canonical Go formatting, simplification, and Go 1.19+ doc comment formatting.
 2. **`go vet`** (`make vet`) — Catches suspicious constructs, `printf` mismatches, and lock copying.
 3. **`golangci-lint` v2** (`make lint`) — Primary Go meta-linter suite configured in root [`.golangci.yml`](.golangci.yml), enforcing compulsory source code documentation ([ADR-0014](docs/architecture/ADR-0014-compulsory-go-and-open-source-source-code-documentation.md): `godoclint`, `revive` `exported`/`package-comments`/`comment-spacings`, `staticcheck` including `ST1000`/`ST1020`–`ST1022`, `godot`, `testableexamples`, `goheader` SPDX BSD-3-Clause check, `misspell`, `dupword`, and `nolintlint` requiring specific linter + justification) alongside `errcheck`, `govet`, `gosec`, `sloglint`, `spancheck`, `promlinter`, `protogetter`, and `containedctx`.
-4. **JetBrains Qodana (`jetbrains/qodana-go`)** (`make qodana`) — **Additional static analysis linter** configured in root [`qodana.yaml`](qodana.yaml) using the `qodana.recommended` Go inspection profile with explicit compulsory Go doc inspections (`GoExportedElementShouldHaveComment`, `GoCommentStart`, `GoCommentLeadingSpace`):
-   - Runs automatically on Linux GitHub Actions CI (`.github/workflows/ci.yml` `qodana` job, `failThreshold: 0`, SARIF upload to GitHub Code Scanning), and locally via `make qodana` (or `qodana scan --fail-threshold 0`) when the Qodana CLI is installed, or via JetBrains GoLand (`Tools | Qodana`).
-   - Complements `golangci-lint` with deep cross-file GoLand/IDE dataflow, nil-dereference, unused-symbol, concurrency, error-handling, documentation, and dependency-health inspections.
-   - Generated Protobuf bindings (`libs/proto/gen`), build binaries (`bin`), and coverage output (`.coverage`) are excluded in `qodana.yaml`.
+4. **JetBrains Qodana (`qodana-go`, native mode)** (`make qodana`) — **Additional static analysis linter & License Audit gate** configured in root [`qodana.yaml`](qodana.yaml) (`withinDocker: false`, `qodana.recommended`, `failThreshold: 0`, `raiseLicenseProblems: true`, `failureConditions.dependencyLicenses: {failOnProhibited: true, failOnUnknown: true}`) with explicit third-party license audit (`CheckDependencyLicenses`) and compulsory Go doc inspections (`GoExportedElementShouldHaveComment`, `GoCommentStart`, `GoCommentLeadingSpace`):
+   - Runs automatically on Linux GitHub Actions CI (`.github/workflows/ci.yml` `qodana` job, `failThreshold: 0`, SARIF upload to GitHub Code Scanning), and locally via **`make qodana`** (always invoke via `make qodana`, not bare `qodana`, so `Makefile` resolves `$(go env GOBIN)` / `$(go env GOPATH)/bin` and `~/.local/bin` on `PATH` and loads `QODANA_TOKEN` from gitignored `.local/secrets/qodana-token` via `QODANA_TOKEN_FILE`), or via JetBrains GoLand (`Tools | Qodana`).
+   - Install/update the pinned Linux CLI (`v2026.3.2`) via **`make tools-qodana`** (SHA-256 verified)—**never** use `go install github.com/JetBrains/qodana-cli@latest`, which installs obsolete May 2022 `v1.1.1` as `qodana-cli` lacking native mode (`--within-docker`) and `--only-directory`. Never read, print, log, or commit `.local/secrets/qodana-token`.
+   - Complements `golangci-lint` with deep cross-file GoLand/IDE dataflow, nil-dereference, unused-symbol, concurrency, error-handling, documentation, and dependency-license compliance inspections (enforcing `BSD-3-Clause` compatibility; never weaken `licenseRules` to allow copyleft licenses globally).
+   - Generated Protobuf bindings (`libs/proto/gen`), build binaries (`bin`), coverage output (`.coverage`), and local secrets (`.local`) are excluded in `qodana.yaml`.
    - Fix reported Qodana warnings at the root cause; do not suppress inspections with `//noinspection` unless there is a documented, unavoidable false positive.
 5. **`go doc`** (`make doc`) — Renders package documentation and verified executable examples (`go doc -all -ex`) across workspace modules (or `MODULE=<path>` / `SERVICE=<name>`).
 6. **`govulncheck`** (`make vuln`) — Scans Go dependencies for reachable known vulnerabilities.
@@ -270,6 +271,9 @@ make help
 # Install pinned core Go tools (golangci-lint v2, govulncheck, buf)
 make tools
 
+# Optional: install pinned Linux Qodana CLI (SHA-256 verified; do not use `go install ...qodana-cli@latest`)
+make tools-qodana
+
 # Full standard CI quality gate (fmt-check, vet, lint, test-race, vuln)
 make check
 
@@ -282,8 +286,10 @@ make doc
 make doc MODULE=libs/uuid
 make doc SERVICE=user-admin
 
-# Run JetBrains Qodana Go static analysis linter (uses root qodana.yaml)
+# Run JetBrains Qodana Go static analysis linter (uses root qodana.yaml & QODANA_TOKEN or .local/secrets/qodana-token)
 make qodana
+make qodana MODULE=libs/uuid
+make qodana SERVICE=user-admin
 
 # Deterministic fixed-seed simulation cohort tests
 make test-sim

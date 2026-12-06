@@ -44,6 +44,8 @@ Running `make dev-up` executes [`deploy/local/init-secrets.sh`](init-secrets.sh)
   - `.local/secrets/kek-stats` (`STATS_KEK_FILE`)
   - `.local/secrets/kek-sysadmin` (`SYSADMIN_KEK_FILE`)
   - `.local/secrets/kek-sqlite-gametes` (`SQLITE_GAMETES_KEK_FILE`)
+- **Optional user-supplied local developer tokens (never created or overwritten by `init-secrets.sh`):**
+  - `.local/secrets/qodana-token` (`QODANA_TOKEN_FILE`, mode `0600`) — Optional Qodana Cloud project token loaded automatically by `make qodana` when `QODANA_TOKEN` is unset (recommended for local runs and JetBrains Junie sessions; `.local` is excluded from Qodana scans in [`qodana.yaml`](../../qodana.yaml)).
 
 > **Never commit `.local/` or `.env` files to Git.**
 

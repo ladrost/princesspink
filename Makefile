@@ -11,24 +11,27 @@ SHELL        := /usr/bin/env bash
 # ------------------------------------------------------------------------------
 # Tooling & Configuration
 # ------------------------------------------------------------------------------
-GO            ?= go
-GOFMT         ?= gofmt
-GOLANGCI_LINT ?= golangci-lint
-QODANA        ?= qodana
-QODANA_FLAGS  ?=
-GOVULNCHECK   ?= govulncheck
-BUF           ?= buf
-DOCKER        ?= docker
-TRIVY         ?= trivy
+GO                ?= go
+GOFMT             ?= gofmt
+GOLANGCI_LINT     ?= golangci-lint
+QODANA            ?= qodana
+QODANA_FLAGS      ?=
+QODANA_TOKEN_FILE ?= .local/secrets/qodana-token
+GOVULNCHECK       ?= govulncheck
+BUF               ?= buf
+DOCKER            ?= docker
+TRIVY             ?= trivy
 
-# Pinned Go developer tool versions for reproducible local and CI runs (installed via 'make tools').
+# Pinned developer tool versions for reproducible local and CI runs (installed via 'make tools' / 'make tools-qodana').
 # Update these versions during scheduled Go/toolchain upgrades.
 GOLANGCI_LINT_VERSION ?= v2.15.0
 GOVULNCHECK_VERSION   ?= v1.10.0
 BUF_VERSION           ?= v1.75.0
+QODANA_VERSION        ?= v2026.3.2
 
-# Append Go's tool install directory (GOBIN or GOPATH/bin) as a PATH fallback so
-# binaries installed via 'make tools' are found in non-login shells and CI steps.
+# Append Go's tool install directory (GOBIN or GOPATH/bin) and ~/.local/bin as
+# PATH fallbacks so binaries installed via 'make tools', 'make tools-qodana', or
+# JetBrains' Qodana installer are found in non-login shells, CI, and AI-agent sessions.
 GO_BIN_DIR := $(shell $(GO) env GOBIN 2>/dev/null)
 ifeq ($(strip $(GO_BIN_DIR)),)
 GO_PATH_DIR := $(shell $(GO) env GOPATH 2>/dev/null)
@@ -36,8 +39,12 @@ ifneq ($(strip $(GO_PATH_DIR)),)
 GO_BIN_DIR := $(GO_PATH_DIR)/bin
 endif
 endif
+QODANA_INSTALL_DIR ?= $(if $(strip $(GO_BIN_DIR)),$(GO_BIN_DIR),$(if $(strip $(HOME)),$(HOME)/.local/bin,))
 ifneq ($(strip $(GO_BIN_DIR)),)
 export PATH := $(PATH):$(GO_BIN_DIR)
+endif
+ifneq ($(strip $(HOME)),)
+export PATH := $(PATH):$(HOME)/.local/bin
 endif
 
 BIN_DIR       ?= bin
@@ -160,6 +167,8 @@ help: ## Display this help message
 	@printf "  make check MODULE=libs/uuid               # Run quality gate for a single shared library\n"
 	@printf "  make test-race SERVICE=user-admin         # Run Linux race-enabled tests for one microservice\n"
 	@printf "  make doc MODULE=libs/config               # Render Go docs & examples for a single module\n"
+	@printf "  make qodana MODULE=libs/uuid              # Run JetBrains Qodana Go static analysis on one module\n"
+	@printf "  make tools-qodana                         # Install pinned Linux Qodana CLI (SHA-256 verified)\n"
 	@printf "  make build SERVICE=sim-gamete-surface     # Build a single static Linux microservice binary\n"
 	@printf "  make proto-lint                           # Lint Protobuf contracts under libs/proto/\n"
 	@printf "  make proto-gen-check                      # Verify committed Go stubs under libs/proto/gen/go/\n"
@@ -465,14 +474,52 @@ qodana: require-linux-host ## Run JetBrains Qodana Go static analysis using qoda
 		echo "Error: Go module not found at $(SCOPE_MODULE)/go.mod" >&2; \
 		exit 1; \
 	fi; \
-	command -v $(QODANA) >/dev/null 2>&1 || { echo "Error: $(QODANA) CLI is not installed (see https://www.jetbrains.com/help/qodana/qodana-cli.html)." >&2; exit 1; }; \
+	if [ "$${GOWORK:-}" = "off" ] && [ -f go.work ]; then \
+		echo "Error: cannot run 'make qodana' with GOWORK=off while a local 'go.work' file exists." >&2; \
+		echo "GoLand/Qodana detects 'go.work' and runs 'go list' from the repo root, which fails under GOWORK=off and silently skips dependency & license audit." >&2; \
+		echo "Run 'make qodana' without GOWORK=off, or remove gitignored 'go.work' / 'go.work.sum' first for a standalone CI-parity scan." >&2; \
+		exit 1; \
+	fi; \
+	if ! command -v "$(QODANA)" >/dev/null 2>&1; then \
+		if [ "$(QODANA)" = "qodana" ] && command -v qodana-cli >/dev/null 2>&1; then \
+			echo "Error: '$(QODANA)' was not found on PATH, though legacy 'qodana-cli' was detected." >&2; \
+			echo "Note: 'go install github.com/JetBrains/qodana-cli@latest' installs outdated v1.1.1 (May 2022) without native mode or --only-directory." >&2; \
+			echo "Run 'make tools-qodana' to install pinned Linux Qodana CLI $(QODANA_VERSION) into '$(QODANA_INSTALL_DIR)'." >&2; \
+		else \
+			echo "Error: $(QODANA) CLI is not installed (run 'make tools-qodana' or see https://www.jetbrains.com/help/qodana/quick-start.html#quickstart-prerequisites-qodana-cli)." >&2; \
+		fi; \
+		exit 1; \
+	fi; \
+	scan_help="$$("$(QODANA)" scan --help 2>&1 || true)"; \
+	if ! printf '%s\n' "$$scan_help" | grep -q -- '--within-docker' || ! printf '%s\n' "$$scan_help" | grep -q -- '--only-directory'; then \
+		echo "Error: '$(QODANA)' does not support native mode (--within-docker) or --only-directory required by qodana.yaml and Makefile." >&2; \
+		echo "If you installed via 'go install github.com/JetBrains/qodana-cli@latest' (v1.1.1), run 'make tools-qodana' to install pinned Linux Qodana CLI $(QODANA_VERSION)." >&2; \
+		exit 1; \
+	fi; \
+	qodana_token="$${QODANA_TOKEN:-}"; \
+	qodana_license_token="$${QODANA_LICENSE_ONLY_TOKEN:-}"; \
+	if [ -z "$$qodana_token" ] && [ -z "$$qodana_license_token" ] && [ -n "$(QODANA_TOKEN_FILE)" ] && [ -f "$(QODANA_TOKEN_FILE)" ]; then \
+		token_mode="$$(stat -c '%a' "$(QODANA_TOKEN_FILE)" 2>/dev/null || true)"; \
+		if [ -n "$$token_mode" ] && [ "$$token_mode" != "600" ] && [ "$$token_mode" != "400" ]; then \
+			echo "Warning: '$(QODANA_TOKEN_FILE)' has mode $$token_mode; restrict it with 'chmod 600 $(QODANA_TOKEN_FILE)'." >&2; \
+		fi; \
+		qodana_token="$$(tr -d '\r\n' < "$(QODANA_TOKEN_FILE)" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$$//')"; \
+	fi; \
+	if [ -z "$$qodana_token" ] && [ -z "$$qodana_license_token" ]; then \
+		echo "Error: QODANA_TOKEN is required to run Qodana for Go (qodana-go)." >&2; \
+		echo "Save your Qodana Cloud project token to '$(QODANA_TOKEN_FILE)' (chmod 600; gitignored under .local/) or export QODANA_TOKEN in your shell." >&2; \
+		exit 1; \
+	fi; \
+	if [ -n "$$qodana_token" ]; then \
+		export QODANA_TOKEN="$$qodana_token"; \
+	fi; \
 	goroot="$$($(GO) env GOROOT)"; \
 	if [ -n "$(SCOPE_MODULE)" ]; then \
 		echo "==> [qodana] $(SCOPE_MODULE)"; \
-		GOROOT="$$goroot" $(QODANA) scan --only-directory "$(SCOPE_MODULE)" --fail-threshold 0 --print-problems $(QODANA_FLAGS); \
+		GOROOT="$$goroot" "$(QODANA)" scan --only-directory "$(SCOPE_MODULE)" --fail-threshold 0 --print-problems $(QODANA_FLAGS); \
 	else \
 		echo "==> [qodana] workspace"; \
-		GOROOT="$$goroot" $(QODANA) scan --fail-threshold 0 --print-problems $(QODANA_FLAGS); \
+		GOROOT="$$goroot" "$(QODANA)" scan --fail-threshold 0 --print-problems $(QODANA_FLAGS); \
 	fi
 
 .PHONY: vuln
@@ -763,6 +810,41 @@ tools: require-linux-host ## Install pinned Go developer tools (golangci-lint, g
 	$(GO) install golang.org/x/vuln/cmd/govulncheck@$(GOVULNCHECK_VERSION)
 	$(GO) install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(GOLANGCI_LINT_VERSION)
 	$(GO) install github.com/bufbuild/buf/cmd/buf@$(BUF_VERSION)
+
+.PHONY: tools-qodana
+tools-qodana: require-linux-host ## Install pinned Linux Qodana CLI (SHA-256 verified) into QODANA_INSTALL_DIR
+	@if [ -z "$(QODANA_INSTALL_DIR)" ]; then \
+		echo "Error: could not determine QODANA_INSTALL_DIR (set QODANA_INSTALL_DIR=<dir> explicitly)." >&2; \
+		exit 1; \
+	fi; \
+	command -v curl >/dev/null 2>&1 || { echo "Error: curl is required to install Qodana CLI." >&2; exit 1; }; \
+	command -v tar >/dev/null 2>&1 || { echo "Error: tar is required to install Qodana CLI." >&2; exit 1; }; \
+	command -v sha256sum >/dev/null 2>&1 || { echo "Error: sha256sum is required to verify Qodana CLI." >&2; exit 1; }; \
+	arch="$$(uname -m)"; \
+	case "$$arch" in \
+		x86_64|amd64) asset="qodana_linux_x86_64.tar.gz" ;; \
+		aarch64|arm64) asset="qodana_linux_arm64.tar.gz" ;; \
+		*) echo "Error: unsupported Linux architecture '$$arch' for Qodana CLI (supported: x86_64, aarch64/arm64; see ADR-0023)." >&2; exit 1 ;; \
+	esac; \
+	base_url="https://github.com/JetBrains/qodana-cli/releases/download/$(QODANA_VERSION)"; \
+	tmp_dir="$$(mktemp -d)"; \
+	trap 'rm -rf -- "$$tmp_dir"' EXIT; \
+	echo "==> [tools-qodana] downloading $$asset ($(QODANA_VERSION))"; \
+	curl -fsSL "$$base_url/checksums.txt" -o "$$tmp_dir/checksums.txt"; \
+	curl -fsSL "$$base_url/$$asset" -o "$$tmp_dir/$$asset"; \
+	expected_line="$$(awk -v f="$$asset" '$$2 == f { print; found = 1; exit } END { exit(found ? 0 : 1) }' "$$tmp_dir/checksums.txt")" || { \
+		echo "Error: checksum entry for '$$asset' not found in checksums.txt." >&2; \
+		exit 1; \
+	}; \
+	printf '%s\n' "$$expected_line" > "$$tmp_dir/expected.sha256"; \
+	(cd "$$tmp_dir" && sha256sum -c expected.sha256); \
+	tar -xzf "$$tmp_dir/$$asset" -C "$$tmp_dir" qodana; \
+	mkdir -p "$(QODANA_INSTALL_DIR)"; \
+	install -m 0755 "$$tmp_dir/qodana" "$(QODANA_INSTALL_DIR)/qodana"; \
+	echo "==> [tools-qodana] installed $$("$(QODANA_INSTALL_DIR)/qodana" --version) -> $(QODANA_INSTALL_DIR)/qodana"; \
+	if [ -x "$(QODANA_INSTALL_DIR)/qodana-cli" ]; then \
+		echo "Note: legacy '$(QODANA_INSTALL_DIR)/qodana-cli' (from 'go install') is unused by 'make qodana' and can be removed with: rm -f '$(QODANA_INSTALL_DIR)/qodana-cli'"; \
+	fi
 
 .PHONY: clean
 clean: ## Remove build binaries and test coverage artifacts
