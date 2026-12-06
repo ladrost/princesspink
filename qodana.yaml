@@ -69,3 +69,4 @@ profile:
         - "libs/proto/gen"
         - "bin"
         - ".coverage"
+        - ".local"

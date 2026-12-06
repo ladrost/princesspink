@@ -120,7 +120,7 @@ Significant architectural decisions—such as introducing a new shared library, 
 
 - **[Docker](https://www.docker.com/) (with Docker Compose)** — Required for Testcontainers integration tests (`make test-integration`), container image builds (`make docker-build`), and local stacks (`make dev-up` / `make dev-down`).
 - **[PostgreSQL](https://www.postgresql.org/) 19+** — Minimum supported major version ([ADR-0001](docs/architecture/ADR-0001-minimum-postgresql-version.md)), required for native `uuidv7()`, `RETURNING OLD, NEW`, `REPACK (CONCURRENTLY)`, and `ON CONFLICT DO SELECT`. Using Docker (`postgres:19-alpine`) is recommended for local/CI parity. Use PG 19 auto-scaling `io_method = worker` (`io_min_workers`/`io_max_workers`); do not supply removed PG 18 `io_workers` or enable `io_uring` (unsupported on Azure Database for PostgreSQL Flexible Server).
-- **[JetBrains Qodana CLI](https://www.jetbrains.com/help/qodana/qodana-cli.html)** (or JetBrains GoLand `Tools | Qodana`) — Runs `jetbrains/qodana-go` using root [`qodana.yaml`](qodana.yaml) via `make qodana`.
+- **[JetBrains Qodana CLI](https://www.jetbrains.com/help/qodana/quick-start.html#quickstart-prerequisites-qodana-cli)** (installed via `make tools-qodana`, or JetBrains GoLand `Tools | Qodana`) — Runs `qodana-go` in native mode using root [`qodana.yaml`](qodana.yaml) via `make qodana` (**do not** install with `go install github.com/JetBrains/qodana-cli@latest`, which installs obsolete `v1.1.1` `qodana-cli` without native mode or `--only-directory`).
 - **[Trivy](https://trivy.dev/)** — Container vulnerability scanning (`make docker-scan`).
 - **`kubectl` / `kind` / `k3d`** — Local Kubernetes cluster validation for AKS manifests.
 
@@ -152,13 +152,14 @@ Inspect all available build, test, lint, and release targets:
 make help
 ```
 
-Install the core Go developer tools (`govulncheck`, `golangci-lint` v2, and `buf`):
+Install the core Go developer tools (`govulncheck`, `golangci-lint` v2, and `buf`), and optionally install the pinned, SHA-256-verified Linux Qodana CLI (`v2026.3.2`):
 
 ```bash
 make tools
+make tools-qodana   # Optional: installs pinned Linux `qodana` (do not use `go install ...qodana-cli@latest`)
 ```
 
-Ensure `$(go env GOPATH)/bin` is on your `PATH` so `golangci-lint`, `govulncheck`, and `buf` are discoverable by `make`.
+Ensure `$(go env GOPATH)/bin` is on your `PATH` so `golangci-lint`, `govulncheck`, `buf`, and `qodana` are discoverable directly in your shell (`Makefile` also appends `$(go env GOBIN)` / `$(go env GOPATH)/bin` and `~/.local/bin` automatically).
 
 ### Working with the Go Multi-Module Repository (Optional Local `go.work`)
 
@@ -286,7 +287,7 @@ Before requesting review, run:
 make check
 ```
 
-JetBrains Qodana (`qodana.yaml`, `failThreshold: 0`) runs automatically on Linux CI in `.github/workflows/ci.yml`. If you have the Qodana CLI or JetBrains GoLand installed locally, also run:
+JetBrains Qodana (`qodana.yaml`, `failThreshold: 0`) runs automatically on Linux CI in `.github/workflows/ci.yml`. To run it locally (including from AI assistants such as JetBrains Junie), install the pinned Linux CLI via `make tools-qodana`, save your Qodana Cloud project token to gitignored `.local/secrets/qodana-token` (`chmod 600`, or export `QODANA_TOKEN` in your shell; see [`docs/DEVELOPER_GUIDE.md` §9.3](docs/DEVELOPER_GUIDE.md#93-static-analysis-linting--security-gates-golangciyml-qodanayaml)), and run:
 
 ```bash
 make qodana
