@@ -61,6 +61,14 @@ func setValidCloudEnv(t *testing.T, env config.Environment, certFile string) {
 	t.Setenv("DB_SSLMODE", "verify-full")
 	t.Setenv("DB_TLS_MIN_VERSION", "1.3")
 	t.Setenv("DB_IO_METHOD", "worker")
+	t.Setenv("DB_IO_MIN_WORKERS", "2")
+	t.Setenv("DB_IO_MAX_WORKERS", "8")
+
+	// EncryptionConfig
+	kekFile := writeTempSecretFile(t, t.TempDir(), "kek-sysadmin", testValidHexKEK+"\n")
+	t.Setenv("KEK_FILE", kekFile)
+	t.Setenv("ENCRYPTION_AEAD_ALG", "AES_256_GCM")
+	t.Setenv("TLS_PQ_REQUIRED", "true")
 
 	// NATSConfig
 	t.Setenv("NATS_URL", "tls://nats-0.messaging.svc:4222,tls://nats-1.messaging.svc:4222")
@@ -111,23 +119,26 @@ func setValidCloudEnv(t *testing.T, env config.Environment, certFile string) {
 }
 
 type fullPlatformConfig struct {
-	Service   config.ServiceInfo
-	Server    config.ServerConfig
-	WebSocket config.WebSocketConfig
-	Postgres  config.PostgresConfig
-	NATS      config.NATSConfig
-	Telemetry config.TelemetryConfig
-	Log       config.LogConfig
-	SQLite    config.SQLiteConfig
-	EcoMode   config.EcoModeConfig
-	SysAdmin  config.SysAdminAzureConfig
+	Service    config.ServiceInfo
+	Server     config.ServerConfig
+	WebSocket  config.WebSocketConfig
+	Postgres   config.PostgresConfig
+	Encryption config.EncryptionConfig
+	NATS       config.NATSConfig
+	Telemetry  config.TelemetryConfig
+	Log        config.LogConfig
+	SQLite     config.SQLiteConfig
+	EcoMode    config.EcoModeConfig
+	SysAdmin   config.SysAdminAzureConfig
 }
 
 func TestFullPlatformConfigValidInLocalAndAllCloudEnvs(t *testing.T) {
 	t.Run("local defaults allow developer shortcuts", func(t *testing.T) {
+		kekFile := writeTempSecretFile(t, t.TempDir(), "kek-local", testValidHexKEK+"\n")
 		t.Setenv("SERVICE_NAME", "user-admin")
 		t.Setenv("ENVIRONMENT", "local")
 		t.Setenv("DB_SSLMODE", "disable")
+		t.Setenv("KEK_FILE", kekFile)
 		t.Setenv("WS_ENDPOINT", "ws://127.0.0.1:8080/chat/ws")
 		t.Setenv("WS_ALLOWED_ORIGINS", "http://localhost:8080")
 		t.Setenv("OTEL_EXPORTER_OTLP_INSECURE", "true")
@@ -207,6 +218,11 @@ func TestCloudFailFastPermutations(t *testing.T) {
 		{
 			name:      "server TLSInsecureSkipVerify enabled",
 			overrides: map[string]string{"SERVER_TLS_INSECURE_SKIP_VERIFY": "true"},
+			wantErr:   config.ErrInsecureCloudConfig,
+		},
+		{
+			name:      "TLS_PQ_REQUIRED disabled in cloud",
+			overrides: map[string]string{"TLS_PQ_REQUIRED": "false"},
 			wantErr:   config.ErrInsecureCloudConfig,
 		},
 
@@ -328,6 +344,36 @@ func TestCloudFailFastPermutations(t *testing.T) {
 			name:      "postgres libpq DSN options io_uring",
 			overrides: map[string]string{"DB_DSN": "host=pg.internal dbname=pp password='top-secret-pw' sslmode=verify-full options='-c io_method=io_uring'"},
 			wantErr:   config.ErrUnsupportedPostgresIOMethod,
+		},
+		{
+			name:      "postgres removed PG 18 DB_IO_WORKERS",
+			overrides: map[string]string{"DB_IO_WORKERS": "4"},
+			wantErr:   config.ErrUnsupportedPostgresParameter,
+		},
+		{
+			name:      "postgres URI DSN query io_workers",
+			overrides: map[string]string{"DB_DSN": buildTestPostgresURI("top-secret-pw", "sslmode=verify-full&io_workers=4")},
+			wantErr:   config.ErrUnsupportedPostgresParameter,
+		},
+		{
+			name:      "postgres URI DSN options io_workers",
+			overrides: map[string]string{"DB_DSN": buildTestPostgresURI("top-secret-pw", "sslmode=verify-full&options=-c%20io_workers%3D4")},
+			wantErr:   config.ErrUnsupportedPostgresParameter,
+		},
+		{
+			name:      "postgres libpq DSN io_workers",
+			overrides: map[string]string{"DB_DSN": "host=pg.internal dbname=pp password='top-secret-pw' sslmode=verify-full io_workers=4"},
+			wantErr:   config.ErrUnsupportedPostgresParameter,
+		},
+		{
+			name:      "postgres libpq DSN options io_workers",
+			overrides: map[string]string{"DB_DSN": "host=pg.internal dbname=pp password='top-secret-pw' sslmode=verify-full options='-c io_workers=4'"},
+			wantErr:   config.ErrUnsupportedPostgresParameter,
+		},
+		{
+			name:      "postgres DB_IO_MIN_WORKERS greater than DB_IO_MAX_WORKERS",
+			overrides: map[string]string{"DB_IO_MIN_WORKERS": "12", "DB_IO_MAX_WORKERS": "4"},
+			wantErr:   config.ErrInvalidValue,
 		},
 
 		// --- NATSConfig ---
@@ -528,6 +574,20 @@ func TestStandaloneValidateCloudTLSAndIoUring(t *testing.T) {
 		t.Fatalf("ValidateCloudTLS(io_uring) = %v, want ErrUnsupportedPostgresIOMethod", err)
 	}
 
+	pgRemovedWorkers := config.PostgresConfig{
+		Host:                "pg.internal",
+		Port:                5432,
+		Database:            "pp",
+		AuthMode:            "entra_id",
+		SSLMode:             "verify-full",
+		TLSMinVersion:       "1.3",
+		IOMethod:            "worker",
+		DeprecatedIOWorkers: "4",
+	}
+	if err := config.ValidateCloudTLS(pgRemovedWorkers, config.EnvironmentProd); !errors.Is(err, config.ErrUnsupportedPostgresParameter) {
+		t.Fatalf("ValidateCloudTLS(io_workers) = %v, want ErrUnsupportedPostgresParameter", err)
+	}
+
 	if err := config.ValidateCloudTLS(nil, config.EnvironmentProd); !errors.Is(err, config.ErrInvalidTarget) {
 		t.Fatalf("ValidateCloudTLS(nil) = %v, want ErrInvalidTarget", err)
 	}
@@ -584,6 +644,47 @@ func TestBlockValidationEdgeCases(t *testing.T) {
 		_, err := config.Load[config.PostgresConfig](context.Background())
 		if !errors.Is(err, config.ErrUnsupportedPostgresIOMethod) {
 			t.Fatalf("error = %v, want ErrUnsupportedPostgresIOMethod", err)
+		}
+	})
+
+	t.Run("PostgresConfig supports PG 19 io_min_workers/io_max_workers and rejects removed io_workers", func(t *testing.T) {
+		t.Setenv("ENVIRONMENT", "local")
+		t.Setenv("DB_IO_METHOD", "worker")
+		t.Setenv("DB_IO_MIN_WORKERS", "2")
+		t.Setenv("DB_IO_MAX_WORKERS", "8")
+		t.Setenv("DB_DSN", buildTestPostgresURI("local-pw", "sslmode=disable&options=-c%20io_min_workers%3D2%20-c%20io_max_workers%3D8"))
+
+		cfg, err := config.Load[config.PostgresConfig](context.Background())
+		if err != nil {
+			t.Fatalf("valid PG 19 worker config unexpected error: %v", err)
+		}
+		if cfg.IOMinWorkers != 2 || cfg.IOMaxWorkers != 8 {
+			t.Fatalf("IOMinWorkers/IOMaxWorkers = (%d, %d), want (2, 8)", cfg.IOMinWorkers, cfg.IOMaxWorkers)
+		}
+
+		// Removed PG 18 DB_IO_WORKERS fails fast even in local mode.
+		t.Setenv("DB_IO_WORKERS", "4")
+		if _, workersErr := config.Load[config.PostgresConfig](context.Background()); !errors.Is(workersErr, config.ErrUnsupportedPostgresParameter) {
+			t.Fatalf("DB_IO_WORKERS error = %v, want ErrUnsupportedPostgresParameter", workersErr)
+		}
+		t.Setenv("DB_IO_WORKERS", "")
+
+		// Invalid worker bounds in DSN options fail fast without leaking DSN password.
+		t.Setenv("DB_DSN", buildTestPostgresURI("super-secret-dsn-pw", "sslmode=disable&options=-c%20io_min_workers%3D16%20-c%20io_max_workers%3D4"))
+		_, dsnErr := config.Load[config.PostgresConfig](context.Background())
+		if !errors.Is(dsnErr, config.ErrInvalidValue) {
+			t.Fatalf("invalid DSN worker bounds error = %v, want ErrInvalidValue", dsnErr)
+		}
+		if strings.Contains(dsnErr.Error(), "super-secret-dsn-pw") {
+			t.Fatalf("DSN validation error leaked password: %v", dsnErr)
+		}
+
+		// Non-positive DB_IO_MIN_WORKERS / DB_IO_MAX_WORKERS fail fast.
+		t.Setenv("DB_DSN", "")
+		t.Setenv("DB_IO_MIN_WORKERS", "0")
+		t.Setenv("DB_IO_MAX_WORKERS", "0")
+		if _, zeroErr := config.Load[config.PostgresConfig](context.Background()); !errors.Is(zeroErr, config.ErrInvalidValue) {
+			t.Fatalf("zero worker bounds error = %v, want ErrInvalidValue", zeroErr)
 		}
 	})
 

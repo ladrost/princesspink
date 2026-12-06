@@ -39,3 +39,38 @@ func ExampleGeneratePKI() {
 	// Output:
 	// ca_loaded=true server_certs=1
 }
+
+func ExampleGenerateMLDSAPKI() {
+	dir, err := os.MkdirTemp("", "princesspink-configtest-mldsa-*")
+	if err != nil {
+		panic(err)
+	}
+	defer func() {
+		if rmErr := os.RemoveAll(dir); rmErr != nil {
+			panic(rmErr)
+		}
+	}()
+
+	pki, err := configtest.GenerateMLDSAPKI(dir, "user-admin")
+	if err != nil {
+		panic(err)
+	}
+
+	srvTLS, err := config.BuildServerTLSConfig(config.EnvironmentProd, config.TLSFileOptions{
+		MTLSEnabled: true,
+		MinVersion:  "1.3",
+		CertFile:    pki.ServerCertFile,
+		KeyFile:     pki.ServerKeyFile,
+		CAFile:      pki.CACertFile,
+	})
+	if err != nil {
+		panic(err)
+	}
+
+	fmt.Printf("pq_curves=%d first_is_pq=%v\n",
+		len(srvTLS.CurvePreferences),
+		config.IsPostQuantumCurve(srvTLS.CurvePreferences[0]),
+	)
+	// Output:
+	// pq_curves=3 first_is_pq=true
+}

@@ -113,6 +113,37 @@ type ServerConfig struct {
 	// TLSInsecureSkipVerify disables certificate verification when true
 	// (strictly forbidden in dev, staging, and prod).
 	TLSInsecureSkipVerify bool `env:"SERVER_TLS_INSECURE_SKIP_VERIFY" default:"false"`
+
+	// TLSRequirePQ enforces Post-Quantum Hybrid TLS 1.3 key exchange
+	// (TLS_PQ_REQUIRED; nil defaults to true; mandatory true in dev, staging,
+	// and prod per ADR-0024).
+	TLSRequirePQ *bool `env:"TLS_PQ_REQUIRED" default:"true"`
+
+	// TLSAllowPureMLKEM1024 optionally enables pure FIPS 203 tls.MLKEM1024
+	// alongside hybrid post-quantum key exchanges for internal AKS mTLS links
+	// (ADR-0024).
+	TLSAllowPureMLKEM1024 bool `env:"TLS_ALLOW_PURE_MLKEM1024" default:"false"`
+}
+
+// TLSRequirePQEnabled reports whether Post-Quantum Hybrid TLS 1.3 key exchange
+// is required for this server configuration (defaulting to true when unset).
+func (c ServerConfig) TLSRequirePQEnabled() bool {
+	return c.TLSRequirePQ == nil || *c.TLSRequirePQ
+}
+
+// TLSFileOptions constructs a [TLSFileOptions] value populated from c for
+// [BuildServerTLSConfig].
+func (c ServerConfig) TLSFileOptions() TLSFileOptions {
+	return TLSFileOptions{
+		MTLSEnabled:        c.MTLSEnabled,
+		MinVersion:         c.TLSMinVersion,
+		CertFile:           c.TLSCertFile,
+		KeyFile:            c.TLSKeyFile,
+		CAFile:             c.TLSCAFile,
+		InsecureSkipVerify: c.TLSInsecureSkipVerify,
+		RequirePQ:          c.TLSRequirePQ,
+		AllowPureMLKEM1024: c.TLSAllowPureMLKEM1024,
+	}
 }
 
 // HTTPAddr returns the host:port address for the HTTP listener.
@@ -197,6 +228,9 @@ func (c ServerConfig) ValidateForEnvironment(env Environment) error {
 	}
 	if c.TLSInsecureSkipVerify {
 		errs = append(errs, fmt.Errorf("%w: SERVER_TLS_INSECURE_SKIP_VERIFY must be false in cloud environment %q", ErrInsecureCloudConfig, env))
+	}
+	if !c.TLSRequirePQEnabled() {
+		errs = append(errs, fmt.Errorf("%w: TLS_PQ_REQUIRED must be true for server listeners in cloud environment %q (ADR-0024)", ErrInsecureCloudConfig, env))
 	}
 	if strings.TrimSpace(c.TLSCertFile) == "" {
 		errs = append(errs, fmt.Errorf("%w: SERVER_TLS_CERT_FILE is required in cloud environment %q", ErrInsecureCloudConfig, env))

@@ -108,6 +108,14 @@ type WebSocketConfig struct {
 
 	// TLSInsecureSkipVerify disables TLS verification when true (forbidden in cloud).
 	TLSInsecureSkipVerify bool `env:"WS_TLS_INSECURE_SKIP_VERIFY" default:"false"`
+
+	// TLSRequirePQ enforces Post-Quantum Hybrid TLS 1.3 key exchange
+	// (TLS_PQ_REQUIRED; nil defaults to true; mandatory true in cloud per ADR-0024).
+	TLSRequirePQ *bool `env:"TLS_PQ_REQUIRED" default:"true"`
+
+	// TLSAllowPureMLKEM1024 optionally enables pure FIPS 203 tls.MLKEM1024
+	// alongside hybrid post-quantum key exchanges for internal mTLS links.
+	TLSAllowPureMLKEM1024 bool `env:"TLS_ALLOW_PURE_MLKEM1024" default:"false"`
 }
 
 // Validate checks [WebSocketConfig] bounds, class, URL/origin syntax, and TLS
@@ -187,6 +195,9 @@ func (c WebSocketConfig) ValidateForEnvironment(env Environment) error {
 	if c.TLSInsecureSkipVerify {
 		errs = append(errs, fmt.Errorf("%w: WS_TLS_INSECURE_SKIP_VERIFY must be false in cloud environment %q", ErrInsecureCloudConfig, env))
 	}
+	if c.TLSRequirePQ != nil && !*c.TLSRequirePQ {
+		errs = append(errs, fmt.Errorf("%w: TLS_PQ_REQUIRED must be true for WebSockets in cloud environment %q (ADR-0024)", ErrInsecureCloudConfig, env))
+	}
 	if trimmed := strings.TrimSpace(c.Endpoint); trimmed != "" {
 		parsed, parseErr := url.Parse(trimmed)
 		if parseErr != nil || parsed.Scheme != "wss" {
@@ -234,8 +245,10 @@ func validateOriginSyntax(origin string) error {
 
 // PostgresConfig configures PostgreSQL 19+ connectivity over pgx/v5 with
 // paired *_FILE secret indirection, Entra ID support, Eco Modus pool bounds,
+// PostgreSQL 19 auto-scaling worker AIO (io_min_workers / io_max_workers),
 // mandatory cloud sslmode=verify-full (TLS 1.3), and strict rejection of
-// io_uring (ADR-0001, ADR-0006, ADR-0012, ADR-0018).
+// removed PG 18 io_workers and forbidden io_uring (ADR-0001, ADR-0006,
+// ADR-0012, ADR-0018).
 type PostgresConfig struct {
 	// Host is the PostgreSQL server hostname (ignored when DSN is set).
 	Host string `env:"DB_HOST" default:"localhost"`
@@ -277,6 +290,20 @@ type PostgresConfig struct {
 	// Setting "io_uring" fails fast everywhere with [ErrUnsupportedPostgresIOMethod]
 	// because Azure Database for PostgreSQL Flexible Server does not support io_uring.
 	IOMethod string `env:"DB_IO_METHOD" default:"worker"`
+
+	// IOMinWorkers sets PostgreSQL 19's minimum auto-scaling AIO worker count
+	// paired with io_method=worker (default 2; ADR-0001).
+	IOMinWorkers int `env:"DB_IO_MIN_WORKERS" default:"2"`
+
+	// IOMaxWorkers sets PostgreSQL 19's maximum auto-scaling AIO worker count
+	// paired with io_method=worker (default 8; must be >= IOMinWorkers; ADR-0001).
+	IOMaxWorkers int `env:"DB_IO_MAX_WORKERS" default:"8"`
+
+	// DeprecatedIOWorkers binds PostgreSQL 18's removed DB_IO_WORKERS setting
+	// strictly so startup validation fails fast with
+	// [ErrUnsupportedPostgresParameter] (PostgreSQL 19 removed io_workers in
+	// favor of io_min_workers and io_max_workers; ADR-0001).
+	DeprecatedIOWorkers string `env:"DB_IO_WORKERS"`
 
 	// MinConns sets pgxpool MinConns (default 0 for Eco Modus PgBouncer safety).
 	MinConns int32 `env:"DB_POOL_MIN_CONNS" default:"0"`
@@ -339,6 +366,19 @@ func (c PostgresConfig) Validate() error {
 		errs = append(errs, fmt.Errorf("%w: DB_IO_METHOD %q must be one of worker, sync", ErrInvalidValue, c.IOMethod))
 	}
 
+	if c.IOMinWorkers <= 0 {
+		errs = append(errs, fmt.Errorf("%w: DB_IO_MIN_WORKERS must be >= 1 (got %d)", ErrInvalidValue, c.IOMinWorkers))
+	}
+	if c.IOMaxWorkers <= 0 {
+		errs = append(errs, fmt.Errorf("%w: DB_IO_MAX_WORKERS must be >= 1 (got %d)", ErrInvalidValue, c.IOMaxWorkers))
+	}
+	if c.IOMinWorkers > 0 && c.IOMaxWorkers > 0 && c.IOMinWorkers > c.IOMaxWorkers {
+		errs = append(errs, fmt.Errorf("%w: DB_IO_MIN_WORKERS (%d) must be <= DB_IO_MAX_WORKERS (%d)", ErrInvalidValue, c.IOMinWorkers, c.IOMaxWorkers))
+	}
+	if strings.TrimSpace(c.DeprecatedIOWorkers) != "" {
+		errs = append(errs, fmt.Errorf("%w: DB_IO_WORKERS (io_workers) was removed in PostgreSQL 19; use DB_IO_MIN_WORKERS and DB_IO_MAX_WORKERS with DB_IO_METHOD=worker (ADR-0001)", ErrUnsupportedPostgresParameter))
+	}
+
 	if !c.DSN.IsEmpty() {
 		dsnInfo, parseErr := inspectPostgresDSN(c.DSN.Expose())
 		if parseErr != nil {
@@ -351,6 +391,12 @@ func (c PostgresConfig) Validate() error {
 			}
 			if dsnInfo.usesIOUring {
 				errs = append(errs, fmt.Errorf("%w: DB_DSN configures forbidden io_uring I/O method (ADR-0001)", ErrUnsupportedPostgresIOMethod))
+			}
+			if dsnInfo.usesIOWorkers {
+				errs = append(errs, fmt.Errorf("%w: DB_DSN configures removed PostgreSQL 18 io_workers parameter; use io_min_workers and io_max_workers (ADR-0001)", ErrUnsupportedPostgresParameter))
+			}
+			if err := validateDSNWorkerBounds(dsnInfo); err != nil {
+				errs = append(errs, err)
 			}
 		}
 	}
@@ -409,10 +455,62 @@ func (c PostgresConfig) validatePostgresIO() error {
 	if strings.EqualFold(strings.TrimSpace(c.IOMethod), "io_uring") {
 		errs = append(errs, fmt.Errorf("%w: DB_IO_METHOD=\"io_uring\" is forbidden (Azure Database for PostgreSQL Flexible Server requires worker I/O; ADR-0001)", ErrUnsupportedPostgresIOMethod))
 	}
+	if strings.TrimSpace(c.DeprecatedIOWorkers) != "" {
+		errs = append(errs, fmt.Errorf("%w: DB_IO_WORKERS (io_workers) was removed in PostgreSQL 19; use DB_IO_MIN_WORKERS and DB_IO_MAX_WORKERS with DB_IO_METHOD=worker (ADR-0001)", ErrUnsupportedPostgresParameter))
+	}
+	if c.IOMinWorkers < 0 {
+		errs = append(errs, fmt.Errorf("%w: DB_IO_MIN_WORKERS must be >= 1 (got %d)", ErrInvalidValue, c.IOMinWorkers))
+	}
+	if c.IOMaxWorkers < 0 {
+		errs = append(errs, fmt.Errorf("%w: DB_IO_MAX_WORKERS must be >= 1 (got %d)", ErrInvalidValue, c.IOMaxWorkers))
+	}
+	if c.IOMinWorkers > 0 && c.IOMaxWorkers > 0 && c.IOMinWorkers > c.IOMaxWorkers {
+		errs = append(errs, fmt.Errorf("%w: DB_IO_MIN_WORKERS (%d) must be <= DB_IO_MAX_WORKERS (%d)", ErrInvalidValue, c.IOMinWorkers, c.IOMaxWorkers))
+	}
 	if !c.DSN.IsEmpty() {
-		if dsnInfo, parseErr := inspectPostgresDSN(c.DSN.Expose()); parseErr == nil && dsnInfo.usesIOUring {
-			errs = append(errs, fmt.Errorf("%w: DB_DSN configures forbidden io_uring I/O method (ADR-0001)", ErrUnsupportedPostgresIOMethod))
+		if dsnInfo, parseErr := inspectPostgresDSN(c.DSN.Expose()); parseErr == nil {
+			if dsnInfo.usesIOUring {
+				errs = append(errs, fmt.Errorf("%w: DB_DSN configures forbidden io_uring I/O method (ADR-0001)", ErrUnsupportedPostgresIOMethod))
+			}
+			if dsnInfo.usesIOWorkers {
+				errs = append(errs, fmt.Errorf("%w: DB_DSN configures removed PostgreSQL 18 io_workers parameter; use io_min_workers and io_max_workers (ADR-0001)", ErrUnsupportedPostgresParameter))
+			}
+			if err := validateDSNWorkerBounds(dsnInfo); err != nil {
+				errs = append(errs, err)
+			}
 		}
+	}
+	return errors.Join(errs...)
+}
+
+func validateDSNWorkerBounds(info postgresDSNInspection) error {
+	var (
+		errs      []error
+		minParsed int
+		hasMin    bool
+		maxParsed int
+		hasMax    bool
+	)
+	if info.ioMinWorkers != "" {
+		n, err := strconv.Atoi(info.ioMinWorkers)
+		if err != nil || n <= 0 {
+			errs = append(errs, fmt.Errorf("%w: DB_DSN io_min_workers must be a positive integer (ADR-0001)", ErrInvalidValue))
+		} else {
+			minParsed = n
+			hasMin = true
+		}
+	}
+	if info.ioMaxWorkers != "" {
+		n, err := strconv.Atoi(info.ioMaxWorkers)
+		if err != nil || n <= 0 {
+			errs = append(errs, fmt.Errorf("%w: DB_DSN io_max_workers must be a positive integer (ADR-0001)", ErrInvalidValue))
+		} else {
+			maxParsed = n
+			hasMax = true
+		}
+	}
+	if hasMin && hasMax && minParsed > maxParsed {
+		errs = append(errs, fmt.Errorf("%w: DB_DSN io_min_workers (%d) must be <= io_max_workers (%d)", ErrInvalidValue, minParsed, maxParsed))
 	}
 	return errors.Join(errs...)
 }
@@ -427,8 +525,11 @@ func validatePostgresSSLModeSyntax(mode string) error {
 }
 
 type postgresDSNInspection struct {
-	sslMode     string
-	usesIOUring bool
+	sslMode       string
+	usesIOUring   bool
+	usesIOWorkers bool
+	ioMinWorkers  string
+	ioMaxWorkers  string
 }
 
 // inspectPostgresDSN parses URI (postgres://, postgresql://) and libpq
@@ -448,15 +549,18 @@ func inspectPostgresDSN(raw string) (postgresDSNInspection, error) {
 		}
 		q := parsed.Query()
 		info := postgresDSNInspection{
-			sslMode: strings.TrimSpace(q.Get("sslmode")),
+			sslMode:      strings.TrimSpace(q.Get("sslmode")),
+			ioMinWorkers: strings.TrimSpace(q.Get("io_min_workers")),
+			ioMaxWorkers: strings.TrimSpace(q.Get("io_max_workers")),
 		}
 		if strings.EqualFold(strings.TrimSpace(q.Get("io_method")), "io_uring") {
 			info.usesIOUring = true
 		}
+		if hasQueryKeyFold(q, "io_workers") {
+			info.usesIOWorkers = true
+		}
 		for _, opt := range q["options"] {
-			if containsIOUringToken(opt) {
-				info.usesIOUring = true
-			}
+			inspectPostgresOptions(opt, &info)
 		}
 		return info, nil
 	}
@@ -466,19 +570,107 @@ func inspectPostgresDSN(raw string) (postgresDSNInspection, error) {
 		return postgresDSNInspection{}, fmt.Errorf("%w: DB_DSN is not a valid libpq connection string", ErrInvalidValue)
 	}
 	info := postgresDSNInspection{
-		sslMode: strings.TrimSpace(pairs["sslmode"]),
+		sslMode:      strings.TrimSpace(pairs["sslmode"]),
+		ioMinWorkers: strings.TrimSpace(pairs["io_min_workers"]),
+		ioMaxWorkers: strings.TrimSpace(pairs["io_max_workers"]),
 	}
 	if strings.EqualFold(strings.TrimSpace(pairs["io_method"]), "io_uring") {
 		info.usesIOUring = true
 	}
-	if containsIOUringToken(pairs["options"]) {
+	if _, hasIOWorkers := pairs["io_workers"]; hasIOWorkers {
+		info.usesIOWorkers = true
+	}
+	inspectPostgresOptions(pairs["options"], &info)
+	return info, nil
+}
+
+func hasQueryKeyFold(q url.Values, target string) bool {
+	for k := range q {
+		if strings.EqualFold(strings.TrimSpace(k), target) {
+			return true
+		}
+	}
+	return false
+}
+
+func inspectPostgresOptions(opt string, info *postgresDSNInspection) {
+	if opt == "" {
+		return
+	}
+	if containsIOUringToken(opt) {
 		info.usesIOUring = true
 	}
-	return info, nil
+	if containsPostgresParameter(opt, "io_workers") {
+		info.usesIOWorkers = true
+	}
+	if info.ioMinWorkers == "" {
+		info.ioMinWorkers = extractPostgresOptionParamValue(opt, "io_min_workers")
+	}
+	if info.ioMaxWorkers == "" {
+		info.ioMaxWorkers = extractPostgresOptionParamValue(opt, "io_max_workers")
+	}
 }
 
 func containsIOUringToken(raw string) bool {
 	return strings.Contains(strings.ToLower(raw), "io_uring")
+}
+
+func containsPostgresParameter(raw, param string) bool {
+	lower := strings.ToLower(raw)
+	target := strings.ToLower(param)
+	offset := 0
+	for {
+		idx := strings.Index(lower[offset:], target)
+		if idx < 0 {
+			return false
+		}
+		start := offset + idx
+		end := start + len(target)
+		beforeOK := start == 0 || !isPGIdentChar(lower[start-1])
+		afterOK := end == len(lower) || !isPGIdentChar(lower[end])
+		if beforeOK && afterOK {
+			return true
+		}
+		offset = start + 1
+	}
+}
+
+func extractPostgresOptionParamValue(raw, param string) string {
+	lower := strings.ToLower(raw)
+	target := strings.ToLower(param)
+	offset := 0
+	for {
+		idx := strings.Index(lower[offset:], target)
+		if idx < 0 {
+			return ""
+		}
+		start := offset + idx
+		end := start + len(target)
+		beforeOK := start == 0 || !isPGIdentChar(lower[start-1])
+		afterOK := end == len(lower) || !isPGIdentChar(lower[end])
+		if beforeOK && afterOK {
+			i := end
+			for i < len(raw) && isASCIIWhitespace(raw[i]) {
+				i++
+			}
+			if i < len(raw) && raw[i] == '=' {
+				i++
+				for i < len(raw) && isASCIIWhitespace(raw[i]) {
+					i++
+				}
+				valStart := i
+				for i < len(raw) && !isASCIIWhitespace(raw[i]) {
+					i++
+				}
+				return strings.Trim(raw[valStart:i], "'\"")
+			}
+		}
+		offset = start + 1
+	}
+}
+
+func isPGIdentChar(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || b == '_'
 }
 
 func parseLibpqKeyValue(s string) (map[string]string, error) {
@@ -604,6 +796,14 @@ type NATSConfig struct {
 	// TLSInsecureSkipVerify disables server certificate checks (forbidden in cloud).
 	TLSInsecureSkipVerify bool `env:"NATS_TLS_INSECURE_SKIP_VERIFY" default:"false"`
 
+	// TLSRequirePQ enforces Post-Quantum Hybrid TLS 1.3 key exchange
+	// (TLS_PQ_REQUIRED; nil defaults to true; mandatory true in cloud per ADR-0024).
+	TLSRequirePQ *bool `env:"TLS_PQ_REQUIRED" default:"true"`
+
+	// TLSAllowPureMLKEM1024 optionally enables pure FIPS 203 tls.MLKEM1024
+	// alongside hybrid post-quantum key exchanges for internal AKS mTLS links.
+	TLSAllowPureMLKEM1024 bool `env:"TLS_ALLOW_PURE_MLKEM1024" default:"false"`
+
 	// ConnectTimeout bounds initial broker connection establishment.
 	ConnectTimeout time.Duration `env:"NATS_CONNECT_TIMEOUT" default:"5s"`
 
@@ -672,6 +872,9 @@ func (c NATSConfig) ValidateForEnvironment(env Environment) error {
 	}
 	if c.TLSInsecureSkipVerify {
 		errs = append(errs, fmt.Errorf("%w: NATS_TLS_INSECURE_SKIP_VERIFY must be false in cloud environment %q", ErrInsecureCloudConfig, env))
+	}
+	if c.TLSRequirePQ != nil && !*c.TLSRequirePQ {
+		errs = append(errs, fmt.Errorf("%w: TLS_PQ_REQUIRED must be true for NATS in cloud environment %q (ADR-0024)", ErrInsecureCloudConfig, env))
 	}
 	if strings.TrimSpace(c.TLSCertFile) == "" {
 		errs = append(errs, fmt.Errorf("%w: NATS_TLS_CERT_FILE is required in cloud environment %q", ErrInsecureCloudConfig, env))
@@ -752,6 +955,15 @@ type TelemetryConfig struct {
 	// OTLPTLSInsecureSkipVerify disables OTLP server verification (forbidden in cloud).
 	OTLPTLSInsecureSkipVerify bool `env:"OTEL_EXPORTER_OTLP_TLS_INSECURE_SKIP_VERIFY" default:"false"`
 
+	// OTLPTLSRequirePQ enforces Post-Quantum Hybrid TLS 1.3 key exchange on
+	// OTLP/gRPC export (TLS_PQ_REQUIRED; nil defaults to true; mandatory true
+	// in cloud per ADR-0024).
+	OTLPTLSRequirePQ *bool `env:"TLS_PQ_REQUIRED" default:"true"`
+
+	// OTLPTLSAllowPureMLKEM1024 optionally enables pure FIPS 203 tls.MLKEM1024
+	// alongside hybrid post-quantum key exchanges for internal OTLP mTLS links.
+	OTLPTLSAllowPureMLKEM1024 bool `env:"TLS_ALLOW_PURE_MLKEM1024" default:"false"`
+
 	// TraceSampleRatio sets the ParentBased(TraceIDRatioBased) sampling ratio in [0.0, 1.0].
 	TraceSampleRatio float64 `env:"OTEL_TRACE_SAMPLE_RATIO" default:"1.0"`
 
@@ -826,6 +1038,9 @@ func (c TelemetryConfig) ValidateForEnvironment(env Environment) error {
 	}
 	if c.OTLPTLSInsecureSkipVerify {
 		errs = append(errs, fmt.Errorf("%w: OTEL_EXPORTER_OTLP_TLS_INSECURE_SKIP_VERIFY must be false in cloud environment %q", ErrInsecureCloudConfig, env))
+	}
+	if c.OTLPTLSRequirePQ != nil && !*c.OTLPTLSRequirePQ {
+		errs = append(errs, fmt.Errorf("%w: TLS_PQ_REQUIRED must be true for OTLP telemetry in cloud environment %q (ADR-0024)", ErrInsecureCloudConfig, env))
 	}
 	if strings.TrimSpace(c.OTLPTLSCertFile) == "" || strings.TrimSpace(c.OTLPTLSKeyFile) == "" || strings.TrimSpace(c.OTLPTLSCAFile) == "" {
 		errs = append(errs, fmt.Errorf("%w: OTEL_EXPORTER_OTLP_TLS_CERT_FILE, KEY_FILE, and CA_FILE are required in cloud environment %q", ErrInsecureCloudConfig, env))

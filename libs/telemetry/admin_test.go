@@ -4,15 +4,21 @@ package telemetry_test
 
 import (
 	"context"
+	"crypto/mldsa"
+	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"io"
+	"math/big"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -382,6 +388,68 @@ func TestAdminServerCloudMTLSFailFastAndHandshake(t *testing.T) {
 		if resp.TLS == nil || resp.TLS.Version != tls.VersionTLS13 {
 			t.Errorf("mTLS GET %s negotiated TLS version = %v, want TLS 1.3", path, resp.TLS)
 		}
+		if resp.TLS != nil && !isTelemetryTestPQCurve(resp.TLS.CurveID) {
+			t.Errorf("mTLS GET %s negotiated CurveID = %s, want PQ hybrid curve (ADR-0024)", path, resp.TLS.CurveID)
+		}
+	}
+
+	// Explicit SecP384r1MLKEM1024 client negotiates SecP384r1MLKEM1024 against AdminServer.
+	cnsaClient := &http.Client{
+		Timeout: 2 * time.Second,
+		Transport: &http.Transport{
+			TLSClientConfig: &tls.Config{
+				MinVersion:       tls.VersionTLS13,
+				CurvePreferences: []tls.CurveID{tls.SecP384r1MLKEM1024},
+				RootCAs:          rootPool,
+				Certificates:     []tls.Certificate{validClientCert},
+				ServerName:       "localhost",
+			},
+		},
+	}
+	defer cnsaClient.CloseIdleConnections()
+
+	cnsaReq, err := http.NewRequestWithContext(ctx, http.MethodGet, baseURL+"/metrics", nil)
+	if err != nil {
+		t.Fatalf("new SecP384r1MLKEM1024 request: %v", err)
+	}
+	cnsaResp, err := cnsaClient.Do(cnsaReq)
+	if err != nil {
+		t.Fatalf("SecP384r1MLKEM1024 GET /metrics failed: %v", err)
+	}
+	if _, copyErr := io.Copy(io.Discard, cnsaResp.Body); copyErr != nil {
+		t.Fatalf("drain SecP384r1MLKEM1024 body: %v", copyErr)
+	}
+	if closeErr := cnsaResp.Body.Close(); closeErr != nil {
+		t.Fatalf("close SecP384r1MLKEM1024 body: %v", closeErr)
+	}
+	if cnsaResp.TLS == nil || cnsaResp.TLS.CurveID != tls.SecP384r1MLKEM1024 {
+		t.Fatalf("SecP384r1MLKEM1024 GET /metrics CurveID = %v, want SecP384r1MLKEM1024", cnsaResp.TLS)
+	}
+
+	// Classical-only client (X25519) must be rejected by PQ-enforcing cloud AdminServer.
+	classicalClient := &http.Client{
+		Timeout: 2 * time.Second,
+		Transport: &http.Transport{
+			TLSClientConfig: &tls.Config{
+				MinVersion:       tls.VersionTLS13,
+				CurvePreferences: []tls.CurveID{tls.X25519},
+				RootCAs:          rootPool,
+				Certificates:     []tls.Certificate{validClientCert},
+				ServerName:       "localhost",
+			},
+		},
+	}
+	defer classicalClient.CloseIdleConnections()
+
+	classicalReq, err := http.NewRequestWithContext(ctx, http.MethodGet, baseURL+"/metrics", nil)
+	if err != nil {
+		t.Fatalf("new classical request: %v", err)
+	}
+	if resp, doErr := classicalClient.Do(classicalReq); doErr == nil {
+		if closeErr := resp.Body.Close(); closeErr != nil {
+			t.Errorf("close classical body: %v", closeErr)
+		}
+		t.Fatal("expected PQ cloud AdminServer to reject classical-only X25519 client")
 	}
 
 	// Client without a client certificate must be rejected by mTLS.
@@ -508,5 +576,244 @@ func TestAdminServerWithAdminTLSOption(t *testing.T) {
 	}
 	if !localSrv.TLSEnabled() || localSrv.MTLSEnabled() {
 		t.Fatalf("expected TLSEnabled=true MTLSEnabled=false, got %v %v", localSrv.TLSEnabled(), localSrv.MTLSEnabled())
+	}
+}
+
+func isTelemetryTestPQCurve(id tls.CurveID) bool {
+	switch id {
+	case tls.SecP384r1MLKEM1024, tls.X25519MLKEM768, tls.SecP256r1MLKEM768, tls.MLKEM1024:
+		return true
+	default:
+		return false
+	}
+}
+
+func writeMLDSATestPeers(t *testing.T, clientCN string) (caFile, srvCertFile, srvKeyFile, cliCertFile, cliKeyFile string) {
+	t.Helper()
+
+	dir := t.TempDir()
+	now := time.Now()
+	peers := []struct {
+		prefix string
+		params mldsa.Parameters
+		tmpl   x509.Certificate
+	}{
+		{
+			prefix: "server",
+			params: mldsa.MLDSA65(),
+			tmpl: x509.Certificate{
+				SerialNumber:          big.NewInt(101),
+				Subject:               pkix.Name{CommonName: "localhost"},
+				NotBefore:             now.Add(-time.Hour),
+				NotAfter:              now.Add(24 * time.Hour),
+				KeyUsage:              x509.KeyUsageDigitalSignature | x509.KeyUsageCertSign,
+				ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+				BasicConstraintsValid: true,
+				IsCA:                  true,
+				DNSNames:              []string{"localhost"},
+				IPAddresses:           []net.IP{net.ParseIP("127.0.0.1")},
+			},
+		},
+		{
+			prefix: "client",
+			params: mldsa.MLDSA87(),
+			tmpl: x509.Certificate{
+				SerialNumber:          big.NewInt(102),
+				Subject:               pkix.Name{CommonName: clientCN},
+				NotBefore:             now.Add(-time.Hour),
+				NotAfter:              now.Add(24 * time.Hour),
+				KeyUsage:              x509.KeyUsageDigitalSignature | x509.KeyUsageCertSign,
+				ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
+				BasicConstraintsValid: true,
+				IsCA:                  true,
+			},
+		},
+	}
+
+	var (
+		trustBundle []byte
+		paths       [2][2]string
+	)
+	for i, peer := range peers {
+		sk, err := mldsa.GenerateKey(peer.params)
+		if err != nil {
+			t.Fatalf("generate %s %s key: %v", peer.params, peer.prefix, err)
+		}
+		certDER, err := x509.CreateCertificate(rand.Reader, &peer.tmpl, &peer.tmpl, sk.PublicKey(), sk)
+		if err != nil {
+			t.Fatalf("create %s %s cert: %v", peer.params, peer.prefix, err)
+		}
+		keyDER, err := x509.MarshalPKCS8PrivateKey(sk)
+		if err != nil {
+			t.Fatalf("marshal %s %s key: %v", peer.params, peer.prefix, err)
+		}
+		certPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: certDER})
+		keyPEM := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER})
+		trustBundle = append(trustBundle, certPEM...)
+
+		paths[i][0] = filepath.Join(dir, peer.prefix+".crt")
+		paths[i][1] = filepath.Join(dir, peer.prefix+".key")
+		if err := os.WriteFile(paths[i][0], certPEM, 0o600); err != nil {
+			t.Fatalf("write %s cert: %v", peer.prefix, err)
+		}
+		if err := os.WriteFile(paths[i][1], keyPEM, 0o600); err != nil {
+			t.Fatalf("write %s key: %v", peer.prefix, err)
+		}
+	}
+
+	caFile = filepath.Join(dir, "ca.crt")
+	if err := os.WriteFile(caFile, trustBundle, 0o600); err != nil {
+		t.Fatalf("write ML-DSA trust bundle: %v", err)
+	}
+	return caFile, paths[0][0], paths[0][1], paths[1][0], paths[1][1]
+}
+
+func TestAdminServerCloudMLDSA65AndPQOptOutRejection(t *testing.T) {
+	ctx := t.Context()
+	caFile, srvCertFile, srvKeyFile, cliCertFile, cliKeyFile := writeMLDSATestPeers(t, "prometheus-scraper")
+
+	// Cloud environments must reject TLSRequirePQ=false fail-fast.
+	disablePQ := false
+	for _, env := range []config.Environment{config.EnvironmentDev, config.EnvironmentStaging, config.EnvironmentProd} {
+		probes := telemetry.NewProbeRegistry(
+			config.ServiceInfo{Name: "user-admin", Namespace: "user-admin", Environment: env},
+			config.CurrentBuildInfo(),
+		)
+		if _, err := telemetry.NewAdminServer(
+			telemetry.AdminConfig{
+				Host:              "127.0.0.1",
+				Port:              9090,
+				Environment:       env,
+				MetricsEnabled:    true,
+				MetricsTLSEnabled: true,
+				TLSEnabled:        true,
+				MTLSEnabled:       true,
+				TLSMinVersion:     "1.3",
+				TLSCertFile:       srvCertFile,
+				TLSKeyFile:        srvKeyFile,
+				TLSCAFile:         caFile,
+				TLSRequirePQ:      &disablePQ,
+			},
+			probes,
+			nil,
+		); !errors.Is(err, telemetry.ErrInsecureCloudConfig) {
+			t.Fatalf("NewAdminServer(%s, TLSRequirePQ=false) = %v, want ErrInsecureCloudConfig", env, err)
+		}
+	}
+
+	// Valid ML-DSA-87/ML-DSA-65 + PQ Hybrid TLS 1.3 scrape on /metrics succeeds.
+	rt, err := telemetry.Init(
+		ctx,
+		telemetry.Config{
+			Service: config.ServiceInfo{
+				Name:        "user-admin",
+				Namespace:   "user-admin",
+				Environment: config.EnvironmentProd,
+			},
+			Telemetry: config.TelemetryConfig{
+				OTLPEndpoint:      "https://127.0.0.1:4317",
+				OTLPTLSEnabled:    true,
+				OTLPMTLSEnabled:   true,
+				OTLPTLSMinVersion: "1.3",
+				OTLPTLSCertFile:   cliCertFile,
+				OTLPTLSKeyFile:    cliKeyFile,
+				OTLPTLSCAFile:     caFile,
+				TraceSampleRatio:  0.1,
+				MetricsEnabled:    true,
+				MetricsTLSEnabled: true,
+				AdminPort:         9090,
+				ShutdownTimeout:   200 * time.Millisecond,
+			},
+			Server: config.ServerConfig{
+				Host:          "127.0.0.1",
+				AdminPort:     9090,
+				TLSEnabled:    true,
+				MTLSEnabled:   true,
+				TLSMinVersion: "1.3",
+				TLSCertFile:   srvCertFile,
+				TLSKeyFile:    srvKeyFile,
+				TLSCAFile:     caFile,
+			},
+		},
+		config.CurrentBuildInfo(),
+		telemetry.WithRegisterGlobals(false),
+		telemetry.WithRuntimeMetrics(false),
+	)
+	if err != nil {
+		t.Fatalf("Init(ML-DSA prod) error: %v", err)
+	}
+	defer func() {
+		if shutErr := rt.Shutdown(ctx); shutErr != nil {
+			t.Errorf("Shutdown() error: %v", shutErr)
+		}
+	}()
+
+	srv, err := rt.NewAdminServer(telemetry.WithAdminAddr("127.0.0.1", 0))
+	if err != nil {
+		t.Fatalf("NewAdminServer(ML-DSA prod) error: %v", err)
+	}
+
+	var lc net.ListenConfig
+	ln, err := lc.Listen(ctx, "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen loopback: %v", err)
+	}
+	serveErrCh := make(chan error, 1)
+	go func() {
+		serveErrCh <- srv.Serve(ln)
+	}()
+
+	caPool, err := config.LoadCertPool(caFile)
+	if err != nil {
+		t.Fatalf("LoadCertPool(ML-DSA): %v", err)
+	}
+	cliPair, err := config.LoadKeyPair(cliCertFile, cliKeyFile)
+	if err != nil {
+		t.Fatalf("LoadKeyPair(ML-DSA): %v", err)
+	}
+
+	client := &http.Client{
+		Timeout: 2 * time.Second,
+		Transport: &http.Transport{
+			TLSClientConfig: &tls.Config{
+				MinVersion:       tls.VersionTLS13,
+				CurvePreferences: []tls.CurveID{tls.X25519MLKEM768},
+				RootCAs:          caPool,
+				Certificates:     []tls.Certificate{cliPair},
+				ServerName:       "localhost",
+			},
+		},
+	}
+	defer client.CloseIdleConnections()
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://"+ln.Addr().String()+"/metrics", nil)
+	if err != nil {
+		t.Fatalf("new ML-DSA /metrics request: %v", err)
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatalf("ML-DSA GET /metrics failed: %v", err)
+	}
+	if _, copyErr := io.Copy(io.Discard, resp.Body); copyErr != nil {
+		t.Fatalf("drain ML-DSA body: %v", copyErr)
+	}
+	if closeErr := resp.Body.Close(); closeErr != nil {
+		t.Fatalf("close ML-DSA body: %v", closeErr)
+	}
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("ML-DSA GET /metrics status = %d, want 200", resp.StatusCode)
+	}
+	if resp.TLS == nil || resp.TLS.Version != tls.VersionTLS13 || resp.TLS.CurveID != tls.X25519MLKEM768 {
+		t.Fatalf("ML-DSA GET /metrics TLS = %+v, want TLS 1.3 + X25519MLKEM768", resp.TLS)
+	}
+	if len(resp.TLS.PeerCertificates) == 0 || resp.TLS.PeerCertificates[0].SignatureAlgorithm != x509.MLDSA65 {
+		t.Fatalf("ML-DSA GET /metrics peer cert algorithm = %+v, want ML-DSA-65", resp.TLS.PeerCertificates)
+	}
+
+	if err := srv.Shutdown(ctx); err != nil {
+		t.Fatalf("AdminServer.Shutdown() error: %v", err)
+	}
+	if err := <-serveErrCh; err != nil {
+		t.Fatalf("AdminServer.Serve() error: %v", err)
 	}
 }

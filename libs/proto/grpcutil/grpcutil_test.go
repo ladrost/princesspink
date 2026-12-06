@@ -4,12 +4,19 @@ package grpcutil_test
 
 import (
 	"context"
+	"crypto/mldsa"
+	"crypto/rand"
 	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/pem"
 	"errors"
 	"io"
+	"math/big"
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -88,6 +95,7 @@ type capturedRPC struct {
 	hasDeadline      bool
 	remainingTimeout time.Duration
 	tlsVersion       uint16
+	tlsCurveID       tls.CurveID
 	peerCN           string
 }
 
@@ -119,6 +127,7 @@ func (s *testAuthService) GetJwks(ctx context.Context, _ *useradminv1.GetJwksReq
 	if p, ok := peer.FromContext(ctx); ok && p.AuthInfo != nil {
 		if tlsInfo, isTLS := p.AuthInfo.(credentials.TLSInfo); isTLS {
 			rec.tlsVersion = tlsInfo.State.Version
+			rec.tlsCurveID = tlsInfo.State.CurveID
 			if len(tlsInfo.State.VerifiedChains) > 0 && len(tlsInfo.State.VerifiedChains[0]) > 0 {
 				rec.peerCN = tlsInfo.State.VerifiedChains[0][0].Subject.CommonName
 			}
@@ -600,6 +609,9 @@ func TestCloudMTLSHandshakeRoundTripAndPeerVerification(t *testing.T) {
 	captured := authImpl.lastCaptured()
 	if captured.tlsVersion != tls.VersionTLS13 {
 		t.Errorf("negotiated TLS version = %#x, want TLS 1.3 (%#x)", captured.tlsVersion, tls.VersionTLS13)
+	}
+	if !isTestPQCurve(captured.tlsCurveID) {
+		t.Errorf("negotiated gRPC TLS CurveID = %s, want post-quantum hybrid curve (ADR-0024)", captured.tlsCurveID)
 	}
 	if captured.peerCN != "frontend-gateway" {
 		t.Errorf("verified mTLS client CN = %q, want frontend-gateway", captured.peerCN)
@@ -1801,5 +1813,249 @@ func TestStatsAndLogOptionOverrides(t *testing.T) {
 	}
 	if !sawHealthLog {
 		t.Fatalf("expected OK server completion log for %s after WithLogOptions override, got %+v", healthMethod, entries)
+	}
+}
+
+func isTestPQCurve(id tls.CurveID) bool {
+	switch id {
+	case tls.SecP384r1MLKEM1024, tls.X25519MLKEM768, tls.SecP256r1MLKEM768, tls.MLKEM1024:
+		return true
+	default:
+		return false
+	}
+}
+
+func generateTestMLDSAPKI(t *testing.T, clientCN string) (caFile, srvCertFile, srvKeyFile, cliCertFile, cliKeyFile string) {
+	t.Helper()
+
+	dir := t.TempDir()
+	now := time.Now()
+
+	caKey, err := mldsa.GenerateKey(mldsa.MLDSA87())
+	if err != nil {
+		t.Fatalf("generate ML-DSA-87 CA key: %v", err)
+	}
+	caTmpl := &x509.Certificate{
+		SerialNumber:          big.NewInt(1),
+		Subject:               pkix.Name{CommonName: "gRPC ML-DSA-87 Test CA"},
+		NotBefore:             now.Add(-time.Hour),
+		NotAfter:              now.Add(24 * time.Hour),
+		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageCRLSign,
+		BasicConstraintsValid: true,
+		IsCA:                  true,
+	}
+	caDER, err := x509.CreateCertificate(rand.Reader, caTmpl, caTmpl, caKey.PublicKey(), caKey)
+	if err != nil {
+		t.Fatalf("create ML-DSA-87 CA cert: %v", err)
+	}
+	caCert, err := x509.ParseCertificate(caDER)
+	if err != nil {
+		t.Fatalf("parse ML-DSA-87 CA cert: %v", err)
+	}
+	caFile = filepath.Join(dir, "ca.crt")
+	if err := os.WriteFile(caFile, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: caDER}), 0o600); err != nil {
+		t.Fatalf("write CA cert: %v", err)
+	}
+
+	issueLeaf := func(prefix, cn string, serial int64, dnsNames []string, ips []net.IP, usage x509.ExtKeyUsage) (string, string) {
+		leafKey, keyErr := mldsa.GenerateKey(mldsa.MLDSA65())
+		if keyErr != nil {
+			t.Fatalf("generate ML-DSA-65 %s key: %v", prefix, keyErr)
+		}
+		leafTmpl := &x509.Certificate{
+			SerialNumber: big.NewInt(serial),
+			Subject:      pkix.Name{CommonName: cn},
+			NotBefore:    now.Add(-time.Hour),
+			NotAfter:     now.Add(24 * time.Hour),
+			KeyUsage:     x509.KeyUsageDigitalSignature,
+			ExtKeyUsage:  []x509.ExtKeyUsage{usage},
+			DNSNames:     dnsNames,
+			IPAddresses:  ips,
+		}
+		leafDER, certErr := x509.CreateCertificate(rand.Reader, leafTmpl, caCert, leafKey.PublicKey(), caKey)
+		if certErr != nil {
+			t.Fatalf("create ML-DSA-65 %s cert: %v", prefix, certErr)
+		}
+		keyDER, marshalErr := x509.MarshalPKCS8PrivateKey(leafKey)
+		if marshalErr != nil {
+			t.Fatalf("marshal ML-DSA-65 %s key: %v", prefix, marshalErr)
+		}
+		cPath := filepath.Join(dir, prefix+".crt")
+		kPath := filepath.Join(dir, prefix+".key")
+		if writeErr := os.WriteFile(cPath, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: leafDER}), 0o600); writeErr != nil {
+			t.Fatalf("write %s cert: %v", prefix, writeErr)
+		}
+		if writeErr := os.WriteFile(kPath, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER}), 0o600); writeErr != nil {
+			t.Fatalf("write %s key: %v", prefix, writeErr)
+		}
+		return cPath, kPath
+	}
+
+	srvCertFile, srvKeyFile = issueLeaf("server", "localhost", 2, []string{"localhost"}, []net.IP{net.ParseIP("127.0.0.1")}, x509.ExtKeyUsageServerAuth)
+	cliCertFile, cliKeyFile = issueLeaf("client", clientCN, 3, nil, nil, x509.ExtKeyUsageClientAuth)
+	return caFile, srvCertFile, srvKeyFile, cliCertFile, cliKeyFile
+}
+
+func TestCloudPQHybridTLSHandshakeMLDSAAndGuardrails(t *testing.T) {
+	t.Parallel()
+
+	caFile, srvCertFile, srvKeyFile, cliCertFile, cliKeyFile := generateTestMLDSAPKI(t, "user-admin-pq")
+
+	// 1. Verify server and client TLS configs inherit explicit PQ Hybrid CurvePreferences.
+	wantCurves := []tls.CurveID{
+		tls.SecP384r1MLKEM1024,
+		tls.X25519MLKEM768,
+		tls.SecP256r1MLKEM768,
+	}
+	srvTLS, err := grpcutil.NewServerTLSConfig(config.EnvironmentProd, grpcutil.TLSConfig{
+		Enabled:     true,
+		MTLSEnabled: true,
+		MinVersion:  "1.3",
+		CertFile:    srvCertFile,
+		KeyFile:     srvKeyFile,
+		CAFile:      caFile,
+	})
+	if err != nil {
+		t.Fatalf("NewServerTLSConfig(ML-DSA prod) error: %v", err)
+	}
+	if srvTLS == nil {
+		t.Fatal("NewServerTLSConfig(ML-DSA prod) returned nil *tls.Config")
+	}
+	if !slices.Equal(srvTLS.CurvePreferences, wantCurves) {
+		t.Fatalf("gRPC server CurvePreferences = %v, want %v", srvTLS.CurvePreferences, wantCurves)
+	}
+
+	// 2. Full gRPC mTLS round-trip with ML-DSA-87 CA + ML-DSA-65 leaves negotiating SecP384r1MLKEM1024.
+	authImpl := &testAuthService{}
+	srv, err := grpcutil.NewServer(grpcutil.ServerConfig{
+		Service: config.ServiceInfo{
+			Name:        "user-admin",
+			Namespace:   "user-admin",
+			Environment: config.EnvironmentProd,
+		},
+		Server: config.ServerConfig{
+			Host:            "127.0.0.1",
+			GRPCPort:        0,
+			ShutdownTimeout: 5 * time.Second,
+			TLSEnabled:      true,
+			MTLSEnabled:     true,
+			TLSMinVersion:   "1.3",
+			TLSCertFile:     srvCertFile,
+			TLSKeyFile:      srvKeyFile,
+			TLSCAFile:       caFile,
+		},
+		Build: config.NewBuildInfo("0.2.0", "pq12345", "2026-12-06T06:00:00Z"),
+	})
+	if err != nil {
+		t.Fatalf("NewServer(ML-DSA prod) error: %v", err)
+	}
+	useradminv1.RegisterAuthServiceServer(srv, authImpl)
+	addr := startServerLoopback(t, srv)
+
+	cliTLS, err := grpcutil.NewClientTLSConfig(config.EnvironmentProd, grpcutil.TLSConfig{
+		Enabled:     true,
+		MTLSEnabled: true,
+		MinVersion:  "1.3",
+		CertFile:    cliCertFile,
+		KeyFile:     cliKeyFile,
+		CAFile:      caFile,
+		ServerName:  "localhost",
+	})
+	if err != nil {
+		t.Fatalf("NewClientTLSConfig(ML-DSA prod) error: %v", err)
+	}
+	if cliTLS == nil {
+		t.Fatal("NewClientTLSConfig(ML-DSA prod) returned nil *tls.Config")
+	}
+	if !slices.Equal(cliTLS.CurvePreferences, wantCurves) {
+		t.Fatalf("gRPC client CurvePreferences = %v, want %v", cliTLS.CurvePreferences, wantCurves)
+	}
+
+	// Restrict client to SecP384r1MLKEM1024 to verify explicit CNSA 2.0 hybrid negotiation.
+	cnsaTLS := cliTLS.Clone()
+	cnsaTLS.CurvePreferences = []tls.CurveID{tls.SecP384r1MLKEM1024}
+	cnsaConn, err := grpcutil.NewClient(
+		grpcutil.ClientConfig{
+			Target:         addr,
+			Environment:    config.EnvironmentProd,
+			ServiceVersion: "0.2.0",
+			DefaultTimeout: 2 * time.Second,
+		},
+		grpcutil.WithClientTLSConfig(cnsaTLS),
+	)
+	if err != nil {
+		t.Fatalf("NewClient(ML-DSA SecP384r1MLKEM1024) error: %v", err)
+	}
+	t.Cleanup(func() {
+		if closeErr := cnsaConn.Close(); closeErr != nil {
+			t.Errorf("cnsaConn.Close() error: %v", closeErr)
+		}
+	})
+
+	if _, callErr := useradminv1.NewAuthServiceClient(cnsaConn).GetJwks(t.Context(), &useradminv1.GetJwksRequest{}); callErr != nil {
+		t.Fatalf("ML-DSA SecP384r1MLKEM1024 GetJwks() error: %v", callErr)
+	}
+	captured := authImpl.lastCaptured()
+	if captured.tlsVersion != tls.VersionTLS13 || captured.tlsCurveID != tls.SecP384r1MLKEM1024 {
+		t.Fatalf("negotiated TLS = (0x%04x, %s), want (TLS 1.3, SecP384r1MLKEM1024)", captured.tlsVersion, captured.tlsCurveID)
+	}
+	if captured.peerCN != "user-admin-pq" {
+		t.Fatalf("verified ML-DSA peer CN = %q, want user-admin-pq", captured.peerCN)
+	}
+
+	// 3. Classical-only client (X25519) is rejected by the PQ-enforcing gRPC server.
+	classicalTLS := cliTLS.Clone()
+	classicalTLS.CurvePreferences = []tls.CurveID{tls.X25519}
+	classicalTLS.VerifyConnection = nil
+	classicalConn, err := grpcutil.NewClient(
+		grpcutil.ClientConfig{
+			Target:         addr,
+			Environment:    config.EnvironmentLocal, // Bypass client-side cloud check to test server enforcement.
+			DefaultTimeout: time.Second,
+		},
+		grpcutil.WithClientTLSConfig(classicalTLS),
+	)
+	if err != nil {
+		t.Fatalf("NewClient(classical local) error: %v", err)
+	}
+	t.Cleanup(func() {
+		if closeErr := classicalConn.Close(); closeErr != nil {
+			t.Errorf("classicalConn.Close() error: %v", closeErr)
+		}
+	})
+	if _, classicErr := useradminv1.NewAuthServiceClient(classicalConn).GetJwks(t.Context(), &useradminv1.GetJwksRequest{}); classicErr == nil {
+		t.Fatal("expected PQ gRPC server to reject classical-only X25519 client")
+	}
+
+	// 4. Cloud fail-fast rejects RequirePQ=false and classical custom CurvePreferences.
+	disablePQ := false
+	for _, env := range []config.Environment{config.EnvironmentDev, config.EnvironmentStaging, config.EnvironmentProd} {
+		if _, pqErr := grpcutil.NewServerTLSConfig(env, grpcutil.TLSConfig{
+			Enabled:     true,
+			MTLSEnabled: true,
+			MinVersion:  "1.3",
+			CertFile:    srvCertFile,
+			KeyFile:     srvKeyFile,
+			CAFile:      caFile,
+			RequirePQ:   &disablePQ,
+		}); !errors.Is(pqErr, grpcutil.ErrInsecureCloudConfig) {
+			t.Fatalf("NewServerTLSConfig(%s, RequirePQ=false) = %v, want ErrInsecureCloudConfig", env, pqErr)
+		}
+
+		classicalSrv := srvTLS.Clone()
+		classicalSrv.CurvePreferences = []tls.CurveID{tls.X25519}
+		if _, customErr := grpcutil.NewServer(
+			grpcutil.ServerConfig{Service: config.ServiceInfo{Name: "user-admin", Environment: env}},
+			grpcutil.WithServerTLSConfig(classicalSrv),
+		); !errors.Is(customErr, grpcutil.ErrInsecureCloudConfig) {
+			t.Fatalf("NewServer(%s, classical custom TLS) = %v, want ErrInsecureCloudConfig", env, customErr)
+		}
+
+		if _, customCliErr := grpcutil.NewClient(
+			grpcutil.ClientConfig{Target: addr, Environment: env},
+			grpcutil.WithClientTLSConfig(classicalTLS),
+		); !errors.Is(customCliErr, grpcutil.ErrInsecureCloudConfig) {
+			t.Fatalf("NewClient(%s, classical custom TLS) = %v, want ErrInsecureCloudConfig", env, customCliErr)
+		}
 	}
 }
