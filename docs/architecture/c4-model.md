@@ -1,7 +1,7 @@
 # PrincessPink — C4 Architecture Model (Levels 1–4)
 
-- **Status:** Authoritative Specification *(Phase 0 Complete — Gate 2 / Issue `#49`, Reconciled via Phase 0 Exit Audit `#54`, Amended `2026-12-05` via `#128` / `P1-81`: Upgraded to PostgreSQL 19+, Standalone Go 1.27.4 Modules Without `go.work`, and Quantum-Safe `libs/crypto` Disk/Column/Field Encryption per [`ADR-0024`](ADR-0024-quantum-safe-cryptography-encryption-at-rest-and-column-field-encryption.md))*
-- **Last Updated:** 2026-12-05
+- **Status:** Authoritative Specification *(Phase 0 Complete — Gate 2 / Issue `#49`, Reconciled via Phase 0 Exit Audit `#54`, Amended `2026-12-05` via `#128` / `P1-81` for PG 19+ & [`ADR-0024`](ADR-0024-quantum-safe-cryptography-encryption-at-rest-and-column-field-encryption.md); Wave 1B `P1-09` [`#109`], `libs/crypto` `P1-20` [`#131`] & PQ TLS/PG 19+ Hardening `P1-21` [`#132`] Reconciled `2026-12-06`)*
+- **Last Updated:** 2026-12-06
 - **License:** [BSD-3-Clause](../../LICENSE)
 - **Companion System Context & Infrastructure Strategy:** [`docs/architecture/system-context.md`](system-context.md)
 - **Authoritative References:** [`docs/Concept.md`](../Concept.md), [`docs/domain/data-models.md`](../domain/data-models.md), [`docs/api/README.md`](../api/README.md), [`docs/api/websockets/websocket-contracts-v1.md`](../api/websockets/websocket-contracts-v1.md), [`docs/SETUP.md`](../SETUP.md), [`docs/ROADMAP.md`](../ROADMAP.md), [`AGENTS.md`](../../AGENTS.md), [`ADR-0001`](ADR-0001-minimum-postgresql-version.md)–[`ADR-0024`](ADR-0024-quantum-safe-cryptography-encryption-at-rest-and-column-field-encryption.md)
@@ -553,9 +553,11 @@ Instead of brittle, rapidly outdated box-and-arrow diagrams of every Go struct, 
 ```text
 princesspink/                                  # Multi-module Go 1.27.4+ repository (no root go.mod; go.work gitignored)
 ├── Makefile                                   # Linux-only (GOOS=linux, CGO_ENABLED=0) build/test/lint/Compose CLI
+├── compose.yaml                               # Local Linux stack: postgres:19-alpine, AES-256 NATS, optional observability
+├── deploy/local/                              # Local Linux init SQL, NATS stream defs, secrets generator & observability configs
 ├── .golangci.yml                              # golangci-lint v2 (ADR-0014 docs, gosec, sloglint, spancheck, protogetter)
 ├── qodana.yaml                                # JetBrains Qodana Go static analysis & doc gate (bootstrap: make deps)
-├── libs/                                      # 6 mandatory shared platform modules (zero service business logic)
+├── libs/                                      # All 6 mandatory shared platform modules (zero service business logic)
 │   ├── logging/                               # ADR-0003: log/slog JSON ContextHandler, PII ReplaceAttr, Gin/gRPC/NATS hooks
 │   ├── telemetry/                             # ADR-0004: OTel Init/Shutdown, W3C NATSHeaderCarrier, :9090 probes & metrics
 │   ├── proto/                                 # ADR-0005: buf-governed .proto contracts, committed gen/go/, PQ mTLS grpcutil
@@ -617,6 +619,14 @@ classDiagram
         +EggReserveFilename(characterID UUID) (string, error)
         +EjaculationFilename(eventID UUID) (string, error)
     }
+    class CryptoPrimitives {
+        <<libs/crypto>>
+        +Seal(aad, plaintext) ([]byte, error)
+        +Open(aad, ciphertext) ([]byte, error)
+        +BlindIndex(normalized string) ([]byte, error)
+        +WrapDEK(recipient, dek) ([]byte, error)
+        +SignJWS(claims) (string, error)
+    }
 
     class RegistrationRole {
         <<proto enum: useradmin.v1>>
@@ -664,7 +674,8 @@ Key compile-time guarantees highlighted above:
 - **`RegistrationRole` Enum ([`auth.proto`](../../libs/proto/princesspink/useradmin/v1/auth.proto)):** Physically omits `GAME_MASTER` and `SYSTEM_ADMIN` so public `/auth/sign-up` can never register privileged roles.
 - **`AuthorizeSimulationStartRequest` ([`group.proto`](../../libs/proto/princesspink/useradmin/v1/group.proto)):** Uses two scalar `Uuid` fields (`male_character_id` and `female_character_id`, never a repeated list), structurally enforcing PrincessPink's strict **2-character (`1 MALE + 1 FEMALE`, never >2)** rule (`Concept §2.10`).
 - **`LineageNode` `oneof` (`OwnedLineageNode` | `RedactedLineageNode`):** Structurally prevents non-owned character fields (owner, portrait, death date, clinical stats) from ever being serialized across the `character-registry` boundary (`Concept §2.12`).
-- **`config.Secret` (`ADR-0006`):** Structurally guarantees secrets loaded via `*_FILE` always serialize and log as `"[REDACTED]"`.
+- **`config.Secret` & `EncryptionConfig` (`ADR-0006`, `ADR-0024`):** Structurally guarantee secrets and KEKs loaded via `*_FILE` always serialize and log as `"[REDACTED]"`, while enforcing Post-Quantum Hybrid TLS 1.3 (`TLS_PQ_REQUIRED=true`) and PostgreSQL 19+ guardrails (`io_min_workers`/`io_max_workers`, rejecting `io_workers` and `io_uring`) fail-fast at startup.
+- **`libs/crypto` (`ADR-0024`):** Centralizes pure-Go `ppenc1` AEAD with mandatory structured AAD, 48-byte `HMAC-SHA-384` blind indexes, `hpke.MLKEM1024P384()` DEK wrapping, FIPS 204 `ML-DSA-65`/`87` signing, `ppenc-stream1` Blob AEAD, and pure-Go `sqlitevfs` encrypted page+WAL storage across all stateful services (`CGO_ENABLED=0`).
 - **Consumer-Side Interfaces (Effective Go / `AGENTS.md §5.1`):** Services define small interfaces at the consumer side (such as `CharacterOwnershipVerifier` inside `user-admin/internal/service`), enabling clean Phase 1 unit tests before `character-registry` exists in Phase 2.
 
 ### 5.4 Direct Mapping to Authoritative Code, API & Schema Artifacts

@@ -26,7 +26,7 @@ Therefore, PrincessPink must become **quantum-safe and cryptographically hardene
 
 ## Decision
 
-PrincessPink adopts a **Four-Layer Quantum-Safe Security & Persistence Encryption Architecture** governed by a new shared pure-Go platform library **`libs/crypto`** (`github.com/ladrost/princesspink/libs/crypto`), mandatory across all microservices starting in Phase 1 (`P1-20` / `P1-21`, completing prior to `services/user-admin` in `P1-10`).
+PrincessPink adopts a **Four-Layer Quantum-Safe Security & Persistence Encryption Architecture** governed by a shared pure-Go platform library **`libs/crypto`** (`github.com/ladrost/princesspink/libs/crypto`), mandatory across all microservices starting in Phase 1 (implemented in Wave 1B via `P1-20` / [`#131`](https://github.com/ladrost/princesspink/issues/131) & `P1-21` / [`#132`](https://github.com/ladrost/princesspink/issues/132), completed prior to `services/user-admin` in `P1-10`).
 
 ### 1. Quantum-Safe Cryptographic Primitive Baseline (Go 1.27.4 Pure-Go Stdlib — CNSA 2.0 & NIST FIPS 203/204 Aligned)
 
@@ -198,7 +198,7 @@ PrincessPink forbids introducing CGo/SQLCipher (`CGO_ENABLED=1`) because it brea
 
 ## Rationale & Alignment with PrincessPink Requirements
 
-1. **Zero Rework by Landing Before `services/user-admin` (`P1-10`):** Implementing `libs/crypto` (`P1-20`) and hardening `libs/config`/`grpcutil`/`telemetry` (`P1-21`) in Wave 1B ensures `services/user-admin` (`P1-10`–`P1-16`) and every Phase 2–5 microservice ships with quantum-safe encryption from its very first migration and PR.
+1. **Zero Rework by Landing Before `services/user-admin` (`P1-10`):** Implementing `libs/crypto` (`P1-20` / [`#131`](https://github.com/ladrost/princesspink/issues/131)) and hardening `libs/config`/`grpcutil`/`telemetry` (`P1-21` / [`#132`](https://github.com/ladrost/princesspink/issues/132)) in Wave 1B (complete & signed off) ensures `services/user-admin` (`P1-10`–`P1-16`) and every Phase 2–5 microservice ships with quantum-safe encryption from its very first migration and PR.
 2. **100% Pure-Go & Linux-Only Static Binaries (`ADR-0011`, `ADR-0023`):** Every primitive (`crypto/mlkem`, `crypto/mldsa`, `crypto/hpke`, `crypto/hkdf`, `crypto/tls`, `crypto/aes`, `crypto/sha512`, `crypto/sha3`, `modernc.org/sqlite/vfs`) compiles statically with `GOOS=linux CGO_ENABLED=0` onto `distroless/static`.
 3. **Preserves Every Domain, Privacy & Eco Modus Invariant:**
    - **≥3NF & Acyclic Graphs:** Adding `<schema>.encryption_keys` (Level 0 root, zero FKs) introduces zero foreign-key cycles and zero normalization anomalies.
