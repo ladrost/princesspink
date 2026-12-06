@@ -5,6 +5,7 @@ package sqlitevfs_test
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"os"
@@ -40,6 +41,44 @@ func assertNoPlaintextOnDisk(t *testing.T, filePath string, forbidden ...[]byte)
 		if bytes.Contains(raw, needle) {
 			t.Fatalf("plaintext leak detected in %s: found %q", filePath, string(needle))
 		}
+	}
+}
+
+func checkpointCloseAndReadFile(t *testing.T, ctx context.Context, reg *sqlitevfs.Registration, db *sql.DB, dir, name string) []byte {
+	t.Helper()
+	if err := reg.CheckpointAndClose(ctx, db); err != nil {
+		t.Fatalf("CheckpointAndClose: %v", err)
+	}
+	if err := reg.Close(); err != nil {
+		t.Fatalf("reg.Close: %v", err)
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatalf("OpenRoot(%s): %v", dir, err)
+	}
+	defer func() {
+		if closeErr := root.Close(); closeErr != nil {
+			t.Errorf("root.Close: %v", closeErr)
+		}
+	}()
+	data, err := root.ReadFile(name)
+	if err != nil {
+		t.Fatalf("ReadFile(%s): %v", name, err)
+	}
+	return data
+}
+
+func writeFileInDir(t *testing.T, dir, name string, data []byte) {
+	t.Helper()
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatalf("OpenRoot(%s): %v", dir, err)
+	}
+	if err = root.WriteFile(name, data, 0o600); err != nil {
+		t.Fatalf("WriteFile(%s): %v", name, err)
+	}
+	if err = root.Close(); err != nil {
+		t.Fatalf("root.Close: %v", err)
 	}
 }
 
@@ -271,17 +310,7 @@ func TestEncryptedSQLiteTamperPageSwapWrongKeyAndWrongScope(t *testing.T) {
 			t.Fatalf("INSERT: %v", err)
 		}
 	}
-	if err = reg.CheckpointAndClose(ctx, db); err != nil {
-		t.Fatalf("CheckpointAndClose: %v", err)
-	}
-	if err = reg.Close(); err != nil {
-		t.Fatalf("reg.Close: %v", err)
-	}
-
-	origBytes, err := os.ReadFile(filepath.Join(baseDir, dbFile))
-	if err != nil {
-		t.Fatalf("ReadFile: %v", err)
-	}
+	origBytes := checkpointCloseAndReadFile(t, ctx, reg, db, baseDir, dbFile)
 	if len(origBytes) < 4*sqlitevfs.DefaultPageSize {
 		t.Fatalf("expected >= 4 pages, got %d bytes", len(origBytes))
 	}
@@ -289,16 +318,7 @@ func TestEncryptedSQLiteTamperPageSwapWrongKeyAndWrongScope(t *testing.T) {
 	runQueryExpectFail := func(t *testing.T, testBytes []byte, openDEK []byte, openScope string) {
 		t.Helper()
 		subDir := t.TempDir()
-		subRoot, rootErr := os.OpenRoot(subDir)
-		if rootErr != nil {
-			t.Fatalf("OpenRoot: %v", rootErr)
-		}
-		if writeErr := subRoot.WriteFile(dbFile, testBytes, 0o600); writeErr != nil {
-			t.Fatalf("WriteFile: %v", writeErr)
-		}
-		if closeErr := subRoot.Close(); closeErr != nil {
-			t.Fatalf("subRoot.Close: %v", closeErr)
-		}
+		writeFileInDir(t, subDir, dbFile, testBytes)
 		r, regErr := sqlitevfs.Register(subDir, openDEK, sqlitevfs.WithScope(openScope))
 		if regErr != nil {
 			t.Fatalf("Register: %v", regErr)
@@ -514,18 +534,8 @@ func TestEndToEndGameteDBWithColumnAEADAndStreamBlobSealing(t *testing.T) {
 	if _, err = db.ExecContext(ctx, "INSERT INTO egg_cells (cell_id, haploid_dna_enc, status) VALUES (1, ?, 'DORMANT');", encDNA); err != nil {
 		t.Fatalf("INSERT: %v", err)
 	}
-	if err = reg.CheckpointAndClose(ctx, db); err != nil {
-		t.Fatalf("CheckpointAndClose: %v", err)
-	}
-	if err = reg.Close(); err != nil {
-		t.Fatalf("reg.Close: %v", err)
-	}
-
 	// 2. Seal on-disk encrypted SQLite artifact into ppenc-stream1 for Azure Blob upload.
-	rawSQLite, err := os.ReadFile(filepath.Join(dir, dbName))
-	if err != nil {
-		t.Fatalf("ReadFile: %v", err)
-	}
+	rawSQLite := checkpointCloseAndReadFile(t, ctx, reg, db, dir, dbName)
 	blobAAD := []byte("egg_reserve|" + charUUID)
 	sealedBlob, err := ppcrypto.SealStreamBytes(ctx, artifactDEK, blobAAD, rawSQLite)
 	if err != nil {
@@ -538,16 +548,7 @@ func TestEndToEndGameteDBWithColumnAEADAndStreamBlobSealing(t *testing.T) {
 	if err != nil {
 		t.Fatalf("OpenStreamBytes: %v", err)
 	}
-	hydratedRoot, err := os.OpenRoot(hydratedDir)
-	if err != nil {
-		t.Fatalf("OpenRoot hydrated: %v", err)
-	}
-	if err = hydratedRoot.WriteFile(dbName, openedSQLite, 0o600); err != nil {
-		t.Fatalf("WriteFile hydrated: %v", err)
-	}
-	if err = hydratedRoot.Close(); err != nil {
-		t.Fatalf("hydratedRoot.Close: %v", err)
-	}
+	writeFileInDir(t, hydratedDir, dbName, openedSQLite)
 
 	regHydrated, err := sqlitevfs.Register(hydratedDir, artifactDEK, sqlitevfs.WithScope(charUUID))
 	if err != nil {

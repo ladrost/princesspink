@@ -184,36 +184,29 @@ func (v *encryptedVFS) Access(name string, flags vfs.AccessFlag) (bool, error) {
 		return false, err
 	}
 
+	var openFlag int
 	switch flags {
 	case vfs.AccessExists:
 		return true, nil
 	case vfs.AccessRead:
-		f, openErr := v.root.OpenFile(rel, os.O_RDONLY, 0)
-		if openErr != nil {
-			if errors.Is(openErr, fs.ErrPermission) || errors.Is(openErr, fs.ErrNotExist) {
-				return false, nil
-			}
-			return false, openErr
-		}
-		if closeErr := f.Close(); closeErr != nil {
-			return false, closeErr
-		}
-		return true, nil
+		openFlag = os.O_RDONLY
 	case vfs.AccessReadWrite:
-		f, openErr := v.root.OpenFile(rel, os.O_RDWR, 0)
-		if openErr != nil {
-			if errors.Is(openErr, fs.ErrPermission) || errors.Is(openErr, fs.ErrNotExist) {
-				return false, nil
-			}
-			return false, openErr
-		}
-		if closeErr := f.Close(); closeErr != nil {
-			return false, closeErr
-		}
-		return true, nil
+		openFlag = os.O_RDWR
 	default:
 		return false, nil
 	}
+
+	f, openErr := v.root.OpenFile(rel, openFlag, 0)
+	if openErr != nil {
+		if errors.Is(openErr, fs.ErrPermission) || errors.Is(openErr, fs.ErrNotExist) {
+			return false, nil
+		}
+		return false, openErr
+	}
+	if closeErr := f.Close(); closeErr != nil {
+		return false, closeErr
+	}
+	return true, nil
 }
 
 // Delete implements [vfs.VFS].
@@ -300,7 +293,14 @@ func (v *encryptedVFS) Open(name string, flags vfs.OpenFlag) (vfs.File, vfs.Open
 		}
 	}
 
-	deleteOnClose := flags&vfs.OpenDeleteOnClose != 0
+	base := baseFile{
+		file:          f,
+		pathMu:        pathMu,
+		root:          v.root,
+		relPath:       rel,
+		deleteOnClose: flags&vfs.OpenDeleteOnClose != 0,
+		readOnly:      readOnly,
+	}
 
 	if flags&vfs.OpenMainDB != 0 {
 		pc := &pageCipher{
@@ -309,13 +309,8 @@ func (v *encryptedVFS) Open(name string, flags vfs.OpenFlag) (vfs.File, vfs.Open
 			pageSize: v.pageSize,
 		}
 		mf := &mainDBFile{
-			file:          f,
-			pathMu:        pathMu,
-			cipher:        pc,
-			root:          v.root,
-			relPath:       rel,
-			deleteOnClose: deleteOnClose,
-			readOnly:      readOnly,
+			baseFile: base,
+			cipher:   pc,
 		}
 		size, statErr := mf.diskSizeLocked()
 		if statErr != nil {
@@ -349,19 +344,44 @@ func (v *encryptedVFS) Open(name string, flags vfs.OpenFlag) (vfs.File, vfs.Open
 	}
 
 	bf := &blockFile{
-		file:   f,
-		pathMu: pathMu,
+		baseFile: base,
 		cipher: &auxCipher{
 			prk:   v.prk,
 			scope: v.scope,
 			kind:  kind,
 		},
-		root:          v.root,
-		relPath:       rel,
-		deleteOnClose: deleteOnClose,
-		readOnly:      readOnly,
 	}
 	return bf, outFlags, nil
+}
+
+// baseFile holds the OS file handle, per-path lock, and shared Sync/Close
+// lifecycle methods embedded by both encrypted main DB and auxiliary files.
+type baseFile struct {
+	file          *os.File
+	pathMu        *sync.RWMutex
+	root          *os.Root
+	relPath       string
+	deleteOnClose bool
+	readOnly      bool
+}
+
+func (f *baseFile) Sync(_ vfs.SyncFlag) error {
+	f.pathMu.Lock()
+	defer f.pathMu.Unlock()
+	return f.file.Sync()
+}
+
+func (f *baseFile) Close() error {
+	f.pathMu.Lock()
+	defer f.pathMu.Unlock()
+
+	closeErr := f.file.Close()
+	if f.deleteOnClose && f.root != nil && f.relPath != "" {
+		if rmErr := f.root.Remove(f.relPath); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) && closeErr == nil {
+			closeErr = rmErr
+		}
+	}
+	return closeErr
 }
 
 // Registration represents an active encrypted SQLite VFS registered via

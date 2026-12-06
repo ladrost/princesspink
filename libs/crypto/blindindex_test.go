@@ -90,8 +90,9 @@ func TestBlindIndexDeterminismNormalizationAndScopeIsolation(t *testing.T) {
 			if err != nil {
 				t.Fatalf("BlindIndex(b): %v", err)
 			}
-			if len(da) != crypto.BlindIndexSize || len(db) != crypto.BlindIndexSize {
-				t.Fatalf("expected 48-byte HMAC-SHA-384 blind indexes")
+			var zeroDigest [crypto.BlindIndexSize]byte
+			if da == zeroDigest || db == zeroDigest {
+				t.Fatalf("expected non-zero 48-byte HMAC-SHA-384 blind indexes")
 			}
 			gotEqual := crypto.EqualDigest(da[:], db[:])
 			if gotEqual != tc.wantEqual {
@@ -190,8 +191,12 @@ func TestOpaqueTokensAndSHA384Helpers(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GenerateOpaqueToken: %v", err)
 	}
-	if len(raw) != crypto.MinOpaqueTokenBytes || len(digest) != crypto.TokenHashSize {
-		t.Fatalf("unexpected token/digest sizes: raw=%d digest=%d", len(raw), len(digest))
+	if len(raw) != crypto.MinOpaqueTokenBytes {
+		t.Fatalf("unexpected token size: got %d, want %d", len(raw), crypto.MinOpaqueTokenBytes)
+	}
+	var zeroDigest [crypto.TokenHashSize]byte
+	if digest == zeroDigest {
+		t.Fatalf("expected non-zero SHA-384 token digest")
 	}
 	if !crypto.VerifyOpaqueToken(raw, digest[:]) {
 		t.Fatalf("VerifyOpaqueToken failed on valid token")

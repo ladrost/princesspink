@@ -14,10 +14,8 @@ import (
 	"io"
 	"os"
 	"strconv"
-	"sync"
 
 	ppcrypto "github.com/ladrost/princesspink/libs/crypto"
-	"modernc.org/sqlite/vfs"
 )
 
 const (
@@ -217,17 +215,12 @@ func (c *auxCipher) decryptBlock(salt [auxFileSaltSize]byte, blockIdx int64, slo
 	return plain, nil
 }
 
-// blockFile implements [vfs.File] for encrypted SQLite auxiliary files (-wal,
+// blockFile implements vfs.File for encrypted SQLite auxiliary files (-wal,
 // -journal, -mj*) using 4 KiB AES-256-GCM authenticated blocks and a 64-byte
 // encrypted metadata header. Zero plaintext bytes ever touch disk.
 type blockFile struct {
-	file          *os.File
-	pathMu        *sync.RWMutex
-	cipher        *auxCipher
-	root          *os.Root
-	relPath       string
-	deleteOnClose bool
-	readOnly      bool
+	baseFile
+	cipher *auxCipher
 }
 
 func (f *blockFile) readHeaderLocked() (auxHeader, bool, error) {
@@ -491,12 +484,6 @@ func (f *blockFile) Truncate(size int64) error {
 	return f.writeHeaderLocked(hdr)
 }
 
-func (f *blockFile) Sync(_ vfs.SyncFlag) error {
-	f.pathMu.Lock()
-	defer f.pathMu.Unlock()
-	return f.file.Sync()
-}
-
 func (f *blockFile) Size() (int64, error) {
 	f.pathMu.RLock()
 	defer f.pathMu.RUnlock()
@@ -509,17 +496,4 @@ func (f *blockFile) Size() (int64, error) {
 		return 0, nil
 	}
 	return hdr.logicalSize, nil
-}
-
-func (f *blockFile) Close() error {
-	f.pathMu.Lock()
-	defer f.pathMu.Unlock()
-
-	closeErr := f.file.Close()
-	if f.deleteOnClose && f.root != nil && f.relPath != "" {
-		if rmErr := f.root.Remove(f.relPath); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) && closeErr == nil {
-			closeErr = rmErr
-		}
-	}
-	return closeErr
 }

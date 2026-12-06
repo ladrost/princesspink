@@ -14,10 +14,8 @@ import (
 	"io"
 	"os"
 	"strconv"
-	"sync"
 
 	ppcrypto "github.com/ladrost/princesspink/libs/crypto"
-	"modernc.org/sqlite/vfs"
 )
 
 const (
@@ -171,15 +169,10 @@ func (c *pageCipher) decryptPage(pageNum uint64, diskPage []byte) ([]byte, error
 	return plainPage, nil
 }
 
-// mainDBFile implements [vfs.File] for an encrypted SQLite main database file.
+// mainDBFile implements vfs.File for an encrypted SQLite main database file.
 type mainDBFile struct {
-	file          *os.File
-	pathMu        *sync.RWMutex
-	cipher        *pageCipher
-	root          *os.Root
-	relPath       string
-	deleteOnClose bool
-	readOnly      bool
+	baseFile
+	cipher *pageCipher
 }
 
 func (f *mainDBFile) diskSizeLocked() (int64, error) {
@@ -370,27 +363,8 @@ func (f *mainDBFile) Truncate(size int64) error {
 	return f.file.Truncate(size)
 }
 
-func (f *mainDBFile) Sync(_ vfs.SyncFlag) error {
-	f.pathMu.Lock()
-	defer f.pathMu.Unlock()
-	return f.file.Sync()
-}
-
 func (f *mainDBFile) Size() (int64, error) {
 	f.pathMu.RLock()
 	defer f.pathMu.RUnlock()
 	return f.diskSizeLocked()
-}
-
-func (f *mainDBFile) Close() error {
-	f.pathMu.Lock()
-	defer f.pathMu.Unlock()
-
-	closeErr := f.file.Close()
-	if f.deleteOnClose && f.root != nil && f.relPath != "" {
-		if rmErr := f.root.Remove(f.relPath); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) && closeErr == nil {
-			closeErr = rmErr
-		}
-	}
-	return closeErr
 }

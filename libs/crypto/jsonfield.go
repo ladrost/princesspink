@@ -171,7 +171,7 @@ func SealJSONField(ctx context.Context, ring *KeyRing, baseAAD AAD, jsonPointer 
 	if err != nil {
 		return nil, fmt.Errorf("marshal _ppenc wrapper: %w", err)
 	}
-	return json.RawMessage(wrapper), nil
+	return wrapper, nil
 }
 
 // OpenJSONField validates and decrypts a Tier 3 JSONB sentinel object
@@ -214,7 +214,7 @@ func OpenJSONField(ctx context.Context, ring *KeyRing, baseAAD AAD, jsonPointer 
 	if rawDst, ok := dst.(*json.RawMessage); ok {
 		cp := make([]byte, len(plainJSON))
 		copy(cp, plainJSON)
-		*rawDst = json.RawMessage(cp)
+		*rawDst = cp
 		return nil
 	}
 	if err = json.Unmarshal(plainJSON, dst); err != nil {
@@ -296,7 +296,7 @@ func OpenJSONDocument(ctx context.Context, ring *KeyRing, baseAAD AAD, doc []byt
 			return nil, fmt.Errorf("marshal wrapped json field %s: %w", normPtr, ErrInvalidEnvelope)
 		}
 		var plainRaw json.RawMessage
-		if openErr := OpenJSONField(ctx, ring, baseAAD, normPtr, json.RawMessage(wrappedBytes), &plainRaw); openErr != nil {
+		if openErr := OpenJSONField(ctx, ring, baseAAD, normPtr, wrappedBytes, &plainRaw); openErr != nil {
 			return nil, openErr
 		}
 		parent[leafKey] = plainRaw
