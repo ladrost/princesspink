@@ -474,6 +474,12 @@ qodana: require-linux-host ## Run JetBrains Qodana Go static analysis using qoda
 		echo "Error: Go module not found at $(SCOPE_MODULE)/go.mod" >&2; \
 		exit 1; \
 	fi; \
+	if [ "$${GOWORK:-}" = "off" ] && [ -f go.work ]; then \
+		echo "Error: cannot run 'make qodana' with GOWORK=off while a local 'go.work' file exists." >&2; \
+		echo "GoLand/Qodana detects 'go.work' and runs 'go list' from the repo root, which fails under GOWORK=off and silently skips dependency & license audit." >&2; \
+		echo "Run 'make qodana' without GOWORK=off, or remove gitignored 'go.work' / 'go.work.sum' first for a standalone CI-parity scan." >&2; \
+		exit 1; \
+	fi; \
 	if ! command -v "$(QODANA)" >/dev/null 2>&1; then \
 		if [ "$(QODANA)" = "qodana" ] && command -v qodana-cli >/dev/null 2>&1; then \
 			echo "Error: '$(QODANA)' was not found on PATH, though legacy 'qodana-cli' was detected." >&2; \

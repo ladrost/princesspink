@@ -265,6 +265,7 @@ Every microservice under `services/<service-name>/` follows a uniform hexagonal/
 services/<service-name>/
 ├── go.mod                          # Standalone Go 1.27 module: github.com/ladrost/princesspink/services/<service-name>
 ├── go.sum
+├── LICENSE                         # Exact copy of root BSD-3-Clause LICENSE (required for deterministic Qodana License Audit)
 ├── VERSION                         # Independent SemVer (e.g., 0.1.0) read automatically by root Makefile
 ├── README.md                       # Compulsory ADR-0014 service doc (purpose, schema, RPC/HTTP/WS/NATS, config, ADRs)
 ├── CHANGELOG.md                    # Keep a Changelog per-service history (#16)
@@ -290,7 +291,7 @@ services/<service-name>/
 #### Scaffolding Checklist for a New Microservice
 
 1. Create `services/<service-name>/` following the layout above (`go mod init github.com/ladrost/princesspink/services/<service-name>`).
-2. Add `VERSION` (`0.1.0`), `README.md` (`ADR-0014`), `CHANGELOG.md` (Keep a Changelog), and Linux-only `Dockerfile` (`ADR-0023`).
+2. Add `LICENSE` (exact copy of root [`LICENSE`](../LICENSE) so Qodana License Audit recognizes the standalone module cleanly), `VERSION` (`0.1.0`), `README.md` (`ADR-0014`), `CHANGELOG.md` (Keep a Changelog), and Linux-only `Dockerfile` (`ADR-0023`).
 3. Optionally register the module in your local gitignored `go.work` (`make work-use && make work-sync`) and confirm standalone resolution with `GOWORK=off make check SERVICE=<service-name>`.
 4. Confirm discovery automatically: `make versions` lists `<service-name> 0.1.0`, and `GOWORK=off make check SERVICE=<service-name>` passes cleanly.
 
@@ -1170,7 +1171,13 @@ make docker-scan           # Trivy scan on built Linux images (HIGH, CRITICAL)
 
 #### JetBrains Qodana ([`qodana.yaml`](../qodana.yaml))
 
-Qodana (`qodana-go` in native mode [`withinDocker: false`], `qodana.recommended`, `failThreshold: 0`) runs automatically on Linux GitHub Actions CI (`.github/workflows/ci.yml` `qodana` job with SARIF upload) and locally via `make qodana` / GoLand, complementing `golangci-lint` with deep cross-file IDE dataflow, nil-dereference, unused-symbol, concurrency, and explicit Go doc inspections (`GoExportedElementShouldHaveComment`, `GoCommentStart`, `GoCommentLeadingSpace`), excluding `libs/proto/gen`, `bin`, `.coverage`, and `.local`. Fix reported warnings at the root cause—never silence them with bare `//noinspection`.
+Qodana (`qodana-go` in native mode [`withinDocker: false`], `qodana.recommended`, `failThreshold: 0`) runs automatically on Linux GitHub Actions CI (`.github/workflows/ci.yml` `qodana` job with SARIF upload) and locally via `make qodana` / GoLand, complementing `golangci-lint` with deep cross-file IDE dataflow, nil-dereference, unused-symbol, concurrency, explicit Go doc inspections (`GoExportedElementShouldHaveComment`, `GoCommentStart`, `GoCommentLeadingSpace`), and **third-party License Audit** (`CheckDependencyLicenses`, `raiseLicenseProblems: true`, and `failureConditions.dependencyLicenses: {failOnProhibited: true, failOnUnknown: true}` under the `BSD-3-Clause` project license), excluding `libs/proto/gen`, `bin`, `.coverage`, and `.local`. Fix reported warnings at the root cause—never silence them with bare `//noinspection`.
+
+##### Third-Party License Audit Policy (`CheckDependencyLicenses`)
+
+- **Strict `BSD-3-Clause` Compatibility Gate:** [`qodana.yaml`](../qodana.yaml) enables `CheckDependencyLicenses`, sets `raiseLicenseProblems: true` so findings appear in CLI output and SARIF reports, and enforces `failureConditions.dependencyLicenses` (`failOnProhibited: true` and `failOnUnknown: true`).
+- **Per-Module `LICENSE` Files:** Every standalone Go module (`libs/<mod>/` and `services/<svc>/`) includes a copy of root [`LICENSE`](../LICENSE) (`BSD-3-Clause`) so Qodana resolves first-party modules deterministically without relying on remote `pkg.go.dev` lookups.
+- **Narrow Exceptions Only:** Only `BSD-3-CLAUSE-NO-TRADEMARK` (standard permissive Go/BSD-3-Clause text used by `github.com/klauspost/compress`) is added under `licenseRules.allowed` for `BSD-3-Clause`. `github.com/hashicorp/golang-lru/v2` (`MPL-2.0`) is narrowly listed in `dependencyIgnores` strictly because it appears only in upstream `modernc.org/libc.test`'s unlinked test graph (`go list -deps` and `go list -test -deps` confirm zero linkage into PrincessPink binaries or tests on `linux/amd64` and `linux/arm64`), keeping `MPL-2.0` and all other copyleft licenses prohibited globally. Never globally allow copyleft licenses in `licenseRules`.
 
 ##### Installing Qodana CLI on Linux (`make tools-qodana`)
 
@@ -1213,8 +1220,9 @@ Then run full-workspace or single-module scans:
 make qodana                          # Full workspace scan (loads .local/secrets/qodana-token automatically)
 make qodana MODULE=libs/uuid         # Fast scoped scan for one shared library
 make qodana SERVICE=user-admin       # Fast scoped scan for one microservice
-GOWORK=off make qodana               # Exact CI-parity standalone-module scan
 ```
+
+> **Note on `GOWORK=off` and `make qodana`:** Do **not** run `GOWORK=off make qodana` while a local gitignored `go.work` file exists in the repository root—GoLand/Qodana detects `go.work` and runs `go list` from `.`, which fails under `GOWORK=off` and silently skips dependency & license audit (`Makefile` fails fast if both are present). In CI (where `go.work` does not exist), `GOWORK=off` scans every standalone `libs/*` and `services/*` module cleanly; locally, either run `make qodana` normally or remove gitignored `go.work` / `go.work.sum` before testing standalone mode.
 
 **Security Rule:** Never commit `.local/secrets/qodana-token` or `.env`, never place tokens in `qodana.yaml`, `Makefile`, or `.junie/`, and never pass `--token` on the command line (CLI arguments are visible in process listings).
 

@@ -179,7 +179,7 @@ jobs:
                   full_workspace="true"
                   proto_changed="true"
                   ;;
-                libs/*|Makefile|.golangci.yml|qodana.yaml|.github/workflows/*)
+                LICENSE|libs/*|Makefile|.golangci.yml|qodana.yaml|.github/workflows/*)
                   full_workspace="true"
                   ;;
                 services/*/*)
@@ -537,7 +537,7 @@ jobs:
           results-dir: ${{ runner.temp }}/qodana/results
           cache-dir: ${{ runner.temp }}/qodana/caches
           use-caches: true
-          primary-cache-key: qodana-2026.3-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ github.ref }}-${{ hashFiles('qodana.yaml', '**/go.mod', '**/go.sum') }}
+          primary-cache-key: qodana-2026.3-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ github.ref }}-${{ hashFiles('qodana.yaml', '**/go.mod', '**/go.sum', 'LICENSE', '**/LICENSE') }}
           additional-cache-key: qodana-2026.3-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-
           cache-default-branch-only: true
         env:
