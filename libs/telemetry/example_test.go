@@ -173,3 +173,34 @@ func ExampleMetricBuilder() {
 	// metric: princesspink_chat_room_switches_total
 	// high-cardinality rejected: true
 }
+
+func ExampleNewAdminServer() {
+	probes := telemetry.NewProbeRegistry(
+		config.ServiceInfo{
+			Name:        "user-admin",
+			Namespace:   "user-admin",
+			Environment: config.EnvironmentProd,
+		},
+		config.NewBuildInfo("0.1.0", "a1b2c3d", "2026-12-03T10:00:00Z"),
+	)
+
+	disablePQ := false
+	_, err := telemetry.NewAdminServer(
+		telemetry.AdminConfig{
+			Host:           "127.0.0.1",
+			Port:           9090,
+			Environment:    config.EnvironmentProd,
+			MetricsEnabled: true,
+			TLSEnabled:     true,
+			MTLSEnabled:    true,
+			TLSMinVersion:  "1.3",
+			TLSRequirePQ:   &disablePQ,
+		},
+		probes,
+		nil,
+	)
+
+	fmt.Println("cloud pq opt-out rejected:", errors.Is(err, telemetry.ErrInsecureCloudConfig))
+	// Output:
+	// cloud pq opt-out rejected: true
+}

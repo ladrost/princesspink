@@ -287,7 +287,9 @@ func resolveClientCredentials(cfg ClientConfig, options clientOptions) (credenti
 		if err := validateCustomClientTLSConfig(cfg.Environment, options.customTLSConfig); err != nil {
 			return nil, err
 		}
-		return credentials.NewTLS(options.customTLSConfig.Clone()), nil
+		cloned := options.customTLSConfig.Clone()
+		hardenCustomCloudTLSConfig(cfg.Environment, cloned)
+		return credentials.NewTLS(cloned), nil
 	}
 
 	if options.customCredsSet {

@@ -24,8 +24,9 @@ var (
 	ErrSecretFile = errors.New("invalid secret file")
 
 	// ErrInsecureCloudConfig indicates that a configuration violates mandatory
-	// cloud encryption, mTLS, origin, or authentication guardrails in dev,
-	// staging, or prod (ADR-0006, ADR-0012, ADR-0016, ADR-0022).
+	// cloud encryption, post-quantum TLS 1.3/mTLS, key-file mounting, origin,
+	// or authentication guardrails in dev, staging, or prod (ADR-0006,
+	// ADR-0012, ADR-0016, ADR-0022, ADR-0024).
 	ErrInsecureCloudConfig = errors.New("insecure cloud configuration")
 
 	// ErrUnsupportedPostgresIOMethod indicates that PostgreSQL io_uring was
@@ -33,7 +34,13 @@ var (
 	// Server (ADR-0001, ADR-0006).
 	ErrUnsupportedPostgresIOMethod = errors.New("unsupported postgresql io_method")
 
+	// ErrUnsupportedPostgresParameter indicates that a removed or unsupported
+	// PostgreSQL runtime parameter (such as PostgreSQL 18's removed io_workers
+	// parameter) was configured (ADR-0001, ADR-0006).
+	ErrUnsupportedPostgresParameter = errors.New("unsupported postgresql parameter")
+
 	// ErrTLSConfig indicates invalid, incomplete, or unreadable PEM certificate,
-	// private key, or CA bundle material (ADR-0012).
+	// private key, CA bundle, post-quantum key exchange, or ML-DSA certificate
+	// configuration (ADR-0012, ADR-0024).
 	ErrTLSConfig = errors.New("invalid TLS configuration")
 )

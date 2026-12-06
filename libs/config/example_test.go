@@ -125,8 +125,75 @@ func ExampleValidateCloudTLS() {
 
 	wsErr := config.ValidateCloudTLS(insecureWS, config.EnvironmentProd)
 	fmt.Println(errors.Is(wsErr, config.ErrInsecureCloudConfig))
+
+	removedIOWorkers := config.PostgresConfig{
+		Host:                "pg.snet-postgresql.internal",
+		Port:                5432,
+		Database:            "princesspink",
+		SSLMode:             "verify-full",
+		TLSMinVersion:       "1.3",
+		IOMethod:            "worker",
+		DeprecatedIOWorkers: "4",
+	}
+	pgParamErr := config.ValidateCloudTLS(removedIOWorkers, config.EnvironmentProd)
+	fmt.Println(errors.Is(pgParamErr, config.ErrUnsupportedPostgresParameter))
 	// Output:
 	// true
+	// true
+	// true
+}
+
+func ExamplePostQuantumCurvePreferences() {
+	hybrid := config.PostQuantumHybridCurvePreferences()
+	withPure := config.PostQuantumCurvePreferences(true)
+	fmt.Println(len(hybrid), config.IsPostQuantumCurve(hybrid[0]), len(withPure))
+	// Output:
+	// 3 true 4
+}
+
+func ExampleEncryptionConfig() {
+	dir, err := os.MkdirTemp("", "princesspink-enc-example-*")
+	if err != nil {
+		panic(err)
+	}
+	defer func() {
+		if rmErr := os.RemoveAll(dir); rmErr != nil {
+			panic(rmErr)
+		}
+	}()
+
+	kekPath := filepath.Join(dir, "kek-user-admin")
+	hexKEK := "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef" +
+		"fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210"
+	if err = os.WriteFile(kekPath, []byte(hexKEK+"\n"), 0o600); err != nil {
+		panic(err)
+	}
+
+	env := map[string]string{
+		"ENVIRONMENT":         "prod",
+		"KEK_FILE":            kekPath,
+		"ENCRYPTION_AEAD_ALG": "AES_256_GCM",
+		"TLS_PQ_REQUIRED":     "true",
+	}
+	cfg, err := config.LoadWithOptions[config.EncryptionConfig](
+		context.Background(),
+		config.WithLookupEnv(func(key string) (string, bool) {
+			v, ok := env[key]
+			return v, ok
+		}),
+	)
+	if err != nil {
+		panic(err)
+	}
+
+	downgraded := cfg
+	downgraded.TLSRequirePQ = false
+	pqErr := config.ValidateCloudTLS(downgraded, config.EnvironmentProd)
+
+	fmt.Println(cfg.AEADAlgorithm, cfg.KEK.String(), cfg.TLSRequirePQ)
+	fmt.Println(errors.Is(pqErr, config.ErrInsecureCloudConfig))
+	// Output:
+	// AES_256_GCM [REDACTED] true
 	// true
 }
 

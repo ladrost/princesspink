@@ -4,8 +4,10 @@ package telemetry_test
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"math"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -569,5 +571,147 @@ func TestRecordSpanErrorAndMetricsDisabledAdminRoute(t *testing.T) {
 	rt.AdminHandler().ServeHTTP(rec, httptest.NewRequestWithContext(ctx, http.MethodGet, "/metrics", nil))
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("GET /metrics when disabled status = %d, want 404", rec.Code)
+	}
+}
+
+func TestOTLPExporterPropagatesPQHybridTLS13(t *testing.T) {
+	pki := configtest.NewTestPKI(t, "otlp-exporter-client")
+
+	cases := []struct {
+		name             string
+		serverCurves     []tls.CurveID
+		wantHandshakeErr bool
+		wantCurve        tls.CurveID
+	}{
+		{
+			name:         "default OTLP exporter negotiates X25519MLKEM768",
+			serverCurves: []tls.CurveID{tls.SecP384r1MLKEM1024, tls.X25519MLKEM768, tls.SecP256r1MLKEM768},
+			wantCurve:    tls.X25519MLKEM768,
+		},
+		{
+			name:         "OTLP exporter negotiates SecP384r1MLKEM1024 with CNSA collector",
+			serverCurves: []tls.CurveID{tls.SecP384r1MLKEM1024},
+			wantCurve:    tls.SecP384r1MLKEM1024,
+		},
+		{
+			name:             "OTLP exporter rejects classical-only X25519 collector",
+			serverCurves:     []tls.CurveID{tls.X25519},
+			wantHandshakeErr: true,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+
+			var lc net.ListenConfig
+			ln, err := lc.Listen(ctx, "tcp", "127.0.0.1:0")
+			if err != nil {
+				t.Fatalf("listen loopback OTLP collector: %v", err)
+			}
+			defer func() {
+				if closeErr := ln.Close(); closeErr != nil && !errors.Is(closeErr, net.ErrClosed) {
+					t.Errorf("close collector listener: %v", closeErr)
+				}
+			}()
+
+			collectorTLS := &tls.Config{
+				MinVersion:       tls.VersionTLS13,
+				CurvePreferences: tc.serverCurves,
+				Certificates:     []tls.Certificate{pki.ServerCert},
+				ClientCAs:        pki.CAPool,
+				ClientAuth:       tls.RequireAndVerifyClientCert,
+				NextProtos:       []string{"h2"},
+			}
+
+			type collectorResult struct {
+				state tls.ConnectionState
+				err   error
+			}
+			resCh := make(chan collectorResult, 1)
+			go func() {
+				rawConn, acceptErr := ln.Accept()
+				if acceptErr != nil {
+					resCh <- collectorResult{err: acceptErr}
+					return
+				}
+				tlsConn := tls.Server(rawConn, collectorTLS)
+				defer func() {
+					if closeErr := tlsConn.Close(); closeErr != nil && !errors.Is(closeErr, net.ErrClosed) {
+						t.Errorf("close collector tls conn: %v", closeErr)
+					}
+				}()
+
+				hsErr := tlsConn.HandshakeContext(ctx)
+				resCh <- collectorResult{state: tlsConn.ConnectionState(), err: hsErr}
+			}()
+
+			rt, err := telemetry.Init(
+				ctx,
+				telemetry.Config{
+					Service: config.ServiceInfo{
+						Name:        "user-admin",
+						Namespace:   "user-admin",
+						Environment: config.EnvironmentProd,
+					},
+					Telemetry: config.TelemetryConfig{
+						OTLPEndpoint:      "https://" + ln.Addr().String(),
+						OTLPTLSEnabled:    true,
+						OTLPMTLSEnabled:   true,
+						OTLPTLSMinVersion: "1.3",
+						OTLPTLSCertFile:   pki.ClientCertFile,
+						OTLPTLSKeyFile:    pki.ClientKeyFile,
+						OTLPTLSCAFile:     pki.CACertFile,
+						TraceSampleRatio:  1.0,
+						MetricsEnabled:    true,
+						MetricsTLSEnabled: true,
+						AdminPort:         9090,
+						ShutdownTimeout:   400 * time.Millisecond,
+					},
+				},
+				config.CurrentBuildInfo(),
+				telemetry.WithRegisterGlobals(false),
+				telemetry.WithRuntimeMetrics(false),
+			)
+			if err != nil {
+				t.Fatalf("Init(prod OTLP) unexpected error: %v", err)
+			}
+
+			// Emit a span and trigger a bounded flush via Shutdown so the OTLP/gRPC
+			// exporter completes a real TLS 1.3 mTLS handshake against the collector.
+			_, span := rt.Tracer("pq-test").Start(ctx, "pq.otlp.probe")
+			span.End()
+
+			shutCtx, shutCancel := context.WithTimeout(ctx, 500*time.Millisecond)
+			if shutErr := rt.Shutdown(shutCtx); shutErr != nil {
+				t.Logf("stub collector shutdown note: %v", shutErr)
+			}
+			shutCancel()
+
+			select {
+			case res := <-resCh:
+				if tc.wantHandshakeErr {
+					if res.err == nil {
+						t.Fatalf("expected OTLP TLS handshake failure against classical collector, got CurveID=%s", res.state.CurveID)
+					}
+					return
+				}
+				if res.err != nil {
+					t.Fatalf("OTLP collector TLS handshake failed: %v", res.err)
+				}
+				if res.state.Version != tls.VersionTLS13 {
+					t.Fatalf("OTLP negotiated TLS version = 0x%04x, want TLS 1.3", res.state.Version)
+				}
+				if res.state.CurveID != tc.wantCurve {
+					t.Fatalf("OTLP negotiated CurveID = %s, want %s", res.state.CurveID, tc.wantCurve)
+				}
+				if len(res.state.VerifiedChains) == 0 || res.state.VerifiedChains[0][0].Subject.CommonName != "otlp-exporter-client" {
+					t.Fatalf("OTLP mTLS verified client cert mismatch: %+v", res.state.VerifiedChains)
+				}
+			case <-ctx.Done():
+				t.Fatal("timed out waiting for OTLP exporter TLS handshake on loopback collector")
+			}
+		})
 	}
 }

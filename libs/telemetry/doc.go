@@ -2,7 +2,7 @@
 
 // Package telemetry implements PrincessPink's unified OpenTelemetry tracing,
 // Prometheus metrics exposition, and Eco Modus operational probe runtime
-// (ADR-0004, ADR-0012, ADR-0018, ADR-0022).
+// (ADR-0004, ADR-0012, ADR-0018, ADR-0022, ADR-0024).
 //
 // # Unified Bootstrap and Graceful Shutdown
 //
@@ -27,22 +27,24 @@
 // deployment.environment.name, and service.instance.id), installs composite W3C
 // Trace Context and W3C Baggage propagators, configures parent-based trace
 // sampling, bridges OpenTelemetry metrics to a dedicated Prometheus registry
-// (including Go runtime metrics), and configures encrypted TLS 1.3 / mTLS
-// OTLP/gRPC span export.
+// (including Go runtime metrics), and configures Post-Quantum Hybrid TLS 1.3 /
+// mTLS OTLP/gRPC span export (prioritizing SecP384r1MLKEM1024, X25519MLKEM768,
+// SecP256r1MLKEM768, optional MLKEM1024, and ML-DSA-65/ML-DSA-87 certificates
+// inherited from libs/config per ADR-0024).
 //
 // When OTEL_EXPORTER_OTLP_ENDPOINT is unset in [config.EnvironmentLocal], [Init]
 // cleanly falls back to a local no-op trace exporter while keeping W3C trace
 // generation (for log-trace correlation with libs/logging) and Prometheus
 // /metrics exposition active. In cloud environments (dev, staging, and prod),
 // [Init] fails fast with [ErrInsecureCloudConfig] if plaintext OTLP, disabled
-// TLS 1.3 / mTLS, certificate verification bypass, or unencrypted /metrics is
-// configured (ADR-0012).
+// TLS 1.3 / mTLS, TLS_PQ_REQUIRED=false, certificate verification bypass, or
+// unencrypted /metrics is configured (ADR-0012, ADR-0024).
 //
 // # Internal Admin Server (:9090) and Eco Modus Probes
 //
 // [AdminServer] exposes operational endpoints on an internal-only management
-// port (default 9090, over mandatory HTTPS TLS 1.3 / mTLS in cloud environments
-// and never exposed on public ingress):
+// port (default 9090, over mandatory Post-Quantum Hybrid HTTPS TLS 1.3 / mTLS
+// in cloud environments and never exposed on public ingress):
 //
 //   - /healthz returns liveness status, process identity, and embedded
 //     service_version metadata.
@@ -76,12 +78,13 @@
 //   - github.com/ladrost/princesspink/libs/telemetry/natstel: NATS JetStream
 //     header propagation and producer/consumer span helpers.
 //
-// See [ADR-0004], [ADR-0012], [ADR-0014], [ADR-0018], and [ADR-0022] for full
-// specifications.
+// See [ADR-0004], [ADR-0012], [ADR-0014], [ADR-0018], [ADR-0022], and
+// [ADR-0024] for full specifications.
 //
 // [ADR-0004]: https://github.com/ladrost/princesspink/blob/main/docs/architecture/ADR-0004-shared-opentelemetry-observability.md
 // [ADR-0012]: https://github.com/ladrost/princesspink/blob/main/docs/architecture/ADR-0012-private-subnet-isolation-and-encrypted-cloud-communication.md
 // [ADR-0014]: https://github.com/ladrost/princesspink/blob/main/docs/architecture/ADR-0014-compulsory-go-and-open-source-source-code-documentation.md
 // [ADR-0018]: https://github.com/ladrost/princesspink/blob/main/docs/architecture/ADR-0018-eco-modus-on-demand-microservice-activation.md
 // [ADR-0022]: https://github.com/ladrost/princesspink/blob/main/docs/architecture/ADR-0022-websocket-website-ui-counterparts-and-internal-data-transfer.md
+// [ADR-0024]: https://github.com/ladrost/princesspink/blob/main/docs/architecture/ADR-0024-quantum-safe-cryptography-encryption-at-rest-and-column-field-encryption.md
 package telemetry

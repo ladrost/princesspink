@@ -4,9 +4,11 @@ package grpcutil_test
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"net"
+	"os"
 	"time"
 
 	"google.golang.org/grpc"
@@ -15,6 +17,7 @@ import (
 	"google.golang.org/grpc/metadata"
 
 	"github.com/ladrost/princesspink/libs/config"
+	"github.com/ladrost/princesspink/libs/config/configtest"
 	"github.com/ladrost/princesspink/libs/logging"
 	useradminv1 "github.com/ladrost/princesspink/libs/proto/gen/go/princesspink/useradmin/v1"
 	"github.com/ladrost/princesspink/libs/proto/grpcutil"
@@ -51,6 +54,54 @@ func ExampleValidateTransportCredentials() {
 	// Output:
 	// local allowed: true
 	// prod rejected: true
+}
+
+func ExampleNewServerTLSConfig() {
+	dir, err := os.MkdirTemp("", "princesspink-grpcutil-tls-*")
+	if err != nil {
+		panic(err)
+	}
+	defer func() {
+		if rmErr := os.RemoveAll(dir); rmErr != nil {
+			panic(rmErr)
+		}
+	}()
+
+	pki, err := configtest.GeneratePKI(dir, "frontend-gateway")
+	if err != nil {
+		panic(err)
+	}
+
+	tlsCfg, err := grpcutil.NewServerTLSConfig(config.EnvironmentProd, grpcutil.TLSConfig{
+		Enabled:     true,
+		MTLSEnabled: true,
+		MinVersion:  "1.3",
+		CertFile:    pki.ServerCertFile,
+		KeyFile:     pki.ServerKeyFile,
+		CAFile:      pki.CACertFile,
+	})
+	if err != nil {
+		panic(err)
+	}
+
+	disablePQ := false
+	_, pqErr := grpcutil.NewServerTLSConfig(config.EnvironmentProd, grpcutil.TLSConfig{
+		Enabled:     true,
+		MTLSEnabled: true,
+		MinVersion:  "1.3",
+		CertFile:    pki.ServerCertFile,
+		KeyFile:     pki.ServerKeyFile,
+		CAFile:      pki.CACertFile,
+		RequirePQ:   &disablePQ,
+	})
+
+	fmt.Printf("tls13=%v pq_first=%v pq_opt_out_rejected=%v\n",
+		tlsCfg.MinVersion == tls.VersionTLS13,
+		len(tlsCfg.CurvePreferences) > 0 && tlsCfg.CurvePreferences[0] == tls.SecP384r1MLKEM1024,
+		errors.Is(pqErr, grpcutil.ErrInsecureCloudConfig),
+	)
+	// Output:
+	// tls13=true pq_first=true pq_opt_out_rejected=true
 }
 
 func startExampleLoopbackServer(ctx context.Context, srv *grpcutil.Server) (string, func()) {

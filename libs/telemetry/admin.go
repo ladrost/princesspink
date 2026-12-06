@@ -427,6 +427,16 @@ type AdminConfig struct {
 	// TLSInsecureSkipVerify is forbidden in cloud environments.
 	TLSInsecureSkipVerify bool
 
+	// TLSRequirePQ enforces Post-Quantum Hybrid TLS 1.3 key exchange
+	// (SecP384r1MLKEM1024, X25519MLKEM768, SecP256r1MLKEM768, optional
+	// MLKEM1024). Nil defaults to true; setting false fails fast with
+	// [ErrInsecureCloudConfig] in dev, staging, and prod (ADR-0024).
+	TLSRequirePQ *bool
+
+	// TLSAllowPureMLKEM1024 optionally appends pure FIPS 203 [tls.MLKEM1024]
+	// alongside hybrid post-quantum key exchanges for internal AKS mTLS scrapes.
+	TLSAllowPureMLKEM1024 bool
+
 	// ReadTimeout bounds total HTTP request read duration (default 15s).
 	ReadTimeout time.Duration
 
@@ -501,6 +511,9 @@ func (c AdminConfig) Validate() error {
 		}
 		if c.TLSInsecureSkipVerify {
 			errs = append(errs, fmt.Errorf("%w: %w: internal admin server TLSInsecureSkipVerify is forbidden in cloud environment %q", ErrInsecureCloudConfig, config.ErrInsecureCloudConfig, c.Environment))
+		}
+		if c.TLSRequirePQ != nil && !*c.TLSRequirePQ {
+			errs = append(errs, fmt.Errorf("%w: %w: internal admin server TLS_PQ_REQUIRED must be true in cloud environment %q (ADR-0024)", ErrInsecureCloudConfig, config.ErrInsecureCloudConfig, c.Environment))
 		}
 		if strings.TrimSpace(c.TLSCertFile) == "" || strings.TrimSpace(c.TLSKeyFile) == "" || strings.TrimSpace(c.TLSCAFile) == "" {
 			errs = append(errs, fmt.Errorf("%w: %w: internal admin server TLS cert, key, and CA files are required in cloud environment %q", ErrInsecureCloudConfig, config.ErrInsecureCloudConfig, c.Environment))
@@ -622,12 +635,14 @@ func NewAdminServer(cfg AdminConfig, probes *ProbeRegistry, metricsHandler http.
 	if normalized.TLSEnabled {
 		var err error
 		tlsCfg, err = buildServerTLSConfig(normalized.Environment, tlsSettings{
-			enabled:     normalized.TLSEnabled,
-			mtlsEnabled: normalized.MTLSEnabled,
-			minVersion:  normalized.TLSMinVersion,
-			certFile:    normalized.TLSCertFile,
-			keyFile:     normalized.TLSKeyFile,
-			caFile:      normalized.TLSCAFile,
+			enabled:            normalized.TLSEnabled,
+			mtlsEnabled:        normalized.MTLSEnabled,
+			minVersion:         normalized.TLSMinVersion,
+			certFile:           normalized.TLSCertFile,
+			keyFile:            normalized.TLSKeyFile,
+			caFile:             normalized.TLSCAFile,
+			requirePQ:          normalized.TLSRequirePQ,
+			allowPureMLKEM1024: normalized.TLSAllowPureMLKEM1024,
 		})
 		if err != nil {
 			return nil, err

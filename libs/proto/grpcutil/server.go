@@ -631,6 +631,7 @@ func resolveServerCredentials(
 			return nil, false, false, err
 		}
 		cloned := options.customTLSConfig.Clone()
+		hardenCustomCloudTLSConfig(env, cloned)
 		mtls := cloned.ClientAuth == tls.RequireAndVerifyClientCert
 		return credentials.NewTLS(cloned), true, mtls, nil
 	}

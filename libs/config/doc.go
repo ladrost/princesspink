@@ -54,26 +54,34 @@
 // into libs/logging, libs/telemetry, /healthz probes, and gRPC service_version
 // metadata.
 //
-// [ParseTLSMinVersion], [LoadCertPool], [LoadKeyPair], [BuildServerTLSConfig],
-// and [BuildClientTLSConfig] provide shared PEM certificate-bundle, key-pair,
-// and hardened [*crypto/tls.Config] builders reused across libs/telemetry,
-// libs/proto/grpcutil, and microservices; ephemeral mTLS test fixtures live in
-// sibling package configtest.
+// [ParseTLSMinVersion], [LoadCertPool], [LoadKeyPair],
+// [IsPostQuantumCurve], [PostQuantumHybridCurvePreferences],
+// [PostQuantumCurvePreferences], [BuildServerTLSConfig], and
+// [BuildClientTLSConfig] provide shared PEM certificate-bundle, classical and
+// FIPS 204 ML-DSA-65/ML-DSA-87 key-pair, and Post-Quantum Hybrid TLS 1.3
+// [*crypto/tls.Config] builders (prioritizing SecP384r1MLKEM1024,
+// X25519MLKEM768, SecP256r1MLKEM768, and optional MLKEM1024) reused across
+// libs/telemetry, libs/proto/grpcutil, and microservices; ephemeral classical
+// and ML-DSA mTLS test fixtures live in sibling package configtest.
 //
 // # Reusable Shared Blocks and Cloud Fail-Fast Guardrails
 //
-// This package exports ten reusable operational configuration blocks:
+// This package exports eleven reusable operational configuration blocks:
 // [ServiceInfo], [ServerConfig], [WebSocketConfig], [PostgresConfig],
-// [NATSConfig], [TelemetryConfig], [LogConfig], [SQLiteConfig],
-// [EcoModeConfig], and [SysAdminAzureConfig].
+// [EncryptionConfig], [NATSConfig], [TelemetryConfig], [LogConfig],
+// [SQLiteConfig], [EcoModeConfig], and [SysAdminAzureConfig].
 //
 // In all cloud environments ([EnvironmentDev], [EnvironmentStaging], and
 // [EnvironmentProd]), [Load] and [ValidateCloudTLS] enforce fail-fast startup
-// validation (ADR-0012, ADR-0016, ADR-0022), rejecting:
+// validation (ADR-0001, ADR-0012, ADR-0016, ADR-0022, ADR-0024), rejecting:
 //
-//   - disabled TLS 1.3 or mTLS, or TLSInsecureSkipVerify=true, on HTTP/gRPC/NATS/OTLP/WebSockets;
+//   - disabled TLS 1.3, disabled mTLS, TLS_PQ_REQUIRED=false, classical-only
+//     key exchange, or TLSInsecureSkipVerify=true on HTTP/gRPC/NATS/OTLP/WebSockets;
+//   - missing, weak, or non-file-mounted per-context encryption keys or
+//     invalid AEAD ciphers on [EncryptionConfig];
 //   - plaintext ws:// endpoints, plaintext http:// origins, or wildcard * AllowedOrigins on [WebSocketConfig];
-//   - PostgreSQL sslmode != verify-full (in DB_SSLMODE or inside DB_DSN) or io_uring I/O mode (ADR-0001);
+//   - PostgreSQL sslmode != verify-full (in DB_SSLMODE or inside DB_DSN),
+//     removed PostgreSQL 18 io_workers, or forbidden io_uring I/O mode (ADR-0001);
 //   - insecure OTLP export (OTEL_EXPORTER_OTLP_INSECURE=true or http:// / grpc:// endpoints) or unencrypted /metrics;
 //   - local_mock / local_docker providers, plaintext static client secrets, or disabled REQUIRE_ADMIN_MFA on [SysAdminAzureConfig];
 //   - non-JSON log format in cloud environments (ADR-0003).
@@ -87,13 +95,15 @@
 // datasets or versioned GROUP.simulation_config JSONB payloads so simulation
 // runs remain scientifically reproducible and auditable (docs/Concept.md §4.4).
 //
-// See [ADR-0006], [ADR-0012], [ADR-0014], [ADR-0016], [ADR-0018], and
-// [ADR-0022] for full specifications.
+// See [ADR-0001], [ADR-0006], [ADR-0012], [ADR-0014], [ADR-0016], [ADR-0018],
+// [ADR-0022], and [ADR-0024] for full specifications.
 //
+// [ADR-0001]: https://github.com/ladrost/princesspink/blob/main/docs/architecture/ADR-0001-minimum-postgresql-version.md
 // [ADR-0006]: https://github.com/ladrost/princesspink/blob/main/docs/architecture/ADR-0006-shared-configuration-library.md
 // [ADR-0012]: https://github.com/ladrost/princesspink/blob/main/docs/architecture/ADR-0012-private-subnet-isolation-and-encrypted-cloud-communication.md
 // [ADR-0014]: https://github.com/ladrost/princesspink/blob/main/docs/architecture/ADR-0014-compulsory-go-and-open-source-source-code-documentation.md
 // [ADR-0016]: https://github.com/ladrost/princesspink/blob/main/docs/architecture/ADR-0016-technical-system-administration.md
 // [ADR-0018]: https://github.com/ladrost/princesspink/blob/main/docs/architecture/ADR-0018-eco-modus-on-demand-microservice-activation.md
 // [ADR-0022]: https://github.com/ladrost/princesspink/blob/main/docs/architecture/ADR-0022-websocket-website-ui-counterparts-and-internal-data-transfer.md
+// [ADR-0024]: https://github.com/ladrost/princesspink/blob/main/docs/architecture/ADR-0024-quantum-safe-cryptography-encryption-at-rest-and-column-field-encryption.md
 package config

@@ -6,6 +6,7 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"google.golang.org/grpc/credentials"
@@ -54,6 +55,16 @@ type TLSConfig struct {
 	// InsecureSkipVerify disables TLS server certificate verification when true
 	// (strictly forbidden in dev, staging, and prod).
 	InsecureSkipVerify bool
+
+	// RequirePQ enforces Post-Quantum Hybrid TLS 1.3 key exchange
+	// (SecP384r1MLKEM1024, X25519MLKEM768, SecP256r1MLKEM768, optional
+	// MLKEM1024). Nil defaults to true; setting false fails fast with
+	// [ErrInsecureCloudConfig] in dev, staging, and prod (ADR-0024).
+	RequirePQ *bool
+
+	// AllowPureMLKEM1024 optionally appends pure FIPS 203 [tls.MLKEM1024] to
+	// CurvePreferences for internal AKS mTLS links (ADR-0024).
+	AllowPureMLKEM1024 bool
 }
 
 // TLSConfigFromServerConfig adapts TLS and mTLS fields from a shared
@@ -122,6 +133,9 @@ func (c TLSConfig) ValidateForEnvironment(env config.Environment) error {
 	if c.InsecureSkipVerify {
 		errs = append(errs, fmt.Errorf("%w: %w: gRPC TLS InsecureSkipVerify is forbidden in cloud environment %q", ErrInsecureCloudConfig, config.ErrInsecureCloudConfig, env))
 	}
+	if c.RequirePQ != nil && !*c.RequirePQ {
+		errs = append(errs, fmt.Errorf("%w: %w: gRPC TLS_PQ_REQUIRED must be true in cloud environment %q (ADR-0024)", ErrInsecureCloudConfig, config.ErrInsecureCloudConfig, env))
+	}
 	if strings.TrimSpace(c.CertFile) == "" {
 		errs = append(errs, fmt.Errorf("%w: %w: gRPC TLS CertFile is required in cloud environment %q", ErrInsecureCloudConfig, config.ErrInsecureCloudConfig, env))
 	}
@@ -170,11 +184,16 @@ func ValidateTransportCredentials(env config.Environment, creds credentials.Tran
 }
 
 // NewServerTLSConfig constructs a validated server [*tls.Config] from env and
-// cfg. When env is [config.EnvironmentLocal] and cfg.Enabled is false, it
-// returns (nil, nil) to indicate plaintext local loopback mode.
+// cfg, inheriting Go 1.27+ Post-Quantum Hybrid TLS 1.3 CurvePreferences
+// ([tls.SecP384r1MLKEM1024], [tls.X25519MLKEM768], [tls.SecP256r1MLKEM768], and
+// optional [tls.MLKEM1024]) and ML-DSA-65/ML-DSA-87 certificate support from
+// [config.BuildServerTLSConfig]. When env is [config.EnvironmentLocal] and
+// cfg.Enabled is false, it returns (nil, nil) to indicate plaintext local
+// loopback mode.
 //
-// In cloud environments (dev, staging, prod), TLS 1.3 and
-// [tls.RequireAndVerifyClientCert] mTLS are mandatory.
+// In cloud environments (dev, staging, prod), TLS 1.3, post-quantum key
+// exchange, and [tls.RequireAndVerifyClientCert] mTLS are mandatory (ADR-0012,
+// ADR-0024).
 func NewServerTLSConfig(env config.Environment, cfg TLSConfig) (*tls.Config, error) {
 	if err := cfg.ValidateForEnvironment(env); err != nil {
 		return nil, err
@@ -186,15 +205,21 @@ func NewServerTLSConfig(env config.Environment, cfg TLSConfig) (*tls.Config, err
 	if err != nil {
 		return nil, wrapGRPCTLSError(err)
 	}
+	applyPostQuantumPolicy(env, tlsCfg, cfg.RequirePQ == nil || *cfg.RequirePQ, cfg.AllowPureMLKEM1024)
 	return tlsCfg, nil
 }
 
 // NewClientTLSConfig constructs a validated client [*tls.Config] from env and
-// cfg. When env is [config.EnvironmentLocal] and cfg.Enabled is false, it
-// returns (nil, nil) to indicate plaintext local loopback mode.
+// cfg, inheriting Go 1.27+ Post-Quantum Hybrid TLS 1.3 CurvePreferences
+// ([tls.SecP384r1MLKEM1024], [tls.X25519MLKEM768], [tls.SecP256r1MLKEM768], and
+// optional [tls.MLKEM1024]) and ML-DSA-65/ML-DSA-87 certificate support from
+// [config.BuildClientTLSConfig]. When env is [config.EnvironmentLocal] and
+// cfg.Enabled is false, it returns (nil, nil) to indicate plaintext local
+// loopback mode.
 //
-// In cloud environments (dev, staging, prod), TLS 1.3, verified RootCAs, and a
-// client mTLS certificate pair are mandatory.
+// In cloud environments (dev, staging, prod), TLS 1.3, post-quantum key
+// exchange, verified RootCAs, and a client mTLS certificate pair are mandatory
+// (ADR-0012, ADR-0024).
 func NewClientTLSConfig(env config.Environment, cfg TLSConfig) (*tls.Config, error) {
 	if err := cfg.ValidateForEnvironment(env); err != nil {
 		return nil, err
@@ -206,6 +231,7 @@ func NewClientTLSConfig(env config.Environment, cfg TLSConfig) (*tls.Config, err
 	if err != nil {
 		return nil, wrapGRPCTLSError(err)
 	}
+	applyPostQuantumPolicy(env, tlsCfg, cfg.RequirePQ == nil || *cfg.RequirePQ, cfg.AllowPureMLKEM1024)
 	return tlsCfg, nil
 }
 
@@ -286,6 +312,9 @@ func validateCustomServerTLSConfig(env config.Environment, tlsCfg *tls.Config) e
 	if tlsCfg.InsecureSkipVerify {
 		errs = append(errs, fmt.Errorf("%w: %w: custom gRPC server TLS InsecureSkipVerify is forbidden in cloud environment %q", ErrInsecureCloudConfig, config.ErrInsecureCloudConfig, env))
 	}
+	if err := validateCloudCurvePreferences(env, "server", tlsCfg.CurvePreferences); err != nil {
+		errs = append(errs, err)
+	}
 	return errors.Join(errs...)
 }
 
@@ -309,5 +338,91 @@ func validateCustomClientTLSConfig(env config.Environment, tlsCfg *tls.Config) e
 	if len(tlsCfg.Certificates) == 0 && tlsCfg.GetClientCertificate == nil {
 		errs = append(errs, fmt.Errorf("%w: %w: custom gRPC client TLS must configure mTLS client certificates in cloud environment %q", ErrInsecureCloudConfig, config.ErrInsecureCloudConfig, env))
 	}
+	if err := validateCloudCurvePreferences(env, "client", tlsCfg.CurvePreferences); err != nil {
+		errs = append(errs, err)
+	}
 	return errors.Join(errs...)
+}
+
+func isPostQuantumCurve(id tls.CurveID) bool {
+	switch id {
+	case tls.SecP384r1MLKEM1024, tls.X25519MLKEM768, tls.SecP256r1MLKEM768, tls.MLKEM1024:
+		return true
+	default:
+		return false
+	}
+}
+
+func defaultPQHybridCurves(includePureMLKEM1024 bool) []tls.CurveID {
+	curves := []tls.CurveID{
+		tls.SecP384r1MLKEM1024,
+		tls.X25519MLKEM768,
+		tls.SecP256r1MLKEM768,
+	}
+	if includePureMLKEM1024 {
+		curves = append(curves, tls.MLKEM1024)
+	}
+	return curves
+}
+
+func validateCloudCurvePreferences(env config.Environment, peerRole string, curves []tls.CurveID) error {
+	for _, curve := range curves {
+		if !isPostQuantumCurve(curve) {
+			return fmt.Errorf("%w: %w: non-post-quantum %s gRPC TLS key exchange %s is forbidden in cloud environment %q (ADR-0024)", ErrInsecureCloudConfig, config.ErrInsecureCloudConfig, peerRole, curve, env)
+		}
+	}
+	return nil
+}
+
+func verifyPQConnection(cs tls.ConnectionState) error {
+	if cs.Version < tls.VersionTLS13 {
+		return fmt.Errorf("%w: negotiated gRPC TLS version 0x%04x is below required TLS 1.3", ErrTLSConfig, cs.Version)
+	}
+	if !isPostQuantumCurve(cs.CurveID) {
+		return fmt.Errorf("%w: negotiated gRPC TLS key exchange %s is not a post-quantum hybrid or ML-KEM group (ADR-0024)", ErrTLSConfig, cs.CurveID)
+	}
+	return nil
+}
+
+// applyPostQuantumPolicy preserves CurvePreferences and VerifyConnection
+// populated by libs/config while guaranteeing identical PQ Hybrid TLS 1.3
+// enforcement even when compiled standalone with GOWORK=off.
+func applyPostQuantumPolicy(env config.Environment, tlsCfg *tls.Config, requirePQ, allowPureMLKEM1024 bool) {
+	if tlsCfg == nil {
+		return
+	}
+	if !requirePQ && !env.IsCloud() {
+		curves := defaultPQHybridCurves(allowPureMLKEM1024)
+		curves = append(curves, tls.X25519, tls.CurveP384, tls.CurveP256)
+		tlsCfg.CurvePreferences = curves
+		tlsCfg.VerifyConnection = nil
+		return
+	}
+	if len(tlsCfg.CurvePreferences) == 0 {
+		tlsCfg.CurvePreferences = defaultPQHybridCurves(allowPureMLKEM1024)
+	} else if allowPureMLKEM1024 && !slices.Contains(tlsCfg.CurvePreferences, tls.MLKEM1024) {
+		tlsCfg.CurvePreferences = append(slices.Clone(tlsCfg.CurvePreferences), tls.MLKEM1024)
+	}
+	if tlsCfg.VerifyConnection == nil {
+		tlsCfg.VerifyConnection = verifyPQConnection
+	}
+}
+
+func hardenCustomCloudTLSConfig(env config.Environment, tlsCfg *tls.Config) {
+	if !env.IsCloud() || tlsCfg == nil {
+		return
+	}
+	if len(tlsCfg.CurvePreferences) == 0 {
+		tlsCfg.CurvePreferences = defaultPQHybridCurves(false)
+	}
+	prevVerify := tlsCfg.VerifyConnection
+	tlsCfg.VerifyConnection = func(cs tls.ConnectionState) error {
+		if err := verifyPQConnection(cs); err != nil {
+			return err
+		}
+		if prevVerify != nil {
+			return prevVerify(cs)
+		}
+		return nil
+	}
 }
