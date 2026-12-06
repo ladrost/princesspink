@@ -735,18 +735,19 @@ docker-scan: ## Scan built service container image(s) for vulnerabilities using 
 	done
 
 .PHONY: dev-up
-dev-up: ## Start local Linux development stack (PostgreSQL, NATS, core services) via Docker Compose
-	@if [ -f "compose.yaml" ] || [ -f "docker-compose.yml" ]; then \
-		$(DOCKER) compose up -d; \
-	else \
-		echo "No compose.yaml or docker-compose.yml found yet."; \
+dev-up: require-linux-host ## Start local Linux development stack (PG 19+, encrypted NATS JetStream) via Docker Compose
+	@if [ ! -f "compose.yaml" ]; then \
+		echo "No compose.yaml found."; \
 		exit 1; \
-	fi
+	fi; \
+	./deploy/local/init-secrets.sh; \
+	$(DOCKER) compose up -d; \
+	DOCKER="$(DOCKER)" ./deploy/local/wait-healthy.sh
 
 .PHONY: dev-down
-dev-down: ## Stop local Linux development stack via Docker Compose
+dev-down: require-linux-host ## Stop local Linux development stack via Docker Compose (preserving volumes)
 	@if [ -f "compose.yaml" ] || [ -f "docker-compose.yml" ]; then \
-		$(DOCKER) compose down; \
+		$(DOCKER) compose --profile "*" down; \
 	else \
 		echo "No compose.yaml or docker-compose.yml found yet."; \
 		exit 1; \
