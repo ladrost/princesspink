@@ -1918,6 +1918,9 @@ func TestCloudPQHybridTLSHandshakeMLDSAAndGuardrails(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewServerTLSConfig(ML-DSA prod) error: %v", err)
 	}
+	if srvTLS == nil {
+		t.Fatal("NewServerTLSConfig(ML-DSA prod) returned nil *tls.Config")
+	}
 	if !slices.Equal(srvTLS.CurvePreferences, wantCurves) {
 		t.Fatalf("gRPC server CurvePreferences = %v, want %v", srvTLS.CurvePreferences, wantCurves)
 	}
@@ -1960,6 +1963,9 @@ func TestCloudPQHybridTLSHandshakeMLDSAAndGuardrails(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatalf("NewClientTLSConfig(ML-DSA prod) error: %v", err)
+	}
+	if cliTLS == nil {
+		t.Fatal("NewClientTLSConfig(ML-DSA prod) returned nil *tls.Config")
 	}
 	if !slices.Equal(cliTLS.CurvePreferences, wantCurves) {
 		t.Fatalf("gRPC client CurvePreferences = %v, want %v", cliTLS.CurvePreferences, wantCurves)

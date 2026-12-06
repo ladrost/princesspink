@@ -588,80 +588,89 @@ func isTelemetryTestPQCurve(id tls.CurveID) bool {
 	}
 }
 
-func generateTelemetryMLDSAPKI(t *testing.T, clientCN string) (caFile, srvCertFile, srvKeyFile, cliCertFile, cliKeyFile string) {
+func writeMLDSATestPeers(t *testing.T, clientCN string) (caFile, srvCertFile, srvKeyFile, cliCertFile, cliKeyFile string) {
 	t.Helper()
 
 	dir := t.TempDir()
 	now := time.Now()
+	peers := []struct {
+		prefix string
+		params mldsa.Parameters
+		tmpl   x509.Certificate
+	}{
+		{
+			prefix: "server",
+			params: mldsa.MLDSA65(),
+			tmpl: x509.Certificate{
+				SerialNumber:          big.NewInt(101),
+				Subject:               pkix.Name{CommonName: "localhost"},
+				NotBefore:             now.Add(-time.Hour),
+				NotAfter:              now.Add(24 * time.Hour),
+				KeyUsage:              x509.KeyUsageDigitalSignature | x509.KeyUsageCertSign,
+				ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+				BasicConstraintsValid: true,
+				IsCA:                  true,
+				DNSNames:              []string{"localhost"},
+				IPAddresses:           []net.IP{net.ParseIP("127.0.0.1")},
+			},
+		},
+		{
+			prefix: "client",
+			params: mldsa.MLDSA87(),
+			tmpl: x509.Certificate{
+				SerialNumber:          big.NewInt(102),
+				Subject:               pkix.Name{CommonName: clientCN},
+				NotBefore:             now.Add(-time.Hour),
+				NotAfter:              now.Add(24 * time.Hour),
+				KeyUsage:              x509.KeyUsageDigitalSignature | x509.KeyUsageCertSign,
+				ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
+				BasicConstraintsValid: true,
+				IsCA:                  true,
+			},
+		},
+	}
 
-	caKey, err := mldsa.GenerateKey(mldsa.MLDSA87())
-	if err != nil {
-		t.Fatalf("generate ML-DSA-87 CA key: %v", err)
+	var (
+		trustBundle []byte
+		paths       [2][2]string
+	)
+	for i, peer := range peers {
+		sk, err := mldsa.GenerateKey(peer.params)
+		if err != nil {
+			t.Fatalf("generate %s %s key: %v", peer.params, peer.prefix, err)
+		}
+		certDER, err := x509.CreateCertificate(rand.Reader, &peer.tmpl, &peer.tmpl, sk.PublicKey(), sk)
+		if err != nil {
+			t.Fatalf("create %s %s cert: %v", peer.params, peer.prefix, err)
+		}
+		keyDER, err := x509.MarshalPKCS8PrivateKey(sk)
+		if err != nil {
+			t.Fatalf("marshal %s %s key: %v", peer.params, peer.prefix, err)
+		}
+		certPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: certDER})
+		keyPEM := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER})
+		trustBundle = append(trustBundle, certPEM...)
+
+		paths[i][0] = filepath.Join(dir, peer.prefix+".crt")
+		paths[i][1] = filepath.Join(dir, peer.prefix+".key")
+		if err := os.WriteFile(paths[i][0], certPEM, 0o600); err != nil {
+			t.Fatalf("write %s cert: %v", peer.prefix, err)
+		}
+		if err := os.WriteFile(paths[i][1], keyPEM, 0o600); err != nil {
+			t.Fatalf("write %s key: %v", peer.prefix, err)
+		}
 	}
-	caTmpl := &x509.Certificate{
-		SerialNumber:          big.NewInt(1),
-		Subject:               pkix.Name{CommonName: "Telemetry ML-DSA-87 Test CA"},
-		NotBefore:             now.Add(-time.Hour),
-		NotAfter:              now.Add(24 * time.Hour),
-		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageCRLSign,
-		BasicConstraintsValid: true,
-		IsCA:                  true,
-	}
-	caDER, err := x509.CreateCertificate(rand.Reader, caTmpl, caTmpl, caKey.PublicKey(), caKey)
-	if err != nil {
-		t.Fatalf("create ML-DSA-87 CA cert: %v", err)
-	}
-	caCert, err := x509.ParseCertificate(caDER)
-	if err != nil {
-		t.Fatalf("parse ML-DSA-87 CA cert: %v", err)
-	}
+
 	caFile = filepath.Join(dir, "ca.crt")
-	if err := os.WriteFile(caFile, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: caDER}), 0o600); err != nil {
-		t.Fatalf("write CA cert: %v", err)
+	if err := os.WriteFile(caFile, trustBundle, 0o600); err != nil {
+		t.Fatalf("write ML-DSA trust bundle: %v", err)
 	}
-
-	issueLeaf := func(prefix, cn string, serial int64, dnsNames []string, ips []net.IP, usage x509.ExtKeyUsage) (string, string) {
-		leafKey, keyErr := mldsa.GenerateKey(mldsa.MLDSA65())
-		if keyErr != nil {
-			t.Fatalf("generate ML-DSA-65 %s key: %v", prefix, keyErr)
-		}
-		leafTmpl := &x509.Certificate{
-			SerialNumber: big.NewInt(serial),
-			Subject:      pkix.Name{CommonName: cn},
-			NotBefore:    now.Add(-time.Hour),
-			NotAfter:     now.Add(24 * time.Hour),
-			KeyUsage:     x509.KeyUsageDigitalSignature,
-			ExtKeyUsage:  []x509.ExtKeyUsage{usage},
-			DNSNames:     dnsNames,
-			IPAddresses:  ips,
-		}
-		leafDER, certErr := x509.CreateCertificate(rand.Reader, leafTmpl, caCert, leafKey.PublicKey(), caKey)
-		if certErr != nil {
-			t.Fatalf("create ML-DSA-65 %s cert: %v", prefix, certErr)
-		}
-		keyDER, marshalErr := x509.MarshalPKCS8PrivateKey(leafKey)
-		if marshalErr != nil {
-			t.Fatalf("marshal ML-DSA-65 %s key: %v", prefix, marshalErr)
-		}
-		cPath := filepath.Join(dir, prefix+".crt")
-		kPath := filepath.Join(dir, prefix+".key")
-		if writeErr := os.WriteFile(cPath, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: leafDER}), 0o600); writeErr != nil {
-			t.Fatalf("write %s cert: %v", prefix, writeErr)
-		}
-		if writeErr := os.WriteFile(kPath, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER}), 0o600); writeErr != nil {
-			t.Fatalf("write %s key: %v", prefix, writeErr)
-		}
-		return cPath, kPath
-	}
-
-	srvCertFile, srvKeyFile = issueLeaf("server", "localhost", 2, []string{"localhost"}, []net.IP{net.ParseIP("127.0.0.1")}, x509.ExtKeyUsageServerAuth)
-	cliCertFile, cliKeyFile = issueLeaf("client", clientCN, 3, nil, nil, x509.ExtKeyUsageClientAuth)
-	return caFile, srvCertFile, srvKeyFile, cliCertFile, cliKeyFile
+	return caFile, paths[0][0], paths[0][1], paths[1][0], paths[1][1]
 }
 
 func TestAdminServerCloudMLDSA65AndPQOptOutRejection(t *testing.T) {
 	ctx := t.Context()
-	caFile, srvCertFile, srvKeyFile, cliCertFile, cliKeyFile := generateTelemetryMLDSAPKI(t, "prometheus-scraper")
+	caFile, srvCertFile, srvKeyFile, cliCertFile, cliKeyFile := writeMLDSATestPeers(t, "prometheus-scraper")
 
 	// Cloud environments must reject TLSRequirePQ=false fail-fast.
 	disablePQ := false
@@ -796,6 +805,9 @@ func TestAdminServerCloudMLDSA65AndPQOptOutRejection(t *testing.T) {
 	}
 	if resp.TLS == nil || resp.TLS.Version != tls.VersionTLS13 || resp.TLS.CurveID != tls.X25519MLKEM768 {
 		t.Fatalf("ML-DSA GET /metrics TLS = %+v, want TLS 1.3 + X25519MLKEM768", resp.TLS)
+	}
+	if len(resp.TLS.PeerCertificates) == 0 || resp.TLS.PeerCertificates[0].SignatureAlgorithm != x509.MLDSA65 {
+		t.Fatalf("ML-DSA GET /metrics peer cert algorithm = %+v, want ML-DSA-65", resp.TLS.PeerCertificates)
 	}
 
 	if err := srv.Shutdown(ctx); err != nil {

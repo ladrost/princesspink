@@ -195,18 +195,7 @@ func ValidateTransportCredentials(env config.Environment, creds credentials.Tran
 // exchange, and [tls.RequireAndVerifyClientCert] mTLS are mandatory (ADR-0012,
 // ADR-0024).
 func NewServerTLSConfig(env config.Environment, cfg TLSConfig) (*tls.Config, error) {
-	if err := cfg.ValidateForEnvironment(env); err != nil {
-		return nil, err
-	}
-	if !cfg.Enabled {
-		return nil, nil
-	}
-	tlsCfg, err := config.BuildServerTLSConfig(env, cfg.toFileOptions())
-	if err != nil {
-		return nil, wrapGRPCTLSError(err)
-	}
-	applyPostQuantumPolicy(env, tlsCfg, cfg.RequirePQ == nil || *cfg.RequirePQ, cfg.AllowPureMLKEM1024)
-	return tlsCfg, nil
+	return buildGRPCTLSConfig(env, cfg, config.BuildServerTLSConfig)
 }
 
 // NewClientTLSConfig constructs a validated client [*tls.Config] from env and
@@ -221,13 +210,21 @@ func NewServerTLSConfig(env config.Environment, cfg TLSConfig) (*tls.Config, err
 // exchange, verified RootCAs, and a client mTLS certificate pair are mandatory
 // (ADR-0012, ADR-0024).
 func NewClientTLSConfig(env config.Environment, cfg TLSConfig) (*tls.Config, error) {
+	return buildGRPCTLSConfig(env, cfg, config.BuildClientTLSConfig)
+}
+
+func buildGRPCTLSConfig(
+	env config.Environment,
+	cfg TLSConfig,
+	build func(config.Environment, config.TLSFileOptions) (*tls.Config, error),
+) (*tls.Config, error) {
 	if err := cfg.ValidateForEnvironment(env); err != nil {
 		return nil, err
 	}
 	if !cfg.Enabled {
 		return nil, nil
 	}
-	tlsCfg, err := config.BuildClientTLSConfig(env, cfg.toFileOptions())
+	tlsCfg, err := build(env, cfg.toFileOptions())
 	if err != nil {
 		return nil, wrapGRPCTLSError(err)
 	}

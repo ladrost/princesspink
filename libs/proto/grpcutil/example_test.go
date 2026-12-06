@@ -83,6 +83,9 @@ func ExampleNewServerTLSConfig() {
 	if err != nil {
 		panic(err)
 	}
+	if tlsCfg == nil {
+		panic("expected non-nil server TLS config")
+	}
 
 	disablePQ := false
 	_, pqErr := grpcutil.NewServerTLSConfig(config.EnvironmentProd, grpcutil.TLSConfig{

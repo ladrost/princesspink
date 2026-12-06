@@ -6,7 +6,6 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
-	"slices"
 
 	"github.com/ladrost/princesspink/libs/config"
 )
@@ -36,85 +35,63 @@ func (s tlsSettings) toFileOptions() config.TLSFileOptions {
 	}
 }
 
-func isPostQuantumCurve(id tls.CurveID) bool {
-	switch id {
+func verifyTelemetryPQHandshake(cs tls.ConnectionState) error {
+	if cs.Version < tls.VersionTLS13 {
+		return fmt.Errorf("%w: negotiated telemetry TLS version 0x%04x is below required TLS 1.3", ErrTLSConfig, cs.Version)
+	}
+	switch cs.CurveID {
 	case tls.SecP384r1MLKEM1024, tls.X25519MLKEM768, tls.SecP256r1MLKEM768, tls.MLKEM1024:
-		return true
+		return nil
 	default:
-		return false
+		return fmt.Errorf("%w: negotiated telemetry TLS key exchange %s is not a post-quantum hybrid or ML-KEM group (ADR-0024)", ErrTLSConfig, cs.CurveID)
 	}
 }
 
-func defaultPQHybridCurves(includePureMLKEM1024 bool) []tls.CurveID {
+func (s tlsSettings) buildTLSConfig(
+	env config.Environment,
+	peerRole string,
+	build func(config.Environment, config.TLSFileOptions) (*tls.Config, error),
+) (*tls.Config, error) {
+	requirePQ := s.requirePQ == nil || *s.requirePQ
+	if env.IsCloud() && !requirePQ {
+		return nil, fmt.Errorf("%w: %w: %s TLS_PQ_REQUIRED must be true in cloud environment %q (ADR-0024)", ErrInsecureCloudConfig, config.ErrInsecureCloudConfig, peerRole, env)
+	}
+	tlsCfg, err := build(env, s.toFileOptions())
+	if err != nil {
+		return nil, mapTelemetryTLSError(err)
+	}
+	if tlsCfg == nil {
+		return nil, fmt.Errorf("%w: TLS config builder returned nil config", ErrTLSConfig)
+	}
+
+	// Ensure explicit PQ Hybrid TLS 1.3 CurvePreferences and handshake
+	// verification are set identically under both workspace and GOWORK=off builds.
 	curves := []tls.CurveID{
 		tls.SecP384r1MLKEM1024,
 		tls.X25519MLKEM768,
 		tls.SecP256r1MLKEM768,
 	}
-	if includePureMLKEM1024 {
+	if s.allowPureMLKEM1024 {
 		curves = append(curves, tls.MLKEM1024)
 	}
-	return curves
-}
-
-func verifyPQConnection(cs tls.ConnectionState) error {
-	if cs.Version < tls.VersionTLS13 {
-		return fmt.Errorf("%w: negotiated telemetry TLS version 0x%04x is below required TLS 1.3", ErrTLSConfig, cs.Version)
-	}
-	if !isPostQuantumCurve(cs.CurveID) {
-		return fmt.Errorf("%w: negotiated telemetry TLS key exchange %s is not a post-quantum hybrid or ML-KEM group (ADR-0024)", ErrTLSConfig, cs.CurveID)
-	}
-	return nil
-}
-
-// applyPostQuantumPolicy preserves CurvePreferences and VerifyConnection
-// populated by libs/config while guaranteeing identical PQ Hybrid TLS 1.3
-// enforcement even when compiled standalone with GOWORK=off.
-func applyPostQuantumPolicy(env config.Environment, tlsCfg *tls.Config, requirePQ, allowPureMLKEM1024 bool) {
-	if tlsCfg == nil {
-		return
-	}
 	if !requirePQ && !env.IsCloud() {
-		curves := defaultPQHybridCurves(allowPureMLKEM1024)
-		curves = append(curves, tls.X25519, tls.CurveP384, tls.CurveP256)
-		tlsCfg.CurvePreferences = curves
+		tlsCfg.CurvePreferences = append(curves, tls.X25519, tls.CurveP384, tls.CurveP256)
 		tlsCfg.VerifyConnection = nil
-		return
+		return tlsCfg, nil
 	}
-	if len(tlsCfg.CurvePreferences) == 0 {
-		tlsCfg.CurvePreferences = defaultPQHybridCurves(allowPureMLKEM1024)
-	} else if allowPureMLKEM1024 && !slices.Contains(tlsCfg.CurvePreferences, tls.MLKEM1024) {
-		tlsCfg.CurvePreferences = append(slices.Clone(tlsCfg.CurvePreferences), tls.MLKEM1024)
-	}
+	tlsCfg.CurvePreferences = curves
 	if tlsCfg.VerifyConnection == nil {
-		tlsCfg.VerifyConnection = verifyPQConnection
+		tlsCfg.VerifyConnection = verifyTelemetryPQHandshake
 	}
+	return tlsCfg, nil
 }
 
 func buildClientTLSConfig(env config.Environment, s tlsSettings) (*tls.Config, error) {
-	requirePQ := s.requirePQ == nil || *s.requirePQ
-	if env.IsCloud() && !requirePQ {
-		return nil, fmt.Errorf("%w: %w: telemetry client TLS_PQ_REQUIRED must be true in cloud environment %q (ADR-0024)", ErrInsecureCloudConfig, config.ErrInsecureCloudConfig, env)
-	}
-	tlsCfg, err := config.BuildClientTLSConfig(env, s.toFileOptions())
-	if err != nil {
-		return nil, mapTelemetryTLSError(err)
-	}
-	applyPostQuantumPolicy(env, tlsCfg, requirePQ, s.allowPureMLKEM1024)
-	return tlsCfg, nil
+	return s.buildTLSConfig(env, "telemetry client", config.BuildClientTLSConfig)
 }
 
 func buildServerTLSConfig(env config.Environment, s tlsSettings) (*tls.Config, error) {
-	requirePQ := s.requirePQ == nil || *s.requirePQ
-	if env.IsCloud() && !requirePQ {
-		return nil, fmt.Errorf("%w: %w: telemetry admin server TLS_PQ_REQUIRED must be true in cloud environment %q (ADR-0024)", ErrInsecureCloudConfig, config.ErrInsecureCloudConfig, env)
-	}
-	tlsCfg, err := config.BuildServerTLSConfig(env, s.toFileOptions())
-	if err != nil {
-		return nil, mapTelemetryTLSError(err)
-	}
-	applyPostQuantumPolicy(env, tlsCfg, requirePQ, s.allowPureMLKEM1024)
-	return tlsCfg, nil
+	return s.buildTLSConfig(env, "telemetry admin server", config.BuildServerTLSConfig)
 }
 
 func mapTelemetryTLSError(err error) error {
