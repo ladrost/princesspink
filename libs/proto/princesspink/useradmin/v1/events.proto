@@ -2,7 +2,7 @@
 
 // Package princesspink.useradmin.v1 defines the canonical NATS JetStream domain
 // event payloads published via user_admin.outbox_events on stream USERS_GOVERNANCE
-// (ADR-0005, ADR-0010, ADR-0017, ADR-0018). All event payloads are strictly
+// (ADR-0005, ADR-0010, ADR-0017, ADR-0018, ADR-0025). All event payloads are strictly
 // non-PII (using UUIDv7 identifiers only; never emails, display names, or secrets).
 syntax = "proto3";
 
@@ -10,6 +10,7 @@ package princesspink.useradmin.v1;
 
 import "google/protobuf/timestamp.proto";
 import "princesspink/common/v1/common.proto";
+import "princesspink/useradmin/v1/gdpr.proto";
 import "princesspink/useradmin/v1/governance.proto";
 import "princesspink/useradmin/v1/group.proto";
 
@@ -33,6 +34,10 @@ enum SessionEndReason {
   SESSION_END_REASON_PASSWORD_RESET = 6;
   // SESSION_END_REASON_USER_REVOKE_ALL indicates user-initiated global sign-out via RevokeAllSessions.
   SESSION_END_REASON_USER_REVOKE_ALL = 7;
+  // SESSION_END_REASON_GDPR_ERASURE indicates termination caused by GDPR Art. 17 erasure scheduling or execution (ADR-0025).
+  SESSION_END_REASON_GDPR_ERASURE = 8;
+  // SESSION_END_REASON_GDPR_RESTRICTED indicates termination of FULL sessions caused by GDPR Art. 18 processing restriction (ADR-0025).
+  SESSION_END_REASON_GDPR_RESTRICTED = 9;
 }
 
 // SessionRevocationReason classifies why active JWTs and wss:// sockets must terminate immediately.
@@ -49,6 +54,10 @@ enum SessionRevocationReason {
   SESSION_REVOCATION_REASON_PASSWORD_RESET = 4;
   // SESSION_REVOCATION_REASON_TOKEN_REUSE indicates refresh-token reuse detection.
   SESSION_REVOCATION_REASON_TOKEN_REUSE = 5;
+  // SESSION_REVOCATION_REASON_GDPR_ERASURE indicates immediate revocation of FULL sessions due to GDPR Art. 17 erasure (ADR-0025).
+  SESSION_REVOCATION_REASON_GDPR_ERASURE = 6;
+  // SESSION_REVOCATION_REASON_GDPR_RESTRICTED indicates immediate revocation of FULL sessions due to GDPR Art. 18 restriction (ADR-0025).
+  SESSION_REVOCATION_REASON_GDPR_RESTRICTED = 7;
 }
 
 // SystemBootstrapCompletedEvent is published on subject "system.bootstrap.completed"
@@ -342,4 +351,153 @@ message GroupNpcActivatedEvent {
   princesspink.common.v1.Uuid game_master_id = 2;
   // npc_character_id is the activated unowned character UUIDv7.
   princesspink.common.v1.Uuid npc_character_id = 3;
+}
+
+// UserProfileRectifiedEvent is published on subject "user.profile.rectified" when an
+// account's email or display name is rectified under GDPR Art. 16 (ADR-0025).
+// Carries strictly non-PII change indicators; never raw email addresses or display names.
+message UserProfileRectifiedEvent {
+  // user_id is the non-PII UUIDv7 of the rectified account.
+  princesspink.common.v1.Uuid user_id = 1;
+  // email_changed is true when ConfirmEmailChange rectified the account's email address.
+  bool email_changed = 2;
+  // display_name_changed is true when UpdateProfile rectified the account's display name.
+  bool display_name_changed = 3;
+  // rectified_at is the UTC timestamp when the rectification committed.
+  google.protobuf.Timestamp rectified_at = 4;
+}
+
+// UserConsentUpdatedEvent is published on subject "user.consent.updated" when a user
+// grants or withdraws an optional Art. 6(1)(a) consent or acknowledges a policy revision (ADR-0025).
+message UserConsentUpdatedEvent {
+  // consent_id is the UUIDv7 of the newly appended user_admin.user_consents row.
+  princesspink.common.v1.Uuid consent_id = 1;
+  // user_id is the non-PII UUIDv7 of the account whose consent preference changed.
+  princesspink.common.v1.Uuid user_id = 2;
+  // purpose identifies the updated ConsentPurpose.
+  ConsentPurpose purpose = 3;
+  // granted indicates the new effective boolean consent state.
+  bool granted = 4;
+  // policy_version identifies the active /privacy policy revision associated with the entry.
+  string policy_version = 5;
+  // recorded_at is the UTC timestamp when the immutable consent row was appended.
+  google.protobuf.Timestamp recorded_at = 6;
+}
+
+// UserGdprExportRequestedEvent is published on subject "user.gdpr.export.requested" when
+// an Art. 15 / Art. 20 personal data export DSR is opened (ADR-0025).
+message UserGdprExportRequestedEvent {
+  // request_id is the UUIDv7 of the ACCESS_EXPORT GdprRequest.
+  princesspink.common.v1.Uuid request_id = 1;
+  // user_id is the non-PII UUIDv7 of the data subject account.
+  princesspink.common.v1.Uuid user_id = 2;
+  // requested_at is the UTC timestamp when the export request was recorded.
+  google.protobuf.Timestamp requested_at = 3;
+  // due_at is the Art. 12(3) statutory deadline for completing the export.
+  google.protobuf.Timestamp due_at = 4;
+}
+
+// UserGdprProcessingRestrictedEvent is published on subject "user.gdpr.processing_restricted"
+// when GDPR Art. 18 processing restriction activates and confines sessions to PRIVACY_ONLY (ADR-0025).
+message UserGdprProcessingRestrictedEvent {
+  // request_id is the UUIDv7 of the RESTRICTION GdprRequest.
+  princesspink.common.v1.Uuid request_id = 1;
+  // user_id is the non-PII UUIDv7 of the restricted account.
+  princesspink.common.v1.Uuid user_id = 2;
+  // ground records the statutory Art. 18(1) restriction ground.
+  ProcessingRestrictionGround ground = 3;
+  // paused_group_ids lists active managed Groups paused to PAUSED_NO_GM if the user was a GAME_MASTER.
+  repeated princesspink.common.v1.Uuid paused_group_ids = 4;
+  // restricted_at is the UTC timestamp when restriction took effect.
+  google.protobuf.Timestamp restricted_at = 5;
+}
+
+// UserGdprProcessingRestrictionLiftedEvent is published on subject "user.gdpr.processing_restriction_lifted"
+// when GDPR Art. 18 processing restriction ends and ACCOUNT_STATUS_ACTIVE is restored (ADR-0025).
+message UserGdprProcessingRestrictionLiftedEvent {
+  // user_id is the non-PII UUIDv7 of the account whose restriction was lifted.
+  princesspink.common.v1.Uuid user_id = 1;
+  // request_id is the UUIDv7 of the resolved RESTRICTION GdprRequest, if one existed.
+  optional princesspink.common.v1.Uuid request_id = 2;
+  // lifted_by_actor_id is the UUIDv7 of the user (self-lift) or SYSTEM_ADMIN who lifted restriction.
+  princesspink.common.v1.Uuid lifted_by_actor_id = 3;
+  // lifted_at is the UTC timestamp when normal processing resumed.
+  google.protobuf.Timestamp lifted_at = 4;
+}
+
+// UserGdprErasureRequestedEvent is published on subject "user.gdpr.erasure.requested"
+// when a user enters ACCOUNT_STATUS_ERASURE_PENDING grace period under GDPR Art. 17 (ADR-0025).
+message UserGdprErasureRequestedEvent {
+  // request_id is the UUIDv7 of the ERASURE GdprRequest.
+  princesspink.common.v1.Uuid request_id = 1;
+  // user_id is the non-PII UUIDv7 of the account scheduled for erasure.
+  princesspink.common.v1.Uuid user_id = 2;
+  // execute_after is the UTC timestamp when the grace period ends and crypto-shredding may run.
+  google.protobuf.Timestamp execute_after = 3;
+  // paused_group_ids lists active managed Groups paused to PAUSED_NO_GM if the user was a GAME_MASTER.
+  repeated princesspink.common.v1.Uuid paused_group_ids = 4;
+  // requested_at is the UTC timestamp when erasure was requested.
+  google.protobuf.Timestamp requested_at = 5;
+}
+
+// UserGdprErasureCancelledEvent is published on subject "user.gdpr.erasure.cancelled"
+// when a user cancels a scheduled erasure prior to execute_after expiry (ADR-0025).
+message UserGdprErasureCancelledEvent {
+  // request_id is the UUIDv7 of the cancelled ERASURE GdprRequest.
+  princesspink.common.v1.Uuid request_id = 1;
+  // user_id is the non-PII UUIDv7 of the reactivated account.
+  princesspink.common.v1.Uuid user_id = 2;
+  // cancelled_at is the UTC timestamp when the scheduled erasure was withdrawn.
+  google.protobuf.Timestamp cancelled_at = 3;
+}
+
+// UserGdprErasureCompletedEvent is published on subject "user.gdpr.erasure.completed"
+// once user_admin.user_erasure_keys is irreversibly shredded and users.status = DELETED is sealed.
+// Durable downstream pull consumers across Eco Modus tiers (character-registry, chat-service,
+// gamification-service) process this event and report Art. 19 completion via RecordRecipientErasureAck (ADR-0025).
+message UserGdprErasureCompletedEvent {
+  // request_id is the UUIDv7 of the fulfilled ERASURE GdprRequest.
+  princesspink.common.v1.Uuid request_id = 1;
+  // user_id is the non-PII UUIDv7 of the permanently erased account.
+  princesspink.common.v1.Uuid user_id = 2;
+  // prior_role records the user's platform role immediately prior to erasure.
+  princesspink.common.v1.Role prior_role = 3;
+  // legal_hold_basis records any bounded Art. 17(3)(e) legal hold (UNSPECIFIED for full erasure).
+  LegalHoldBasis legal_hold_basis = 4;
+  // erased_at is the UTC timestamp when cryptographic erasure committed.
+  google.protobuf.Timestamp erased_at = 5;
+}
+
+// UserGdprObjectionSubmittedEvent is published on subject "user.gdpr.objection.submitted"
+// when a data subject submits a GDPR Art. 21 objection against Art. 6(1)(f) processing (ADR-0025).
+message UserGdprObjectionSubmittedEvent {
+  // request_id is the UUIDv7 of the OBJECTION GdprRequest.
+  princesspink.common.v1.Uuid request_id = 1;
+  // user_id is the non-PII UUIDv7 of the objecting account.
+  princesspink.common.v1.Uuid user_id = 2;
+  // objection_scope identifies the contested Art. 6(1)(f) processing category.
+  ObjectionScope objection_scope = 3;
+  // interim_restriction_applied is true when interim Art. 18(1)(d) processing restriction was activated.
+  bool interim_restriction_applied = 4;
+  // due_at is the Art. 12(3) statutory deadline for resolving the objection.
+  google.protobuf.Timestamp due_at = 5;
+}
+
+// UserGdprRequestResolvedEvent is published on subject "user.gdpr.request.resolved" when
+// an MFA-verified SYSTEM_ADMIN resolves a tracked GDPR DSR (ADR-0025).
+message UserGdprRequestResolvedEvent {
+  // request_id is the UUIDv7 of the resolved GdprRequest.
+  princesspink.common.v1.Uuid request_id = 1;
+  // user_id is the non-PII UUIDv7 of the data subject account.
+  princesspink.common.v1.Uuid user_id = 2;
+  // request_type classifies the resolved DSR type.
+  GdprRequestType request_type = 3;
+  // status is the resulting terminal GdprRequestStatus (COMPLETED, REJECTED, or PARTIALLY_RETAINED_LEGAL_HOLD).
+  GdprRequestStatus status = 4;
+  // legal_hold_basis records any applicable Art. 17(3) statutory legal hold basis.
+  LegalHoldBasis legal_hold_basis = 5;
+  // resolved_by_admin_id is the UUIDv7 of the MFA-verified SYSTEM_ADMIN who resolved the DSR.
+  princesspink.common.v1.Uuid resolved_by_admin_id = 6;
+  // resolved_at is the UTC timestamp when the resolution committed.
+  google.protobuf.Timestamp resolved_at = 7;
 }

@@ -2,7 +2,7 @@
 
 // Package princesspink.useradmin.v1 defines Group lifecycle management and
 // synchronous defense-in-depth authorization RPCs exposed by services/user-admin/
-// over mandatory cloud mTLS (ADR-0005, ADR-0010, ADR-0013, ADR-0015, ADR-0016).
+// over mandatory cloud mTLS (ADR-0005, ADR-0010, ADR-0013, ADR-0015, ADR-0016, ADR-0025).
 syntax = "proto3";
 
 package princesspink.useradmin.v1;
@@ -105,6 +105,10 @@ enum AuthorizationAction {
   AUTHORIZATION_ACTION_GM_PROMOTION_MANAGE = 22;
   // AUTHORIZATION_ACTION_ADMIN_USERS_MANAGE authorizes MFA-verified SYSTEM_ADMIN governance on /admin/users/* (initial GM nomination, GM revocation, bans).
   AUTHORIZATION_ACTION_ADMIN_USERS_MANAGE = 23;
+  // AUTHORIZATION_ACTION_GDPR_SELF_SERVICE authorizes authenticated EU GDPR self-service operations on /account/privacy* and /api/v1/users/me/privacy/*, including SESSION_SCOPE_PRIVACY_ONLY for RESTRICTED and ERASURE_PENDING accounts (ADR-0025).
+  AUTHORIZATION_ACTION_GDPR_SELF_SERVICE = 24;
+  // AUTHORIZATION_ACTION_GDPR_ADMIN_MANAGE authorizes MFA-verified SYSTEM_ADMIN / DPO GDPR DSR oversight on /admin/users/gdpr* with fresh <= 5 min MFA step-up for resolutions and offline BANNED-user DSR fulfillment (ADR-0025).
+  AUTHORIZATION_ACTION_GDPR_ADMIN_MANAGE = 25;
 }
 
 // Group represents a campaign Group stored in user_admin.groups.

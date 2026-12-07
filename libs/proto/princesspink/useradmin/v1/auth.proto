@@ -2,13 +2,14 @@
 
 // Package princesspink.useradmin.v1 defines the authentication, account security,
 // and user profile gRPC contracts exposed by services/user-admin/ over mandatory
-// cloud mTLS (ADR-0005, ADR-0010, ADR-0012, ADR-0015, ADR-0017).
+// cloud mTLS (ADR-0005, ADR-0010, ADR-0012, ADR-0015, ADR-0017, ADR-0025).
 syntax = "proto3";
 
 package princesspink.useradmin.v1;
 
 import "google/protobuf/timestamp.proto";
 import "princesspink/common/v1/common.proto";
+import "princesspink/useradmin/v1/gdpr.proto";
 
 option go_package = "github.com/ladrost/princesspink/libs/proto/gen/go/princesspink/useradmin/v1;useradminv1";
 
@@ -34,8 +35,9 @@ enum MfaMethod {
   MFA_METHOD_WEBAUTHN = 2;
 }
 
-// SessionScope distinguishes standard authenticated sessions from the restricted
-// first-login onboarding session enforced for newly bootstrapped SYSTEM_ADMIN accounts.
+// SessionScope distinguishes standard authenticated sessions from restricted
+// first-login SYSTEM_ADMIN onboarding sessions (ADR-0017) and GDPR privacy-only
+// sessions for RESTRICTED or ERASURE_PENDING accounts (ADR-0025).
 enum SessionScope {
   // SESSION_SCOPE_UNSPECIFIED indicates an unset session scope.
   SESSION_SCOPE_UNSPECIFIED = 0;
@@ -44,6 +46,9 @@ enum SessionScope {
   // SESSION_SCOPE_BOOTSTRAP_ONBOARDING_ONLY permits strictly password rotation and MFA
   // enrollment until initial cloud SYSTEM_ADMIN onboarding completes (ADR-0017).
   SESSION_SCOPE_BOOTSTRAP_ONBOARDING_ONLY = 2;
+  // SESSION_SCOPE_PRIVACY_ONLY confines RESTRICTED and ERASURE_PENDING accounts strictly
+  // to /account/privacy* GDPR self-service operations without waking Eco Modus tiers (ADR-0025).
+  SESSION_SCOPE_PRIVACY_ONLY = 3;
 }
 
 // UserProfile represents the sanitized account metadata returned to authenticated callers.
@@ -185,6 +190,16 @@ service UserService {
 
   // RegenerateRecoveryCodes replaces existing unused MFA backup codes after fresh verification.
   rpc RegenerateRecoveryCodes(RegenerateRecoveryCodesRequest) returns (RegenerateRecoveryCodesResponse);
+
+  // RequestEmailChange initiates GDPR Art. 16 verified email rectification after verifying the
+  // caller's current password (and MFA if enabled), persisting an encrypted single-use token in
+  // user_admin.email_change_tokens with 24-hour TTL (ADR-0025). Permitted in FULL and PRIVACY_ONLY scopes.
+  rpc RequestEmailChange(RequestEmailChangeRequest) returns (RequestEmailChangeResponse);
+
+  // ConfirmEmailChange consumes a single-use email_change_tokens token, atomically rectifies
+  // users.email_enc, users.email_bidx, and users.email_verified_at with zero-PII RETURNING OLD, NEW
+  // audit capture, and emits user.profile.rectified (ADR-0025). Permitted in FULL and PRIVACY_ONLY scopes.
+  rpc ConfirmEmailChange(ConfirmEmailChangeRequest) returns (ConfirmEmailChangeResponse);
 }
 
 // RegisterRequest carries self-registration fields submitted via /auth/sign-up.
@@ -199,6 +214,16 @@ message RegisterRequest {
   RegistrationRole registration_role = 4;
   // correlation_id is the UUIDv7 request correlation identifier.
   princesspink.common.v1.Uuid correlation_id = 5;
+  // privacy_policy_version is the published /privacy revision identifier acknowledged at SignUp (GDPR Art. 13/14).
+  optional string privacy_policy_version = 6;
+  // privacy_policy_content_sha384 is the hex-encoded SHA-384 digest of the acknowledged /privacy revision.
+  optional string privacy_policy_content_sha384 = 7;
+  // age_threshold_attested records the GDPR Art. 8 boolean confirmation that the registrant meets
+  // MIN_USER_AGE_YEARS without collecting or storing real-world birthdates (Art. 5(1)(c)).
+  optional bool age_threshold_attested = 8;
+  // optional_consents lists unbundled optional Art. 6(1)(a) consents selected at SignUp
+  // (omitted or empty defaults all optional consents to false per Art. 25(2) Privacy by Default).
+  repeated OptionalConsentSelection optional_consents = 9;
 }
 
 // RegisterResponse returns the created account metadata and verification requirement.
@@ -572,5 +597,43 @@ message RegenerateRecoveryCodesResponse {
   // recovery_codes lists the freshly issued backup codes (displayed once).
   repeated string recovery_codes = 1;
   // service_version identifies the user-admin build that rotated recovery codes.
+  string service_version = 2;
+}
+
+// RequestEmailChangeRequest initiates GDPR Art. 16 verified email address rectification.
+message RequestEmailChangeRequest {
+  // actor identifies the authenticated user (FULL or PRIVACY_ONLY scope) rectifying their email address.
+  princesspink.common.v1.ActorContext actor = 1;
+  // new_email is the candidate replacement email address (sealed via per-user user_pii_dek in email_change_tokens).
+  string new_email = 2;
+  // current_password verifies caller credentials before issuing a 256-bit single-use email change token.
+  string current_password = 3;
+  // totp_code carries an optional 6-digit RFC 6238 code when MFA is enabled and actor.mfa_verified_at is not fresh.
+  optional string totp_code = 4;
+}
+
+// RequestEmailChangeResponse confirms that an encrypted email change verification token was issued.
+message RequestEmailChangeResponse {
+  // accepted is true once the verification token is persisted and verification dispatch is queued.
+  bool accepted = 1;
+  // expires_at is the UTC expiration timestamp (24-hour TTL) of the single-use email change token.
+  google.protobuf.Timestamp expires_at = 2;
+  // service_version identifies the user-admin build that initiated email rectification.
+  string service_version = 3;
+}
+
+// ConfirmEmailChangeRequest finalizes GDPR Art. 16 email rectification using the single-use token.
+message ConfirmEmailChangeRequest {
+  // actor identifies the authenticated user (FULL or PRIVACY_ONLY scope) confirming their email change.
+  princesspink.common.v1.ActorContext actor = 1;
+  // change_token is the raw 256-bit crypto/rand token matched by SHA-384 digest against email_change_tokens.
+  string change_token = 2;
+}
+
+// ConfirmEmailChangeResponse returns the updated sanitized UserProfile after email rectification.
+message ConfirmEmailChangeResponse {
+  // user is the updated account profile reflecting the newly verified email address.
+  UserProfile user = 1;
+  // service_version identifies the user-admin build that completed email rectification.
   string service_version = 2;
 }
