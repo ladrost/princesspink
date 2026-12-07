@@ -1,0 +1,783 @@
+// SPDX-License-Identifier: BSD-3-Clause
+
+// Package princesspink.useradmin.v1 defines the European GDPR (Regulation (EU)
+// 2016/679) Data-Subject Rights (DSR) and privacy governance gRPC contracts
+// coordinated by services/user-admin/ over mandatory cloud Post-Quantum Hybrid
+// mTLS (ADR-0005, ADR-0010, ADR-0014, ADR-0024, ADR-0025).
+syntax = "proto3";
+
+package princesspink.useradmin.v1;
+
+import "google/protobuf/timestamp.proto";
+import "princesspink/common/v1/common.proto";
+
+option go_package = "github.com/ladrost/princesspink/libs/proto/gen/go/princesspink/useradmin/v1;useradminv1";
+
+// ConsentPurpose enumerates the closed set of GDPR consent and transparency
+// notice purposes recorded immutably in user_admin.user_consents (ADR-0025).
+enum ConsentPurpose {
+  // CONSENT_PURPOSE_UNSPECIFIED indicates an unset consent purpose and must be rejected.
+  CONSENT_PURPOSE_UNSPECIFIED = 0;
+  // CONSENT_PURPOSE_PRIVACY_NOTICE_ACKNOWLEDGED records Art. 13/14 Privacy Policy revision acknowledgment.
+  CONSENT_PURPOSE_PRIVACY_NOTICE_ACKNOWLEDGED = 1;
+  // CONSENT_PURPOSE_AGE_THRESHOLD_ATTESTED records Art. 8 boolean minimum-age attestation without storing birthdates.
+  CONSENT_PURPOSE_AGE_THRESHOLD_ATTESTED = 2;
+  // CONSENT_PURPOSE_OPTIONAL_COMMUNITY_DISPLAY records unbundled Art. 6(1)(a) consent for community attribution (defaults to false).
+  CONSENT_PURPOSE_OPTIONAL_COMMUNITY_DISPLAY = 3;
+  // CONSENT_PURPOSE_OPTIONAL_PRODUCT_COMMUNICATIONS records unbundled Art. 6(1)(a) consent for optional non-essential notices (defaults to false).
+  CONSENT_PURPOSE_OPTIONAL_PRODUCT_COMMUNICATIONS = 4;
+}
+
+// ConsentSource identifies the channel through which a user_admin.user_consents entry was captured.
+enum ConsentSource {
+  // CONSENT_SOURCE_UNSPECIFIED indicates an unset consent capture source.
+  CONSENT_SOURCE_UNSPECIFIED = 0;
+  // CONSENT_SOURCE_SIGN_UP indicates consent or age attestation captured during /auth/sign-up registration.
+  CONSENT_SOURCE_SIGN_UP = 1;
+  // CONSENT_SOURCE_ACCOUNT_PRIVACY_UI indicates consent updated via the authenticated /account/privacy UI.
+  CONSENT_SOURCE_ACCOUNT_PRIVACY_UI = 2;
+  // CONSENT_SOURCE_API indicates consent updated via an authenticated /api/v1/users/me/privacy/* API request.
+  CONSENT_SOURCE_API = 3;
+  // CONSENT_SOURCE_ADMIN_RECORDED indicates consent or notice recorded by an MFA-verified SYSTEM_ADMIN during an offline DSR.
+  CONSENT_SOURCE_ADMIN_RECORDED = 4;
+}
+
+// GdprRequestType classifies statutory GDPR Chapter III Data-Subject Requests stored in user_admin.gdpr_requests.
+enum GdprRequestType {
+  // GDPR_REQUEST_TYPE_UNSPECIFIED indicates an unset GDPR request type.
+  GDPR_REQUEST_TYPE_UNSPECIFIED = 0;
+  // GDPR_REQUEST_TYPE_ACCESS_EXPORT represents an Art. 15 Right of Access / Art. 20 Data Portability JSON export request.
+  GDPR_REQUEST_TYPE_ACCESS_EXPORT = 1;
+  // GDPR_REQUEST_TYPE_RECTIFICATION represents an Art. 16 contested-record rectification review request.
+  GDPR_REQUEST_TYPE_RECTIFICATION = 2;
+  // GDPR_REQUEST_TYPE_ERASURE represents an Art. 17 Right to Erasure ("Right to be Forgotten") request.
+  GDPR_REQUEST_TYPE_ERASURE = 3;
+  // GDPR_REQUEST_TYPE_RESTRICTION represents an Art. 18 Right to Restriction of Processing request.
+  GDPR_REQUEST_TYPE_RESTRICTION = 4;
+  // GDPR_REQUEST_TYPE_OBJECTION represents an Art. 21 Right to Object to Art. 6(1)(f) legitimate-interest processing.
+  GDPR_REQUEST_TYPE_OBJECTION = 5;
+}
+
+// GdprRequestStatus enumerates the lifecycle states of a Data-Subject Request in user_admin.gdpr_requests.
+enum GdprRequestStatus {
+  // GDPR_REQUEST_STATUS_UNSPECIFIED indicates an unset GDPR request status.
+  GDPR_REQUEST_STATUS_UNSPECIFIED = 0;
+  // GDPR_REQUEST_STATUS_PENDING indicates an open DSR awaiting review or fulfillment.
+  GDPR_REQUEST_STATUS_PENDING = 1;
+  // GDPR_REQUEST_STATUS_IN_PROGRESS indicates a DSR actively being processed (such as export assembly).
+  GDPR_REQUEST_STATUS_IN_PROGRESS = 2;
+  // GDPR_REQUEST_STATUS_GRACE_PERIOD indicates a scheduled Art. 17 erasure waiting for execute_after expiry.
+  GDPR_REQUEST_STATUS_GRACE_PERIOD = 3;
+  // GDPR_REQUEST_STATUS_COMPLETED indicates a fulfilled DSR.
+  GDPR_REQUEST_STATUS_COMPLETED = 4;
+  // GDPR_REQUEST_STATUS_REJECTED indicates a DSR declined by an MFA-verified SYSTEM_ADMIN with documented statutory grounds.
+  GDPR_REQUEST_STATUS_REJECTED = 5;
+  // GDPR_REQUEST_STATUS_CANCELLED indicates a scheduled erasure or DSR withdrawn by the data subject prior to execution.
+  GDPR_REQUEST_STATUS_CANCELLED = 6;
+  // GDPR_REQUEST_STATUS_PARTIALLY_RETAINED_LEGAL_HOLD indicates PII was erased while a bounded-TTL Art. 17(3)(e) legal hold remains.
+  GDPR_REQUEST_STATUS_PARTIALLY_RETAINED_LEGAL_HOLD = 7;
+}
+
+// ProcessingRestrictionGround enumerates the statutory GDPR Art. 18(1) grounds for restricting processing.
+enum ProcessingRestrictionGround {
+  // PROCESSING_RESTRICTION_GROUND_UNSPECIFIED indicates an unset restriction ground and must be rejected.
+  PROCESSING_RESTRICTION_GROUND_UNSPECIFIED = 0;
+  // PROCESSING_RESTRICTION_GROUND_ACCURACY_CONTESTED corresponds to Art. 18(1)(a) while record accuracy is verified.
+  PROCESSING_RESTRICTION_GROUND_ACCURACY_CONTESTED = 1;
+  // PROCESSING_RESTRICTION_GROUND_UNLAWFUL_PROCESSING_OPPOSED_ERASURE corresponds to Art. 18(1)(b).
+  PROCESSING_RESTRICTION_GROUND_UNLAWFUL_PROCESSING_OPPOSED_ERASURE = 2;
+  // PROCESSING_RESTRICTION_GROUND_LEGAL_CLAIMS_RETENTION corresponds to Art. 18(1)(c) retention for legal claims.
+  PROCESSING_RESTRICTION_GROUND_LEGAL_CLAIMS_RETENTION = 3;
+  // PROCESSING_RESTRICTION_GROUND_PENDING_OBJECTION_VERIFICATION corresponds to Art. 18(1)(d) pending Art. 21 review.
+  PROCESSING_RESTRICTION_GROUND_PENDING_OBJECTION_VERIFICATION = 4;
+}
+
+// ObjectionScope identifies the Art. 6(1)(f) legitimate-interest processing category contested under GDPR Art. 21.
+enum ObjectionScope {
+  // OBJECTION_SCOPE_UNSPECIFIED indicates an unset objection scope and must be rejected.
+  OBJECTION_SCOPE_UNSPECIFIED = 0;
+  // OBJECTION_SCOPE_SESSION_SECURITY_METADATA contests truncated session IP prefix or security metadata processing.
+  OBJECTION_SCOPE_SESSION_SECURITY_METADATA = 1;
+  // OBJECTION_SCOPE_COMMUNITY_ALMANAC_ATTRIBUTION contests community Dynasty Almanac or Codex attribution processing.
+  OBJECTION_SCOPE_COMMUNITY_ALMANAC_ATTRIBUTION = 2;
+  // OBJECTION_SCOPE_GOVERNANCE_AUDIT_INTEREST contests Art. 6(1)(f) governance or security accountability processing.
+  OBJECTION_SCOPE_GOVERNANCE_AUDIT_INTEREST = 3;
+}
+
+// LegalHoldBasis identifies the statutory GDPR Art. 17(3) exception justifying bounded retention or refusal.
+enum LegalHoldBasis {
+  // LEGAL_HOLD_BASIS_UNSPECIFIED indicates that no statutory legal hold applies.
+  LEGAL_HOLD_BASIS_UNSPECIFIED = 0;
+  // LEGAL_HOLD_BASIS_ART_17_3_B_LEGAL_OBLIGATION corresponds to Art. 17(3)(b) compliance with a legal obligation.
+  LEGAL_HOLD_BASIS_ART_17_3_B_LEGAL_OBLIGATION = 1;
+  // LEGAL_HOLD_BASIS_ART_17_3_E_ABUSE_PREVENTION corresponds to Art. 17(3)(e) bounded-TTL anti-evasion ban retention after BANNED-user erasure.
+  LEGAL_HOLD_BASIS_ART_17_3_E_ABUSE_PREVENTION = 2;
+  // LEGAL_HOLD_BASIS_ART_17_3_E_LEGAL_CLAIMS corresponds to Art. 17(3)(e) establishment, exercise, or defense of legal claims.
+  LEGAL_HOLD_BASIS_ART_17_3_E_LEGAL_CLAIMS = 3;
+}
+
+// GdprRecipientAckStatus tracks GDPR Art. 19 downstream bounded-context fulfillment per internal microservice.
+enum GdprRecipientAckStatus {
+  // GDPR_RECIPIENT_ACK_STATUS_UNSPECIFIED indicates an unset recipient acknowledgment status.
+  GDPR_RECIPIENT_ACK_STATUS_UNSPECIFIED = 0;
+  // GDPR_RECIPIENT_ACK_STATUS_PENDING indicates the downstream service has not yet acknowledged the erasure or restriction event.
+  GDPR_RECIPIENT_ACK_STATUS_PENDING = 1;
+  // GDPR_RECIPIENT_ACK_STATUS_ACKNOWLEDGED indicates the downstream service completed and acknowledged fulfillment.
+  GDPR_RECIPIENT_ACK_STATUS_ACKNOWLEDGED = 2;
+  // GDPR_RECIPIENT_ACK_STATUS_FAILED indicates the downstream service reported a fulfillment error requiring retry or review.
+  GDPR_RECIPIENT_ACK_STATUS_FAILED = 3;
+}
+
+// OptionalConsentSelection pairs an optional GDPR Art. 6(1)(a) ConsentPurpose with an
+// explicit opt-in or opt-out choice submitted during /auth/sign-up (ADR-0025).
+message OptionalConsentSelection {
+  // purpose selects strictly an optional Art. 6(1)(a) purpose (OPTIONAL_COMMUNITY_DISPLAY or OPTIONAL_PRODUCT_COMMUNICATIONS).
+  ConsentPurpose purpose = 1;
+  // granted indicates whether the registrant explicitly granted consent (defaults to false per Art. 25(2)).
+  bool granted = 2;
+}
+
+// ConsentRecord represents an immutable append-only Art. 7(1) proof-of-consent or
+// Art. 8 age-threshold attestation row from user_admin.user_consents (zero raw PII).
+message ConsentRecord {
+  // consent_id is the permanent RFC 9562 UUIDv7 identifier of the consent ledger entry.
+  princesspink.common.v1.Uuid consent_id = 1;
+  // user_id is the permanent UUIDv7 of the account to which this consent entry belongs.
+  princesspink.common.v1.Uuid user_id = 2;
+  // purpose identifies the GDPR consent or transparency notice purpose.
+  ConsentPurpose purpose = 3;
+  // granted indicates whether the consent or attestation was granted (true) or withdrawn (false).
+  bool granted = 4;
+  // policy_version identifies the published /privacy revision active when recorded.
+  string policy_version = 5;
+  // policy_content_sha384 is the hex-encoded SHA-384 digest of the published /privacy revision.
+  string policy_content_sha384 = 6;
+  // source identifies the capture channel (SIGN_UP, ACCOUNT_PRIVACY_UI, API, or ADMIN_RECORDED).
+  ConsentSource source = 7;
+  // recorded_at is the immutable UTC timestamp when this consent entry was appended.
+  google.protobuf.Timestamp recorded_at = 8;
+}
+
+// GdprRecipientAcknowledgment represents a persisted GDPR Art. 19 downstream
+// fulfillment row in user_admin.gdpr_recipient_acknowledgments.
+message GdprRecipientAcknowledgment {
+  // recipient_service is the canonical internal microservice name (character-registry, chat-service, gamification-service, website-service, or stats-aggregator).
+  string recipient_service = 1;
+  // status is the current Art. 19 fulfillment acknowledgment status.
+  GdprRecipientAckStatus status = 2;
+  // service_version is the SemVer build of recipient_service that reported status, if known.
+  string service_version = 3;
+  // acknowledged_at is the UTC timestamp when fulfillment was acknowledged, if acknowledged.
+  optional google.protobuf.Timestamp acknowledged_at = 4;
+  // updated_at is the UTC timestamp of the most recent status transition.
+  google.protobuf.Timestamp updated_at = 5;
+}
+
+// GdprRequest represents a tracked statutory GDPR Chapter III Data-Subject Request
+// persisted in user_admin.gdpr_requests with Art. 12(3) deadline tracking.
+message GdprRequest {
+  // request_id is the permanent RFC 9562 UUIDv7 identifier of the DSR.
+  princesspink.common.v1.Uuid request_id = 1;
+  // user_id is the UUIDv7 of the data subject account.
+  princesspink.common.v1.Uuid user_id = 2;
+  // request_type classifies the statutory right exercised (ACCESS_EXPORT, RECTIFICATION, ERASURE, RESTRICTION, or OBJECTION).
+  GdprRequestType request_type = 3;
+  // status is the current lifecycle state of the DSR.
+  GdprRequestStatus status = 4;
+  // grounds_code records the stable machine-readable ground or scope code (for example, ACCURACY_CONTESTED).
+  string grounds_code = 5;
+  // user_statement is the decrypted requester statement returned strictly to the owning user or authorized admin (empty once scrubbed on erasure).
+  string user_statement = 6;
+  // resolution_reason is the non-PII statutory controller rationale recorded upon resolution.
+  string resolution_reason = 7;
+  // legal_hold_basis records any applicable Art. 17(3) statutory retention or refusal basis.
+  LegalHoldBasis legal_hold_basis = 8;
+  // requested_by_actor_id is the UUIDv7 of the data subject or SYSTEM_ADMIN who opened the DSR.
+  princesspink.common.v1.Uuid requested_by_actor_id = 9;
+  // resolved_by_admin_id is the UUIDv7 of the MFA-verified SYSTEM_ADMIN who resolved the DSR, if resolved by an admin.
+  optional princesspink.common.v1.Uuid resolved_by_admin_id = 10;
+  // requested_at is the UTC timestamp when the DSR was received.
+  google.protobuf.Timestamp requested_at = 11;
+  // due_at is the default Art. 12(3) statutory deadline (requested_at + 30 days).
+  google.protobuf.Timestamp due_at = 12;
+  // extended_due_at is the optional Art. 12(3) extended deadline (strictly <= requested_at + 90 days).
+  optional google.protobuf.Timestamp extended_due_at = 13;
+  // execute_after is the UTC timestamp when a GRACE_PERIOD Art. 17 erasure becomes eligible for irreversible execution.
+  optional google.protobuf.Timestamp execute_after = 14;
+  // completed_at is the UTC timestamp when the DSR reached a terminal state, if completed.
+  optional google.protobuf.Timestamp completed_at = 15;
+  // updated_at is the UTC timestamp of the latest DSR mutation.
+  google.protobuf.Timestamp updated_at = 16;
+  // recipient_acknowledgments lists Art. 19 downstream bounded-context fulfillment records for this DSR.
+  repeated GdprRecipientAcknowledgment recipient_acknowledgments = 17;
+}
+
+// DataExportStatus describes the preparation, integrity, and 72-hour expiration
+// metadata of a GDPR Art. 15 / Art. 20 personal data export in user_admin.gdpr_export_artifacts.
+message DataExportStatus {
+  // artifact_id is the UUIDv7 identifier of the persisted gdpr_export_artifacts row once generated.
+  optional princesspink.common.v1.Uuid artifact_id = 1;
+  // request_id links the export artifact 1:1 to its ACCESS_EXPORT GdprRequest.
+  princesspink.common.v1.Uuid request_id = 2;
+  // user_id is the UUIDv7 of the data subject owning the export.
+  princesspink.common.v1.Uuid user_id = 3;
+  // status reflects the lifecycle state of the parent ACCESS_EXPORT request.
+  GdprRequestStatus status = 4;
+  // export_format identifies the wire export format (for example, "JSON_V1").
+  string export_format = 5;
+  // export_schema_version identifies the portable JSON schema version (for example, "princesspink.gdpr.export.v1").
+  string export_schema_version = 6;
+  // included_contexts lists the bounded contexts included in the assembled export (for example, ["user_admin"]).
+  repeated string included_contexts = 7;
+  // payload_sha384 is the hex-encoded SHA-384 integrity digest of the decrypted UTF-8 JSON export payload.
+  string payload_sha384 = 8;
+  // payload_size_bytes is the byte length of the decrypted UTF-8 JSON export payload.
+  int64 payload_size_bytes = 9;
+  // generated_at is the UTC timestamp when the encrypted export artifact was generated.
+  optional google.protobuf.Timestamp generated_at = 10;
+  // expires_at is the strict 72-hour UTC expiry timestamp after which gdpr-sweep purges payload_enc.
+  optional google.protobuf.Timestamp expires_at = 11;
+  // downloaded_at records the most recent UTC download timestamp, if downloaded.
+  optional google.protobuf.Timestamp downloaded_at = 12;
+  // purged_at records when payload_enc was purged (72h TTL expiry or Art. 17 erasure), if purged.
+  optional google.protobuf.Timestamp purged_at = 13;
+  // download_available is true strictly when the export is COMPLETED, unpurged, and unexpired.
+  bool download_available = 14;
+}
+
+// GdprService coordinates European GDPR Chapter III Data-Subject Rights (Articles 7,
+// 12-22), per-user quantum-safe cryptographic erasure (user_admin.user_erasure_keys),
+// Art. 15/20 machine-readable exports, Art. 18 processing restrictions, Art. 19
+// downstream recipient acknowledgments, Art. 21 objections, and MFA-verified
+// SYSTEM_ADMIN / DPO oversight inside services/user-admin/ (ADR-0025).
+service GdprService {
+  // ListConsents returns current effective states and complete append-only history
+  // from user_admin.user_consents (Art. 7(1)). Permitted in FULL and PRIVACY_ONLY scopes.
+  rpc ListConsents(ListConsentsRequest) returns (ListConsentsResponse);
+
+  // UpdateConsent appends an immutable consent grant or withdrawal row for an optional
+  // Art. 6(1)(a) purpose and emits non-PII user.consent.updated (Art. 7(3)).
+  rpc UpdateConsent(UpdateConsentRequest) returns (UpdateConsentResponse);
+
+  // AcknowledgePrivacyPolicy appends an immutable Art. 13/14 Privacy Policy revision
+  // acknowledgment (policy_version and policy_content_sha384) to user_admin.user_consents.
+  rpc AcknowledgePrivacyPolicy(AcknowledgePrivacyPolicyRequest) returns (AcknowledgePrivacyPolicyResponse);
+
+  // RequestDataExport initiates an Art. 15 / Art. 20 machine-readable JSON personal data
+  // export after fresh password or MFA re-authentication, respecting export cooldowns.
+  rpc RequestDataExport(RequestDataExportRequest) returns (RequestDataExportResponse);
+
+  // GetDataExportStatus returns generation progress, integrity digest, and 72-hour TTL
+  // metadata for an ACCESS_EXPORT DSR belonging to the caller (or authorized admin).
+  rpc GetDataExportStatus(GetDataExportStatusRequest) returns (GetDataExportStatusResponse);
+
+  // DownloadDataExport decrypts and returns the UTF-8 princesspink.gdpr.export.v1 JSON
+  // document strictly to the owning authenticated user prior to its 72-hour TTL expiry,
+  // excluding secrets and third-party PII (Art. 15(4), Art. 20(4)).
+  rpc DownloadDataExport(DownloadDataExportRequest) returns (DownloadDataExportResponse);
+
+  // RequestAccountErasure initiates GDPR Art. 17 irreversible account erasure after password
+  // and MFA verification, transitioning the account to ERASURE_PENDING, revoking FULL sessions,
+  // pausing managed GM Groups to PAUSED_NO_GM, scheduling crypto-shredding after the grace
+  // period, and rejecting self-erasure by the sole active SYSTEM_ADMIN (Art. 17(3)(b)).
+  rpc RequestAccountErasure(RequestAccountErasureRequest) returns (RequestAccountErasureResponse);
+
+  // CancelAccountErasure withdraws an open GRACE_PERIOD erasure request strictly before
+  // execute_after expires, restoring ACCOUNT_STATUS_ACTIVE and emitting user.gdpr.erasure.cancelled.
+  rpc CancelAccountErasure(CancelAccountErasureRequest) returns (CancelAccountErasureResponse);
+
+  // ExecuteScheduledErasure atomically shreds user_admin.user_erasure_keys, deletes credentials
+  // and tokens, scrubs sessions/notes, seals users.status = DELETED with a CSPRNG email_bidx,
+  // seeds Art. 19 recipient acknowledgments, and emits user.gdpr.erasure.completed.
+  rpc ExecuteScheduledErasure(ExecuteScheduledErasureRequest) returns (ExecuteScheduledErasureResponse);
+
+  // RecordRecipientErasureAck records an internal downstream microservice's GDPR Art. 19
+  // erasure or restriction fulfillment acknowledgment in user_admin.gdpr_recipient_acknowledgments.
+  rpc RecordRecipientErasureAck(RecordRecipientErasureAckRequest) returns (RecordRecipientErasureAckResponse);
+
+  // RestrictProcessing activates GDPR Art. 18 processing restriction (ACCOUNT_STATUS_RESTRICTED),
+  // revokes active FULL sessions, pauses managed GM Groups, confines sessions to PRIVACY_ONLY,
+  // and emits user.gdpr.processing_restricted.
+  rpc RestrictProcessing(RestrictProcessingRequest) returns (RestrictProcessingResponse);
+
+  // LiftProcessingRestriction lifts an active GDPR Art. 18 processing restriction, restores
+  // ACCOUNT_STATUS_ACTIVE (recording Art. 18(3) prior notice when initiated by an admin),
+  // and emits user.gdpr.processing_restriction_lifted.
+  rpc LiftProcessingRestriction(LiftProcessingRestrictionRequest) returns (LiftProcessingRestrictionResponse);
+
+  // SubmitProcessingObjection opens a tracked GDPR Art. 21 objection DSR (30-day statutory SLA)
+  // against Art. 6(1)(f) processing with optional interim Art. 18(1)(d) restriction and emits
+  // user.gdpr.objection.submitted.
+  rpc SubmitProcessingObjection(SubmitProcessingObjectionRequest) returns (SubmitProcessingObjectionResponse);
+
+  // RequestRectificationReview opens a tracked GDPR Art. 16 contested-record rectification
+  // review DSR with optional interim Art. 18(1)(a) processing restriction while reviewed.
+  rpc RequestRectificationReview(RequestRectificationReviewRequest) returns (RequestRectificationReviewResponse);
+
+  // ListGdprRequests returns cursor-paginated GDPR DSR records belonging to the authenticated caller.
+  rpc ListGdprRequests(ListGdprRequestsRequest) returns (ListGdprRequestsResponse);
+
+  // GetGdprRequest retrieves a single GDPR DSR (including Art. 19 recipient acknowledgments
+  // and optional export metadata) owned by the caller or reviewed by an authorized admin.
+  rpc GetGdprRequest(GetGdprRequestRequest) returns (GetGdprRequestResponse);
+
+  // AdminListGdprRequests lists platform GDPR DSRs and Art. 12(3) deadlines for MFA-verified
+  // SYSTEM_ADMIN / DPO oversight on /admin/users/gdpr*.
+  rpc AdminListGdprRequests(AdminListGdprRequestsRequest) returns (AdminListGdprRequestsResponse);
+
+  // AdminExtendGdprDeadline applies a GDPR Art. 12(3) deadline extension (capped at <= 90 days
+  // from requested_at) with fresh <= 5 min MFA step-up and mandatory non-PII rationale.
+  rpc AdminExtendGdprDeadline(AdminExtendGdprDeadlineRequest) returns (AdminExtendGdprDeadlineResponse);
+
+  // AdminResolveGdprRequest resolves an Art. 21 objection, Art. 16 contested review, or Art. 17
+  // legal-hold decision with fresh <= 5 min MFA step-up and emits user.gdpr.request.resolved.
+  rpc AdminResolveGdprRequest(AdminResolveGdprRequestRequest) returns (AdminResolveGdprRequestResponse);
+
+  // AdminFulfillBannedUserDsr opens and fulfills a verified offline GDPR Art. 15-21 DSR on behalf
+  // of a BANNED account (with fresh <= 5 min MFA step-up and optional bounded Art. 17(3)(e) hold).
+  rpc AdminFulfillBannedUserDsr(AdminFulfillBannedUserDsrRequest) returns (AdminFulfillBannedUserDsrResponse);
+}
+
+// ListConsentsRequest fetches effective consents and append-only history for an account.
+message ListConsentsRequest {
+  // actor identifies the authenticated caller (FULL or PRIVACY_ONLY scope; or MFA SYSTEM_ADMIN).
+  princesspink.common.v1.ActorContext actor = 1;
+  // target_user_id optionally identifies another user when queried by an MFA-verified SYSTEM_ADMIN; defaults to actor.user_id.
+  optional princesspink.common.v1.Uuid target_user_id = 2;
+}
+
+// ListConsentsResponse returns current effective consent states and immutable history.
+message ListConsentsResponse {
+  // effective_consents lists the latest ConsentRecord per ConsentPurpose for the account.
+  repeated ConsentRecord effective_consents = 1;
+  // history lists all immutable append-only user_admin.user_consents entries ordered newest first.
+  repeated ConsentRecord history = 2;
+  // service_version identifies the user-admin build that served the consent ledger.
+  string service_version = 3;
+}
+
+// UpdateConsentRequest grants or withdraws an optional Art. 6(1)(a) consent purpose.
+message UpdateConsentRequest {
+  // actor identifies the authenticated user updating their consent preference.
+  princesspink.common.v1.ActorContext actor = 1;
+  // purpose selects strictly OPTIONAL_COMMUNITY_DISPLAY or OPTIONAL_PRODUCT_COMMUNICATIONS.
+  ConsentPurpose purpose = 2;
+  // granted sets the new consent state (true to opt in, false to withdraw per Art. 7(3)).
+  bool granted = 3;
+  // policy_version identifies the active /privacy revision shown to the user, if supplied.
+  string policy_version = 4;
+  // policy_content_sha384 is the hex-encoded SHA-384 digest of the active /privacy revision, if supplied.
+  string policy_content_sha384 = 5;
+  // source records the capture channel (ACCOUNT_PRIVACY_UI or API).
+  ConsentSource source = 6;
+}
+
+// UpdateConsentResponse returns the newly appended immutable ConsentRecord.
+message UpdateConsentResponse {
+  // consent is the immutable ConsentRecord appended to user_admin.user_consents.
+  ConsentRecord consent = 1;
+  // service_version identifies the user-admin build that recorded the consent change.
+  string service_version = 2;
+}
+
+// AcknowledgePrivacyPolicyRequest records user acknowledgment of a published /privacy revision.
+message AcknowledgePrivacyPolicyRequest {
+  // actor identifies the authenticated user acknowledging the Privacy Policy revision.
+  princesspink.common.v1.ActorContext actor = 1;
+  // policy_version is the published /privacy revision identifier (for example, "v1.0.0").
+  string policy_version = 2;
+  // policy_content_sha384 is the hex-encoded SHA-384 digest of the acknowledged /privacy revision.
+  string policy_content_sha384 = 3;
+  // source identifies the capture channel (SIGN_UP, ACCOUNT_PRIVACY_UI, or API).
+  ConsentSource source = 4;
+}
+
+// AcknowledgePrivacyPolicyResponse returns the immutable transparency acknowledgment record.
+message AcknowledgePrivacyPolicyResponse {
+  // consent is the appended PRIVACY_NOTICE_ACKNOWLEDGED ConsentRecord.
+  ConsentRecord consent = 1;
+  // service_version identifies the user-admin build that recorded the acknowledgment.
+  string service_version = 2;
+}
+
+// RequestDataExportRequest requests an Art. 15 / Art. 20 personal data JSON export.
+message RequestDataExportRequest {
+  // actor identifies the authenticated user requesting their personal data export.
+  princesspink.common.v1.ActorContext actor = 1;
+  // current_password verifies fresh caller identity (or fresh <= 5 min MFA step-up via actor.mfa_verified_at).
+  string current_password = 2;
+  // totp_code carries an optional 6-digit RFC 6238 code when MFA is enabled and step-up is not fresh.
+  optional string totp_code = 3;
+}
+
+// RequestDataExportResponse returns the created ACCESS_EXPORT DSR and export artifact status.
+message RequestDataExportResponse {
+  // request is the persisted ACCESS_EXPORT GdprRequest record.
+  GdprRequest request = 1;
+  // export_status reports initial or completed artifact metadata for the export.
+  DataExportStatus export_status = 2;
+  // service_version identifies the user-admin build that initiated the export.
+  string service_version = 3;
+}
+
+// GetDataExportStatusRequest queries preparation and TTL metadata for an ACCESS_EXPORT DSR.
+message GetDataExportStatusRequest {
+  // actor identifies the owning authenticated user or MFA-verified SYSTEM_ADMIN.
+  princesspink.common.v1.ActorContext actor = 1;
+  // request_id is the UUIDv7 of the ACCESS_EXPORT GdprRequest.
+  princesspink.common.v1.Uuid request_id = 2;
+}
+
+// GetDataExportStatusResponse returns current export artifact metadata.
+message GetDataExportStatusResponse {
+  // export_status describes the current export state, digest, size, and 72-hour expiry.
+  DataExportStatus export_status = 1;
+  // service_version identifies the user-admin build that served the export status.
+  string service_version = 2;
+}
+
+// DownloadDataExportRequest retrieves the decrypted UTF-8 JSON export bundle.
+message DownloadDataExportRequest {
+  // actor identifies the authenticated data subject owning request_id.
+  princesspink.common.v1.ActorContext actor = 1;
+  // request_id is the UUIDv7 of the completed, unexpired ACCESS_EXPORT GdprRequest.
+  princesspink.common.v1.Uuid request_id = 2;
+}
+
+// DownloadDataExportResponse returns the decrypted machine-readable JSON export archive.
+message DownloadDataExportResponse {
+  // export_status carries integrity digest, schema version, and TTL metadata for the download.
+  DataExportStatus export_status = 1;
+  // payload_json is the UTF-8 princesspink.gdpr.export.v1 JSON document (zero secrets or third-party PII).
+  bytes payload_json = 2;
+  // content_type is the MIME media type ("application/json; charset=utf-8").
+  string content_type = 3;
+  // suggested_filename is a safe non-PII download filename for Content-Disposition headers.
+  string suggested_filename = 4;
+  // service_version identifies the user-admin build that served the download.
+  string service_version = 5;
+}
+
+// RequestAccountErasureRequest requests GDPR Art. 17 irreversible account erasure.
+message RequestAccountErasureRequest {
+  // actor identifies the authenticated user requesting erasure (sole active SYSTEM_ADMIN rejected per Art. 17(3)(b)).
+  princesspink.common.v1.ActorContext actor = 1;
+  // current_password verifies fresh caller credentials prior to scheduling irreversible erasure.
+  string current_password = 2;
+  // totp_code carries an optional 6-digit RFC 6238 code when MFA is enabled and step-up is not fresh.
+  optional string totp_code = 3;
+  // confirm_irreversible must be true to acknowledge irreversible PII crypto-shredding and character detachment.
+  bool confirm_irreversible = 4;
+  // execute_immediately_if_allowed requests immediate Phase B execution strictly when GDPR_ERASURE_GRACE_PERIOD == 0 (local/dev).
+  bool execute_immediately_if_allowed = 5;
+}
+
+// RequestAccountErasureResponse confirms grace-period scheduling (or immediate execution in local/dev).
+message RequestAccountErasureResponse {
+  // request is the persisted ERASURE GdprRequest record carrying execute_after.
+  GdprRequest request = 1;
+  // account_status is the resulting AccountStatus (ACCOUNT_STATUS_ERASURE_PENDING or ACCOUNT_STATUS_DELETED).
+  princesspink.common.v1.AccountStatus account_status = 2;
+  // paused_group_ids lists active managed Groups transitioned to PAUSED_NO_GM if the user was a GAME_MASTER.
+  repeated princesspink.common.v1.Uuid paused_group_ids = 3;
+  // revoked_session_count is the number of active FULL sessions immediately revoked.
+  int32 revoked_session_count = 4;
+  // service_version identifies the user-admin build that scheduled erasure.
+  string service_version = 5;
+}
+
+// CancelAccountErasureRequest withdraws an open GRACE_PERIOD erasure request prior to execute_after.
+message CancelAccountErasureRequest {
+  // actor identifies the authenticated user (PRIVACY_ONLY scope) cancelling their scheduled erasure.
+  princesspink.common.v1.ActorContext actor = 1;
+  // request_id optionally targets a specific open ERASURE DSR; omitted cancels the caller's active grace-period erasure.
+  optional princesspink.common.v1.Uuid request_id = 2;
+}
+
+// CancelAccountErasureResponse confirms cancellation of a scheduled erasure and account reactivation.
+message CancelAccountErasureResponse {
+  // request is the updated CANCELLED ERASURE GdprRequest record.
+  GdprRequest request = 1;
+  // account_status is the restored AccountStatus (ACCOUNT_STATUS_ACTIVE).
+  princesspink.common.v1.AccountStatus account_status = 2;
+  // service_version identifies the user-admin build that cancelled erasure.
+  string service_version = 3;
+}
+
+// ExecuteScheduledErasureRequest executes irreversible Phase B crypto-shredding for a due ERASURE DSR.
+message ExecuteScheduledErasureRequest {
+  // actor optionally identifies an MFA-verified SYSTEM_ADMIN; omitted for internal user-admin gdpr-sweep execution.
+  optional princesspink.common.v1.ActorContext actor = 1;
+  // request_id is the UUIDv7 of the due ERASURE GdprRequest.
+  princesspink.common.v1.Uuid request_id = 2;
+  // correlation_id is the UUIDv7 correlation identifier for audit and outbox traceability.
+  princesspink.common.v1.Uuid correlation_id = 3;
+}
+
+// ExecuteScheduledErasureResponse confirms irreversible cryptographic erasure and tombstoning.
+message ExecuteScheduledErasureResponse {
+  // request is the terminal COMPLETED or PARTIALLY_RETAINED_LEGAL_HOLD ERASURE GdprRequest.
+  GdprRequest request = 1;
+  // account_status is the permanently sealed AccountStatus (ACCOUNT_STATUS_DELETED).
+  princesspink.common.v1.AccountStatus account_status = 2;
+  // erased_at is the UTC timestamp when user_erasure_keys was shredded and users.erased_at was sealed.
+  google.protobuf.Timestamp erased_at = 3;
+  // service_version identifies the user-admin build that executed erasure.
+  string service_version = 4;
+}
+
+// RecordRecipientErasureAckRequest records Art. 19 downstream fulfillment from an internal microservice.
+message RecordRecipientErasureAckRequest {
+  // request_id is the UUIDv7 of the ERASURE or RESTRICTION GdprRequest being acknowledged.
+  princesspink.common.v1.Uuid request_id = 1;
+  // user_id is the non-PII UUIDv7 of the affected data subject account.
+  princesspink.common.v1.Uuid user_id = 2;
+  // recipient_service is the canonical internal microservice name acknowledging fulfillment.
+  string recipient_service = 3;
+  // status reports ACKNOWLEDGED or FAILED.
+  GdprRecipientAckStatus status = 4;
+  // recipient_service_version is the SemVer string of the acknowledging microservice.
+  string recipient_service_version = 5;
+  // correlation_id is the UUIDv7 correlation identifier for traceability.
+  princesspink.common.v1.Uuid correlation_id = 6;
+}
+
+// RecordRecipientErasureAckResponse confirms persistence of the Art. 19 recipient acknowledgment.
+message RecordRecipientErasureAckResponse {
+  // acknowledgment is the updated GdprRecipientAcknowledgment record.
+  GdprRecipientAcknowledgment acknowledgment = 1;
+  // service_version identifies the user-admin build that stored the acknowledgment.
+  string service_version = 2;
+}
+
+// RestrictProcessingRequest activates GDPR Art. 18 restriction of processing.
+message RestrictProcessingRequest {
+  // actor identifies the authenticated user activating Art. 18 restriction.
+  princesspink.common.v1.ActorContext actor = 1;
+  // ground selects the statutory Art. 18(1) ground justifying processing restriction.
+  ProcessingRestrictionGround ground = 2;
+  // statement carries an optional user explanation sealed via per-user user_pii_dek (max 1000 chars).
+  string statement = 3;
+}
+
+// RestrictProcessingResponse confirms activation of ACCOUNT_STATUS_RESTRICTED and PRIVACY_ONLY confinement.
+message RestrictProcessingResponse {
+  // request is the persisted RESTRICTION GdprRequest record.
+  GdprRequest request = 1;
+  // account_status is ACCOUNT_STATUS_RESTRICTED.
+  princesspink.common.v1.AccountStatus account_status = 2;
+  // paused_group_ids lists active managed Groups paused to PAUSED_NO_GM if the user was a GAME_MASTER.
+  repeated princesspink.common.v1.Uuid paused_group_ids = 3;
+  // revoked_session_count is the number of active FULL sessions immediately revoked.
+  int32 revoked_session_count = 4;
+  // service_version identifies the user-admin build that restricted processing.
+  string service_version = 5;
+}
+
+// LiftProcessingRestrictionRequest restores normal processing after an Art. 18 restriction.
+message LiftProcessingRestrictionRequest {
+  // actor identifies either the restricted user (self-lift under PRIVACY_ONLY scope) or an MFA-verified SYSTEM_ADMIN.
+  princesspink.common.v1.ActorContext actor = 1;
+  // target_user_id optionally identifies the restricted user when lifted by a SYSTEM_ADMIN; defaults to actor.user_id.
+  optional princesspink.common.v1.Uuid target_user_id = 2;
+  // prior_notice_rationale records mandatory non-PII Art. 18(3) prior user notification when lifted by an administrator.
+  string prior_notice_rationale = 3;
+}
+
+// LiftProcessingRestrictionResponse confirms restoration of ACCOUNT_STATUS_ACTIVE.
+message LiftProcessingRestrictionResponse {
+  // user_id is the UUIDv7 of the account whose processing restriction was lifted.
+  princesspink.common.v1.Uuid user_id = 1;
+  // account_status is the restored AccountStatus (ACCOUNT_STATUS_ACTIVE).
+  princesspink.common.v1.AccountStatus account_status = 2;
+  // request is the resolved RESTRICTION GdprRequest record, if an open restriction DSR existed.
+  optional GdprRequest request = 3;
+  // lifted_at is the UTC timestamp when the restriction was lifted.
+  google.protobuf.Timestamp lifted_at = 4;
+  // service_version identifies the user-admin build that lifted the restriction.
+  string service_version = 5;
+}
+
+// SubmitProcessingObjectionRequest submits a GDPR Art. 21 objection to Art. 6(1)(f) processing.
+message SubmitProcessingObjectionRequest {
+  // actor identifies the authenticated user submitting the Art. 21 objection.
+  princesspink.common.v1.ActorContext actor = 1;
+  // objection_scope identifies the Art. 6(1)(f) legitimate-interest category contested.
+  ObjectionScope objection_scope = 2;
+  // statement explains the user's particular-situation grounds (sealed via per-user user_pii_dek).
+  string statement = 3;
+  // request_interim_restriction activates interim Art. 18(1)(d) processing restriction pending review when true.
+  bool request_interim_restriction = 4;
+}
+
+// SubmitProcessingObjectionResponse returns the tracked OBJECTION DSR with 30-day statutory deadline.
+message SubmitProcessingObjectionResponse {
+  // request is the persisted OBJECTION GdprRequest record.
+  GdprRequest request = 1;
+  // account_status is the resulting AccountStatus (ACCOUNT_STATUS_RESTRICTED if interim restriction applied).
+  princesspink.common.v1.AccountStatus account_status = 2;
+  // service_version identifies the user-admin build that recorded the objection.
+  string service_version = 3;
+}
+
+// RequestRectificationReviewRequest opens a contested GDPR Art. 16 governance-record rectification review.
+message RequestRectificationReviewRequest {
+  // actor identifies the authenticated user contesting inaccurate non-self-service governance metadata.
+  princesspink.common.v1.ActorContext actor = 1;
+  // contested_field identifies the bounded non-PII record category contested (for example, "user_bans" or "role_history").
+  string contested_field = 2;
+  // statement describes the requested correction (sealed via per-user user_pii_dek).
+  string statement = 3;
+  // request_interim_restriction activates interim Art. 18(1)(a) processing restriction while accuracy is verified when true.
+  bool request_interim_restriction = 4;
+}
+
+// RequestRectificationReviewResponse returns the tracked RECTIFICATION DSR.
+message RequestRectificationReviewResponse {
+  // request is the persisted RECTIFICATION GdprRequest record.
+  GdprRequest request = 1;
+  // account_status is the resulting AccountStatus (ACCOUNT_STATUS_RESTRICTED if interim restriction applied).
+  princesspink.common.v1.AccountStatus account_status = 2;
+  // service_version identifies the user-admin build that opened the rectification review.
+  string service_version = 3;
+}
+
+// ListGdprRequestsRequest queries cursor-paginated DSRs owned by the authenticated caller.
+message ListGdprRequestsRequest {
+  // actor identifies the authenticated user (FULL or PRIVACY_ONLY scope).
+  princesspink.common.v1.ActorContext actor = 1;
+  // request_type_filter optionally restricts results to a single GdprRequestType.
+  GdprRequestType request_type_filter = 2;
+  // status_filter optionally restricts results to a single GdprRequestStatus.
+  GdprRequestStatus status_filter = 3;
+  // page specifies UUIDv7 cursor pagination bounds.
+  princesspink.common.v1.PageRequest page = 4;
+}
+
+// ListGdprRequestsResponse returns paginated DSRs belonging to the caller.
+message ListGdprRequestsResponse {
+  // requests lists matching GdprRequest records ordered newest first.
+  repeated GdprRequest requests = 1;
+  // page_info carries cursor pagination state.
+  princesspink.common.v1.PageInfo page_info = 2;
+  // service_version identifies the user-admin build that served the DSR list.
+  string service_version = 3;
+}
+
+// GetGdprRequestRequest retrieves a single GDPR DSR by ID.
+message GetGdprRequestRequest {
+  // actor identifies the owning authenticated user or MFA-verified SYSTEM_ADMIN.
+  princesspink.common.v1.ActorContext actor = 1;
+  // request_id is the UUIDv7 identifier of the GdprRequest.
+  princesspink.common.v1.Uuid request_id = 2;
+}
+
+// GetGdprRequestResponse returns the requested GDPR DSR and optional export metadata.
+message GetGdprRequestResponse {
+  // request is the persisted GdprRequest record including Art. 19 recipient acknowledgments.
+  GdprRequest request = 1;
+  // export_status is populated when request.request_type is GDPR_REQUEST_TYPE_ACCESS_EXPORT.
+  optional DataExportStatus export_status = 2;
+  // service_version identifies the user-admin build that served the DSR.
+  string service_version = 3;
+}
+
+// AdminListGdprRequestsRequest lists platform GDPR DSRs for MFA-verified SYSTEM_ADMIN oversight.
+message AdminListGdprRequestsRequest {
+  // actor identifies the MFA-verified SYSTEM_ADMIN.
+  princesspink.common.v1.ActorContext actor = 1;
+  // target_user_id optionally filters DSRs to a single user UUIDv7.
+  optional princesspink.common.v1.Uuid target_user_id = 2;
+  // request_type_filter optionally filters by GdprRequestType.
+  GdprRequestType request_type_filter = 3;
+  // status_filter optionally filters by GdprRequestStatus.
+  GdprRequestStatus status_filter = 4;
+  // overdue_only restricts results to open DSRs past their effective Art. 12(3) deadline when true.
+  bool overdue_only = 5;
+  // page specifies UUIDv7 cursor pagination bounds.
+  princesspink.common.v1.PageRequest page = 6;
+}
+
+// AdminListGdprRequestsResponse returns paginated platform GDPR DSRs for operator review.
+message AdminListGdprRequestsResponse {
+  // requests lists matching GdprRequest records with Art. 12(3) deadlines and Art. 19 acks.
+  repeated GdprRequest requests = 1;
+  // page_info carries cursor pagination state.
+  princesspink.common.v1.PageInfo page_info = 2;
+  // service_version identifies the user-admin build that served the admin DSR queue.
+  string service_version = 3;
+}
+
+// AdminExtendGdprDeadlineRequest applies an Art. 12(3) deadline extension (max +60 days, <= 90 days total).
+message AdminExtendGdprDeadlineRequest {
+  // actor identifies the MFA-verified SYSTEM_ADMIN with fresh <= 5 min MFA step-up.
+  princesspink.common.v1.ActorContext actor = 1;
+  // request_id is the UUIDv7 of the open GdprRequest being extended.
+  princesspink.common.v1.Uuid request_id = 2;
+  // extended_due_at is the new UTC statutory deadline (strictly <= requested_at + 90 days).
+  google.protobuf.Timestamp extended_due_at = 3;
+  // rationale is the mandatory non-PII Art. 12(3) extension explanation notified to the data subject.
+  string rationale = 4;
+}
+
+// AdminExtendGdprDeadlineResponse returns the DSR updated with extended_due_at.
+message AdminExtendGdprDeadlineResponse {
+  // request is the updated GdprRequest carrying extended_due_at.
+  GdprRequest request = 1;
+  // service_version identifies the user-admin build that extended the deadline.
+  string service_version = 2;
+}
+
+// AdminResolveGdprRequestRequest resolves an Art. 21 objection, Art. 16 contested review, or Art. 17 legal hold.
+message AdminResolveGdprRequestRequest {
+  // actor identifies the MFA-verified SYSTEM_ADMIN with fresh <= 5 min MFA step-up.
+  princesspink.common.v1.ActorContext actor = 1;
+  // request_id is the UUIDv7 of the open GdprRequest being resolved.
+  princesspink.common.v1.Uuid request_id = 2;
+  // resolution_status selects COMPLETED, REJECTED, or PARTIALLY_RETAINED_LEGAL_HOLD.
+  GdprRequestStatus resolution_status = 3;
+  // legal_hold_basis specifies the Art. 17(3) statutory ground when rejecting erasure or applying a bounded hold.
+  LegalHoldBasis legal_hold_basis = 4;
+  // retention_expires_at sets the bounded UTC expiry for Art. 17(3)(e) user_bans retention when applicable.
+  optional google.protobuf.Timestamp retention_expires_at = 5;
+  // rationale is the mandatory non-PII statutory resolution rationale recorded in audit logs.
+  string rationale = 6;
+}
+
+// AdminResolveGdprRequestResponse returns the resolved GDPR DSR.
+message AdminResolveGdprRequestResponse {
+  // request is the updated terminal GdprRequest record.
+  GdprRequest request = 1;
+  // service_version identifies the user-admin build that resolved the DSR.
+  string service_version = 2;
+}
+
+// AdminFulfillBannedUserDsrRequest executes a verified offline Art. 15-21 DSR for a BANNED account.
+message AdminFulfillBannedUserDsrRequest {
+  // actor identifies the MFA-verified SYSTEM_ADMIN with fresh <= 5 min MFA step-up.
+  princesspink.common.v1.ActorContext actor = 1;
+  // target_user_id is the UUIDv7 of the BANNED account whose offline DSR is being fulfilled.
+  princesspink.common.v1.Uuid target_user_id = 2;
+  // request_type selects the statutory right exercised (ACCESS_EXPORT, RECTIFICATION, ERASURE, RESTRICTION, or OBJECTION).
+  GdprRequestType request_type = 3;
+  // verification_reference is a non-PII controller ticket reference proving offline identity verification.
+  string verification_reference = 4;
+  // legal_hold_basis optionally records ART_17_3_E_ABUSE_PREVENTION for bounded anti-evasion retention on BANNED-user erasure.
+  LegalHoldBasis legal_hold_basis = 5;
+  // retention_expires_at optionally specifies the bounded UTC expiry on user_admin.user_bans (defaults to 365 days when held).
+  optional google.protobuf.Timestamp retention_expires_at = 6;
+  // rationale is the mandatory non-PII audit rationale recorded in user_admin.audit_logs.
+  string rationale = 7;
+}
+
+// AdminFulfillBannedUserDsrResponse returns the recorded DSR, account status, and optional export status.
+message AdminFulfillBannedUserDsrResponse {
+  // request is the persisted GdprRequest created and fulfilled for the BANNED account.
+  GdprRequest request = 1;
+  // account_status is the resulting AccountStatus (for example, ACCOUNT_STATUS_DELETED after erasure).
+  princesspink.common.v1.AccountStatus account_status = 2;
+  // export_status is populated when request_type is GDPR_REQUEST_TYPE_ACCESS_EXPORT.
+  optional DataExportStatus export_status = 3;
+  // service_version identifies the user-admin build that fulfilled the offline DSR.
+  string service_version = 4;
+}

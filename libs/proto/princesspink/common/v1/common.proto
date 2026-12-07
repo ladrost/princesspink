@@ -3,7 +3,7 @@
 // Package princesspink.common.v1 defines shared domain primitives, enumerations,
 // pagination cursors, structured error details, actor context metadata, and the
 // canonical NATS JetStream event envelope reused across all PrincessPink
-// microservices (ADR-0005, ADR-0007, ADR-0010, ADR-0018).
+// microservices (ADR-0005, ADR-0007, ADR-0010, ADR-0018, ADR-0025).
 syntax = "proto3";
 
 package princesspink.common.v1;
@@ -45,6 +45,12 @@ enum AccountStatus {
   ACCOUNT_STATUS_BANNED = 5;
   // ACCOUNT_STATUS_DELETED indicates a closed or anonymized account.
   ACCOUNT_STATUS_DELETED = 6;
+  // ACCOUNT_STATUS_RESTRICTED indicates an account under GDPR Art. 18 processing restriction
+  // confined strictly to SESSION_SCOPE_PRIVACY_ONLY self-service operations (ADR-0025).
+  ACCOUNT_STATUS_RESTRICTED = 7;
+  // ACCOUNT_STATUS_ERASURE_PENDING indicates an account scheduled for irreversible GDPR Art. 17
+  // erasure inside its grace period, confined strictly to SESSION_SCOPE_PRIVACY_ONLY (ADR-0025).
+  ACCOUNT_STATUS_ERASURE_PENDING = 8;
 }
 
 // EcoModeProfile enumerates the operational Eco Modus scaling profiles (ADR-0018).
