@@ -119,7 +119,7 @@ flowchart TB
     end
 
     subgraph AuthNS["snet-user-admin (NS: user-admin · Tier 0)"]
-        UA["[Container: user-admin]<br/>Argon2id Auth, MFA, Ed25519 JWKS, 4-Role RBAC,<br/>Peer GM Promo, Bans, Groups, Setup Seal & Eco Policy"]
+        UA["[Container: user-admin]<br/>Argon2id Auth, MFA, ML-DSA-65 JWKS, 4-Role RBAC,<br/>EU GDPR Rights & Crypto-Shred, GM Promo, Bans, Groups & Setup Seal"]
     end
 
     subgraph ChatNS["snet-chat (NS: chat · Tier 3)"]
@@ -399,37 +399,38 @@ flowchart TB
     EcoGate -->|"Tier READY"| Proxy --> Upstreams
 ```
 
-### 4.3 Component Diagram: `user-admin` (Identity, 4-Role Governance, Groups & Sealed Setup)
+### 4.3 Component Diagram: `user-admin` (Identity, EU GDPR Rights, 4-Role Governance, Groups & Sealed Setup)
 
-`user-admin` (`snet-user-admin`, Tier 0, Phase 1) is the first stateful microservice implemented in PrincessPink ([`ADR-0010`](ADR-0010-user-admin-auth-rbac-and-group-management.md), [`ADR-0017`](ADR-0017-system-setup-and-bootstrap-process.md)):
+`user-admin` (`snet-user-admin`, Tier 0, Phase 1) is the first stateful microservice implemented in PrincessPink ([`ADR-0010`](ADR-0010-user-admin-auth-rbac-and-group-management.md), [`ADR-0017`](ADR-0017-system-setup-and-bootstrap-process.md), [`ADR-0024`](ADR-0024-quantum-safe-cryptography-encryption-at-rest-and-column-field-encryption.md), [`ADR-0025`](ADR-0025-eu-gdpr-compliance-and-user-data-subject-rights.md)):
 
 ```mermaid
 flowchart TB
-    GRPC["Inbound mTLS gRPC (libs/proto/useradmin/v1)<br/>+ CLI Subcommands (migrate | bootstrap | admin-recover-mfa)"]
+    GRPC["Inbound PQ mTLS gRPC (libs/proto/useradmin/v1)<br/>+ CLI Subcommands (migrate | bootstrap | admin-recover-mfa | gdpr-sweep)"]
 
-    subgraph UA["[Container: user-admin] (Go 1.27+ · snet-user-admin · Tier 0)"]
-        AuthSvc["[Component: AuthServiceHandler]<br/>Register (PLAYER|SCIENTIST enum only),<br/>Login, VerifyMFA, RefreshSession, Logout,<br/>PasswordReset, GetJWKS & Two-State Presence"]
-        Crypto["[Component: CredentialAndMfaEngine]<br/>Bounded-Semaphore Argon2id+AEAD + Dummy Hash,<br/>ML-DSA-65 (+ Ed25519) JWT Signer (kid rotation),<br/>libs/crypto ppenc1 AEAD & HMAC-SHA-384 Blind Index"]
+    subgraph UA["[Container: user-admin] (Go 1.27.4+ · snet-user-admin · Tier 0)"]
+        AuthSvc["[Component: AuthServiceHandler]<br/>Register (PLAYER|SCIENTIST + Art. 7/8 Consents),<br/>Login (incl. PRIVACY_ONLY), VerifyMFA, RefreshSession,<br/>Logout, PasswordReset, GetJWKS & Two-State Presence"]
+        Crypto["[Component: CredentialAndMfaEngine]<br/>Bounded-Semaphore Argon2id+AEAD + Dummy Hash,<br/>Per-User user_erasure_keys (ML-KEM-1024 Crypto-Shred),<br/>ML-DSA-65 (+ Ed25519) JWT Signer & HMAC-SHA-384 Blind Index"]
+        GdprSvc["[Component: GdprService & RetentionSweeper]<br/>Art. 7 Consent Ledger, Art. 15/20 Portable JSON Export,<br/>Art. 16 Email Rectification, Art. 17 Erasure & Crypto-Shred,<br/>Art. 18 Restriction, Art. 19 Acks, Art. 21 Objections & gdpr-sweep"]
         GovSvc["[Component: RoleGovernanceService]<br/>Sealed BootstrapSystemAdmin (SERIALIZABLE),<br/>Peer GM Promotion, Zero-GM Initial Nomination,<br/>RevokeGameMasterRole & BanUser/UnbanUser"]
         GrpSvc["[Component: GroupService]<br/>Lobby/Active/PAUSED_NO_GM/Archived Lifecycle,<br/>1-PC-Per-Player Enforcement, NPC Activation<br/>& TransferGroupCharacterSeat"]
-        AuthzSvc["[Component: AuthorizationService]<br/>Synchronous 4-Role RBAC, Hard SYSTEM_ADMIN<br/>Exclusivity, Fresh MFA Step-Up & Strict 2-Char<br/>Scalar AuthorizeSimulationStart"]
+        AuthzSvc["[Component: AuthorizationService]<br/>Synchronous 4-Role RBAC, Hard SYSTEM_ADMIN Exclusivity,<br/>PRIVACY_ONLY & GDPR_* Scoping, Fresh MFA Step-Up<br/>& Strict 2-Char Scalar AuthorizeSimulationStart"]
         EcoPol["[Component: EcoPolicyService]<br/>MFA-Audited eco_mode_policies &<br/>Active Role-Session Reconciliation"]
-        Audit["[Component: AuditAndOutboxStore]<br/>pgx/v5 Repository (user_admin.*),<br/>PG 19 RETURNING OLD, NEW -> encrypted audit_logs,<br/>Transactional outbox_events -> OutboxRelay"]
+        Audit["[Component: ZeroPiiAuditAndOutboxStore]<br/>pgx/v5 Repository (user_admin.* 23 tables),<br/>PG 19 RETURNING OLD, NEW -> zero-PII encrypted audit_logs,<br/>Transactional outbox_events -> OutboxRelay"]
     end
 
-    PG[("[PostgreSQL 19+: user_admin.* · CMK + AEAD]")]
-    CR["[Container: character-registry]<br/>(CharacterOwnershipVerifier mTLS)"]
+    PG[("[PostgreSQL 19+: user_admin.* · CMK + AEAD + Per-User DEKs]")]
+    CR["[Container: character-registry]<br/>(CharacterOwnershipVerifier & ExportCollector mTLS)"]
     NATS[("[NATS JetStream: USERS_GOVERNANCE]")]
     SMTP["[External: Transactional SMTP]"]
 
-    GRPC --> AuthSvc & GovSvc & GrpSvc & AuthzSvc & EcoPol
-    AuthSvc --> Crypto & Audit
-    AuthSvc -->|"Verify / Reset Mail"| SMTP
+    GRPC --> AuthSvc & GdprSvc & GovSvc & GrpSvc & AuthzSvc & EcoPol
+    AuthSvc & GdprSvc --> Crypto & Audit
+    AuthSvc & GdprSvc -->|"Verify / Email Change / Reset Mail"| SMTP
     GovSvc --> Crypto & Audit
-    GrpSvc -->|"Era-Liveness & Ownership Checks"| CR
+    GrpSvc & GdprSvc -->|"Ownership / Federated Export"| CR
     GrpSvc & AuthzSvc & EcoPol --> Audit
     Audit -->|"TLS 1.3 verify-full"| PG
-    Audit -->|"Outbox Relay (TLS 1.3)"| NATS
+    Audit -->|"Outbox Relay (PQ TLS 1.3)"| NATS
 ```
 
 ### 4.4 Component Diagram: `character-registry` & `sheet-aggregator` (Temporal Ledger, Lineage ACL & Attribute Fan-Out)
