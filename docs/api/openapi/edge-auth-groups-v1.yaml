@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: BSD-3-Clause
 # PrincessPink — Phase 1-2 Edge OpenAPI 3.1.0 Specification
 # Covers the strict 6-page public allow-list (ADR-0013), authentication & MFA
-# onboarding (ADR-0010, ADR-0017), Eco Modus authenticated wake readiness
-# (ADR-0018), peer GM promotion & SYSTEM_ADMIN user governance (#81), and
-# Group lifecycle endpoints.
+# onboarding (ADR-0010, ADR-0017), European GDPR self-service & admin DSR
+# endpoints (ADR-0025), Eco Modus authenticated wake readiness (ADR-0018),
+# peer GM promotion & SYSTEM_ADMIN user governance (#81), and Group lifecycle
+# endpoints.
 #
 # All responses outside the 6 public webpages sit behind frontend-gateway's
 # default-deny login wall and emit Cache-Control: private, no-store.
@@ -76,8 +77,16 @@ tags:
       session revocation (`user-admin.AuthService`).
   - name: Users
     description: >-
-      Authenticated self-service user profile and MFA enrollment endpoints
-      (`user-admin.UserService`).
+      Authenticated self-service user profile, Art. 16 verified email
+      rectification, and MFA enrollment endpoints (`user-admin.UserService`).
+  - name: GdprPrivacy
+    description: >-
+      Authenticated EU GDPR Data-Subject Rights endpoints (ADR-0025) sitting
+      strictly behind the login wall (preserving the 6-page public allow-list):
+      Art. 7 consent management, Art. 15/20 portable JSON exports, Art. 17
+      crypto-shredding account erasure, Art. 18 processing restriction
+      (`PRIVACY_ONLY` session scope), Art. 21 objections, and MFA-verified
+      `SYSTEM_ADMIN` / DPO DSR oversight (`user-admin.GdprService`).
   - name: EcoModus
     description: >-
       Authenticated Eco Modus wake-on-demand readiness polling (`/eco/status`,
@@ -692,6 +701,380 @@ paths:
         '401':
           $ref: '#/components/responses/Unauthorized'
 
+  /api/v1/users/me/email/change-request:
+    post:
+      tags: [Users, GdprPrivacy]
+      operationId: requestEmailChange
+      summary: Initiate GDPR Art. 16 verified email address rectification
+      description: >-
+        Requires current password (and MFA if enabled), stores a 256-bit
+        single-use token (`SHA-384` hashed) in `user_admin.email_change_tokens`
+        with `new_email_enc` sealed via the user's per-user PII DEK (24h TTL),
+        and dispatches verification to the new email address plus a security
+        alert to the existing address (ADR-0025). Permitted in `FULL` and
+        `PRIVACY_ONLY` session scopes.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RequestEmailChangeBody'
+      responses:
+        '202':
+          description: Verification email dispatched to the requested new address.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/PrivateNoStore'
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AcceptedResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
+  /api/v1/users/me/email/change-confirm:
+    post:
+      tags: [Users, GdprPrivacy]
+      operationId: confirmEmailChange
+      summary: Confirm GDPR Art. 16 email rectification with single-use token
+      description: >-
+        Consumes the single-use `email_change_tokens` token, atomically swaps
+        `users.email_enc` and `users.email_bidx` with zero-PII `RETURNING OLD, NEW`
+        audit capture, and emits `user.profile.rectified` (ADR-0025).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ConfirmEmailChangeBody'
+      responses:
+        '200':
+          description: Email address rectified and verified.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/PrivateNoStore'
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserProfile'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /api/v1/users/me/privacy/consents:
+    get:
+      tags: [GdprPrivacy]
+      operationId: listUserConsents
+      summary: List caller's GDPR Art. 7 consent records and Privacy Policy acknowledgments
+      description: >-
+        Returns current effective states and immutable append-only history from
+        `user_admin.user_consents` (ADR-0025). Accessible in `FULL` and
+        `PRIVACY_ONLY` session scopes.
+      responses:
+        '200':
+          description: Current and historical user consent records.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/PrivateNoStore'
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConsentListResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    put:
+      tags: [GdprPrivacy]
+      operationId: updateUserConsent
+      summary: Grant or withdraw an optional GDPR Art. 6(1)(a) consent (Art. 7(3))
+      description: >-
+        Appends a new immutable row in `user_admin.user_consents` for an
+        optional purpose (`OPTIONAL_COMMUNITY_DISPLAY` or
+        `OPTIONAL_PRODUCT_COMMUNICATIONS`) and publishes `user.consent.updated`.
+        Withdrawal is single-click and never degrades core account access.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateConsentBody'
+      responses:
+        '200':
+          description: Consent state updated and recorded immutably.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/PrivateNoStore'
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConsentRecord'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /api/v1/users/me/privacy/exports:
+    post:
+      tags: [GdprPrivacy]
+      operationId: requestDataExport
+      summary: Request a GDPR Art. 15 / Art. 20 machine-readable personal data export
+      description: >-
+        Requires fresh password or MFA confirmation. Assembles a structured
+        UTF-8 JSON export (`princesspink.gdpr.export.v1`) containing all
+        personal data plus the mandatory Art. 15(1)(a)-(h) processing manifest,
+        excluding password hashes, MFA secrets, raw token hashes, and third-party
+        PII (Art. 15(4)/20(4)), sealed in `gdpr_export_artifacts` with a strict
+        72-hour TTL (ADR-0025).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GdprReauthBody'
+      responses:
+        '202':
+          description: Personal data export request created.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/PrivateNoStore'
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GdprRequestRecord'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
+  /api/v1/users/me/privacy/exports/{request_id}/download:
+    get:
+      tags: [GdprPrivacy]
+      operationId: downloadDataExport
+      summary: Download a ready GDPR Art. 15 / Art. 20 JSON data-portability export
+      description: >-
+        Streams the decrypted UTF-8 `princesspink.gdpr.export.v1` JSON document
+        strictly to the owning authenticated user before its 72-hour expiration
+        window (`Cache-Control: private, no-store`, `Content-Disposition: attachment`).
+      parameters:
+        - $ref: '#/components/parameters/RequestIdPath'
+      responses:
+        '200':
+          description: Machine-readable UTF-8 JSON export archive.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/PrivateNoStore'
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/v1/users/me/privacy/erasure:
+    post:
+      tags: [GdprPrivacy]
+      operationId: requestAccountErasure
+      summary: Request GDPR Art. 17 irreversible account erasure ("Right to be Forgotten")
+      description: >-
+        Requires current password (and MFA if enabled). Immediately transitions
+        the account to `ERASURE_PENDING`, revokes active `FULL` sessions, pauses
+        managed GM Groups to `PAUSED_NO_GM`, schedules irreversible per-user
+        `user_erasure_keys` crypto-shredding and live PII erasure after the
+        configured grace period (`GDPR_ERASURE_GRACE_PERIOD`, default 7 days),
+        and emits `user.gdpr.erasure.requested`. Rejects self-erasure by the
+        sole active `SYSTEM_ADMIN` (`412 Precondition Failed`, Art. 17(3)(b)).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RequestErasureBody'
+      responses:
+        '202':
+          description: Erasure scheduled; account placed in ERASURE_PENDING grace period.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/PrivateNoStore'
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GdprRequestRecord'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '412':
+          $ref: '#/components/responses/PreconditionFailed'
+
+  /api/v1/users/me/privacy/erasure/cancel:
+    post:
+      tags: [GdprPrivacy]
+      operationId: cancelAccountErasure
+      summary: Cancel a scheduled GDPR Art. 17 erasure before the grace period expires
+      description: >-
+        Cancels an open `GRACE_PERIOD` erasure request strictly prior to
+        `execute_after`, restoring `ACTIVE` status and emitting
+        `user.gdpr.erasure.cancelled`. Accessible under `PRIVACY_ONLY` scope.
+      responses:
+        '200':
+          description: Scheduled erasure cancelled and account restored.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/PrivateNoStore'
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GdprRequestRecord'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/v1/users/me/privacy/restriction:
+    post:
+      tags: [GdprPrivacy]
+      operationId: restrictProcessing
+      summary: Activate GDPR Art. 18 restriction of processing
+      description: >-
+        Transitions the account to `RESTRICTED` with a statutory Art. 18(1)
+        ground, revokes active `FULL` sessions, pauses managed GM Groups to
+        `PAUSED_NO_GM`, restricts future sessions to `PRIVACY_ONLY`, and emits
+        `user.gdpr.processing_restricted` (ADR-0025).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RestrictProcessingBody'
+      responses:
+        '200':
+          description: Processing restricted; PRIVACY_ONLY scope active.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/PrivateNoStore'
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GdprRequestRecord'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    delete:
+      tags: [GdprPrivacy]
+      operationId: liftProcessingRestriction
+      summary: Lift caller's own GDPR Art. 18 processing restriction
+      description: >-
+        Restores `ACTIVE` status and emits `user.gdpr.processing_restriction_lifted`.
+        Accessible under `PRIVACY_ONLY` session scope.
+      responses:
+        '200':
+          description: Processing restriction lifted.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/PrivateNoStore'
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserProfile'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /api/v1/users/me/privacy/objections:
+    post:
+      tags: [GdprPrivacy]
+      operationId: submitProcessingObjection
+      summary: Submit a GDPR Art. 21 objection to Art. 6(1)(f) legitimate-interest processing
+      description: >-
+        Records a tracked `OBJECTION` DSR (`due_at = +30 days`), optionally
+        activating interim Art. 18(1)(d) processing restriction pending review
+        by an MFA-verified `SYSTEM_ADMIN` / DPO, and emits
+        `user.gdpr.objection.submitted` (ADR-0025).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SubmitObjectionBody'
+      responses:
+        '201':
+          description: GDPR Art. 21 objection recorded with 30-day statutory SLA.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/PrivateNoStore'
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GdprRequestRecord'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /api/v1/users/me/privacy/requests:
+    get:
+      tags: [GdprPrivacy]
+      operationId: listMyGdprRequests
+      summary: List caller's GDPR Data-Subject Requests and Art. 12(3) statutory deadlines
+      description: >-
+        Returns cursor-paginated GDPR DSR records (`ACCESS_EXPORT`,
+        `RECTIFICATION`, `ERASURE`, `RESTRICTION`, `OBJECTION`) belonging to
+        the authenticated caller. Accessible in `FULL` and `PRIVACY_ONLY` scopes.
+      parameters:
+        - $ref: '#/components/parameters/PageCursorQuery'
+        - $ref: '#/components/parameters/PageLimitQuery'
+      responses:
+        '200':
+          description: Paginated GDPR request history for the authenticated caller.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/PrivateNoStore'
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GdprRequestListResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
   /eco/status:
     get:
       tags: [EcoModus]
@@ -1021,6 +1404,75 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/UserProfile'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/v1/admin/users/gdpr/requests:
+    get:
+      tags: [GdprPrivacy, RoleGovernance]
+      operationId: adminListGdprRequests
+      summary: List GDPR DSR queue & Art. 12(3) deadlines (MFA SYSTEM_ADMIN only)
+      description: >-
+        Returns cursor-paginated Data-Subject Requests (non-PII UUIDv7 metadata,
+        type, status, statutory `due_at`, and Art. 19 downstream recipient
+        acknowledgments) for MFA-verified `SYSTEM_ADMIN` / DPO oversight (ADR-0025).
+      parameters:
+        - $ref: '#/components/parameters/PageCursorQuery'
+        - $ref: '#/components/parameters/PageLimitQuery'
+      responses:
+        '200':
+          description: Paginated platform GDPR DSR queue.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/PrivateNoStore'
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GdprRequestListResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /api/v1/admin/users/gdpr/requests/{request_id}/resolve:
+    post:
+      tags: [GdprPrivacy, RoleGovernance]
+      operationId: adminResolveGdprRequest
+      summary: Resolve an Art. 21 objection, Art. 16 contested review, or Art. 12(3) extension (Fresh MFA SYSTEM_ADMIN)
+      description: >-
+        Requires MFA-verified `SYSTEM_ADMIN` with fresh `<= 5 min` MFA step-up
+        to uphold/reject an Art. 21 objection, complete an offline `BANNED`-user
+        DSR (including bounded Art. 17(3)(e) legal hold), or record an Art. 12(3)
+        deadline extension (capped at +60 days). Audited without raw PII and
+        emits `user.gdpr.request.resolved` (ADR-0025).
+      parameters:
+        - $ref: '#/components/parameters/RequestIdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminResolveGdprBody'
+      responses:
+        '200':
+          description: GDPR DSR updated and audited.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/PrivateNoStore'
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GdprRequestRecord'
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -1592,13 +2044,17 @@ components:
 
     AccountStatus:
       type: string
-      enum: [ACTIVE, PENDING_VERIFICATION, SUSPENDED, LOCKED, BANNED, DELETED]
-      description: Account lifecycle status in `user_admin.users`.
+      enum: [ACTIVE, PENDING_VERIFICATION, SUSPENDED, LOCKED, BANNED, RESTRICTED, ERASURE_PENDING, DELETED]
+      description: Account lifecycle status in `user_admin.users` (incl. GDPR Art. 18 `RESTRICTED` & Art. 17 `ERASURE_PENDING`, ADR-0025).
 
     SessionScope:
       type: string
-      enum: [FULL, BOOTSTRAP_ONBOARDING_ONLY]
-      description: Session capability scope (onboarding restricts new cloud SYSTEM_ADMINs to password rotation and MFA enrollment).
+      enum: [FULL, BOOTSTRAP_ONBOARDING_ONLY, PRIVACY_ONLY]
+      description: >-
+        Session capability scope (`BOOTSTRAP_ONBOARDING_ONLY` restricts new cloud
+        `SYSTEM_ADMIN`s to password rotation and MFA enrollment; `PRIVACY_ONLY`
+        confines `RESTRICTED` and `ERASURE_PENDING` users strictly to
+        `/account/privacy*` GDPR self-service per ADR-0025).
 
     EcoTier:
       type: string
@@ -1711,7 +2167,7 @@ components:
 
     RegisterRequest:
       type: object
-      required: [email, password, display_name, registration_role]
+      required: [email, password, display_name, registration_role, privacy_policy_version, privacy_policy_content_sha384, age_threshold_attested]
       properties:
         email:
           type: string
@@ -1730,6 +2186,25 @@ components:
           example: Chronicler Clara
         registration_role:
           $ref: '#/components/schemas/RegistrationRole'
+        privacy_policy_version:
+          type: string
+          description: Published `/privacy` revision identifier acknowledged at SignUp (GDPR Art. 13/14).
+          example: 'v1.0.0'
+        privacy_policy_content_sha384:
+          type: string
+          description: Hex-encoded SHA-384 digest of the acknowledged `/privacy` page revision.
+          example: '38b060a751ac96384cd9327eb1b1e36a21fdb71114be07434c0cc7bf63f6e1da274edebfe76f65fbd51ad2f14898b95b'
+        age_threshold_attested:
+          type: boolean
+          description: >-
+            GDPR Art. 8 boolean confirmation that the user meets `MIN_USER_AGE_YEARS`
+            (default 16; operator-configurable to 18). Exact real-world birthdates
+            are never collected (Art. 5(1)(c) data minimization).
+        optional_consents:
+          type: array
+          description: Unbundled optional Art. 6(1)(a) consents (default empty / all `false` per Art. 25(2)).
+          items:
+            $ref: '#/components/schemas/OptionalConsentSelection'
 
     RegisterResponse:
       type: object
@@ -2217,3 +2692,211 @@ components:
         joined_at:
           type: string
           format: date-time
+
+    ConsentPurpose:
+      type: string
+      enum:
+        - PRIVACY_NOTICE_ACKNOWLEDGED
+        - AGE_THRESHOLD_ATTESTED
+        - OPTIONAL_COMMUNITY_DISPLAY
+        - OPTIONAL_PRODUCT_COMMUNICATIONS
+      description: Closed set of GDPR consent and transparency notice purposes (`user_admin.user_consents`, ADR-0025).
+
+    OptionalConsentSelection:
+      type: object
+      required: [purpose, granted]
+      properties:
+        purpose:
+          type: string
+          enum: [OPTIONAL_COMMUNITY_DISPLAY, OPTIONAL_PRODUCT_COMMUNICATIONS]
+        granted:
+          type: boolean
+
+    ConsentRecord:
+      type: object
+      required: [consent_id, purpose, granted, policy_version, policy_content_sha384, source, recorded_at]
+      properties:
+        consent_id:
+          $ref: '#/components/schemas/UUIDv7'
+        purpose:
+          $ref: '#/components/schemas/ConsentPurpose'
+        granted:
+          type: boolean
+        policy_version:
+          type: string
+        policy_content_sha384:
+          type: string
+        source:
+          type: string
+          enum: [SIGN_UP, ACCOUNT_PRIVACY_UI, API, ADMIN_RECORDED]
+        recorded_at:
+          type: string
+          format: date-time
+
+    ConsentListResponse:
+      type: object
+      required: [effective_consents, history, service_version]
+      properties:
+        effective_consents:
+          type: array
+          items:
+            $ref: '#/components/schemas/ConsentRecord'
+        history:
+          type: array
+          items:
+            $ref: '#/components/schemas/ConsentRecord'
+        service_version:
+          type: string
+          example: '0.1.0'
+
+    UpdateConsentBody:
+      type: object
+      required: [purpose, granted]
+      properties:
+        purpose:
+          type: string
+          enum: [OPTIONAL_COMMUNITY_DISPLAY, OPTIONAL_PRODUCT_COMMUNICATIONS]
+        granted:
+          type: boolean
+
+    RequestEmailChangeBody:
+      type: object
+      required: [new_email, current_password]
+      properties:
+        new_email:
+          type: string
+          format: email
+        current_password:
+          type: string
+          format: password
+        totp_code:
+          type: string
+          pattern: '^[0-9]{6}$'
+
+    ConfirmEmailChangeBody:
+      type: object
+      required: [change_token]
+      properties:
+        change_token:
+          type: string
+          minLength: 32
+
+    GdprReauthBody:
+      type: object
+      required: [current_password]
+      properties:
+        current_password:
+          type: string
+          format: password
+        totp_code:
+          type: string
+          pattern: '^[0-9]{6}$'
+
+    RequestErasureBody:
+      type: object
+      required: [current_password, confirm_irreversible]
+      properties:
+        current_password:
+          type: string
+          format: password
+        totp_code:
+          type: string
+          pattern: '^[0-9]{6}$'
+        confirm_irreversible:
+          type: boolean
+          description: Explicit confirmation acknowledging irreversible PII crypto-shredding and detachment of remaining characters to unowned NPCs.
+
+    RestrictProcessingBody:
+      type: object
+      required: [ground]
+      properties:
+        ground:
+          type: string
+          enum: [ACCURACY_CONTESTED, UNLAWFUL_PROCESSING_OPPOSED_ERASURE, LEGAL_CLAIMS_RETENTION, PENDING_OBJECTION_VERIFICATION]
+        statement:
+          type: string
+          maxLength: 1000
+
+    SubmitObjectionBody:
+      type: object
+      required: [objection_scope, statement]
+      properties:
+        objection_scope:
+          type: string
+          enum: [SESSION_SECURITY_METADATA, COMMUNITY_ALMANAC_ATTRIBUTION, GOVERNANCE_AUDIT_INTEREST]
+        statement:
+          type: string
+          minLength: 10
+          maxLength: 2000
+        request_interim_restriction:
+          type: boolean
+          default: true
+
+    AdminResolveGdprBody:
+      type: object
+      required: [decision, rationale]
+      properties:
+        decision:
+          type: string
+          enum: [COMPLETED, REJECTED, PARTIALLY_RETAINED_LEGAL_HOLD, EXTEND_DEADLINE]
+        legal_hold_basis:
+          type: string
+          enum: [ART_17_3_B_LEGAL_OBLIGATION, ART_17_3_E_ABUSE_PREVENTION, ART_17_3_E_LEGAL_CLAIMS]
+        extended_due_at:
+          type: string
+          format: date-time
+        rationale:
+          type: string
+          minLength: 10
+          maxLength: 1000
+
+    GdprRequestRecord:
+      type: object
+      required: [request_id, user_id, request_type, status, requested_at, due_at, service_version]
+      properties:
+        request_id:
+          $ref: '#/components/schemas/UUIDv7'
+        user_id:
+          $ref: '#/components/schemas/UUIDv7'
+        request_type:
+          type: string
+          enum: [ACCESS_EXPORT, RECTIFICATION, ERASURE, RESTRICTION, OBJECTION]
+        status:
+          type: string
+          enum: [PENDING, IN_PROGRESS, GRACE_PERIOD, COMPLETED, REJECTED, CANCELLED, PARTIALLY_RETAINED_LEGAL_HOLD]
+        grounds_code:
+          type: ['string', 'null']
+        legal_hold_basis:
+          type: ['string', 'null']
+        requested_at:
+          type: string
+          format: date-time
+        due_at:
+          type: string
+          format: date-time
+        extended_due_at:
+          type: ['string', 'null']
+          format: date-time
+        execute_after:
+          type: ['string', 'null']
+          format: date-time
+        completed_at:
+          type: ['string', 'null']
+          format: date-time
+        service_version:
+          type: string
+          example: '0.1.0'
+
+    GdprRequestListResponse:
+      type: object
+      required: [items, page_info, service_version]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/GdprRequestRecord'
+        page_info:
+          $ref: '#/components/schemas/PageInfo'
+        service_version:
+          type: string
+          example: '0.1.0'
