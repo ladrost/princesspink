@@ -16,14 +16,27 @@ import (
 	"time"
 
 	sharedcfg "github.com/ladrost/princesspink/libs/config"
+	"github.com/ladrost/princesspink/libs/crypto"
 	svccfg "github.com/ladrost/princesspink/services/user-admin/internal/config"
 )
 
-const (
-	testHexKEK = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef" +
-		"fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210"
-	testJWTKey = "-----BEGIN PRIVATE KEY-----\nMC4CAQAwBQYDK2VwBCIEINTuctv5E1hK1bbY8fdp+K06/nwoy/2HH techniques\n-----END PRIVATE KEY-----"
-)
+const testHexKEK = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef" +
+	"fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210"
+
+// generateTestJWTKeyPEM mints an ephemeral FIPS 204 ML-DSA-65 private key PEM
+// at test runtime so no hardcoded private key material is committed in source.
+func generateTestJWTKeyPEM(t *testing.T) string {
+	t.Helper()
+	signer, err := crypto.GenerateMLDSASigner(crypto.SigAlgMLDSA65, "test-jwt-kid")
+	if err != nil {
+		t.Fatalf("GenerateMLDSASigner() unexpected error: %v", err)
+	}
+	pemBytes, err := signer.MarshalPEM()
+	if err != nil {
+		t.Fatalf("MLDSASigner.MarshalPEM() unexpected error: %v", err)
+	}
+	return strings.TrimSpace(string(pemBytes))
+}
 
 func writeTempSecret(t *testing.T, dir, name, content string) string {
 	t.Helper()
@@ -61,7 +74,8 @@ func TestLoadLocalDefaultsAndGDPRSettings(t *testing.T) {
 
 	dir := t.TempDir()
 	kekPath := writeTempSecret(t, dir, "kek-user-admin", testHexKEK+"\n")
-	jwtPath := writeTempSecret(t, dir, "jwt-mldsa-key", testJWTKey+"\n")
+	jwtKey := generateTestJWTKeyPEM(t)
+	jwtPath := writeTempSecret(t, dir, "jwt-mldsa-key", jwtKey+"\n")
 
 	env := baseLocalEnv(kekPath)
 	env["JWT_SIGNING_KEY_FILE"] = jwtPath
@@ -81,7 +95,7 @@ func TestLoadLocalDefaultsAndGDPRSettings(t *testing.T) {
 	if cfg.Encryption.KEKFile != kekPath || cfg.Encryption.KEK.Expose() != testHexKEK {
 		t.Fatalf("USER_ADMIN_KEK_FILE mismatch: path=%q empty=%v", cfg.Encryption.KEKFile, cfg.Encryption.KEK.IsEmpty())
 	}
-	if cfg.JWT.SigningKeyFile != jwtPath || cfg.JWT.SigningKey.Expose() != testJWTKey {
+	if cfg.JWT.SigningKeyFile != jwtPath || cfg.JWT.SigningKey.Expose() != jwtKey {
 		t.Fatalf("JWT_SIGNING_KEY_FILE mismatch: path=%q empty=%v", cfg.JWT.SigningKeyFile, cfg.JWT.SigningKey.IsEmpty())
 	}
 	if cfg.Argon2.MemoryKiB != svccfg.MinArgon2MemoryKiB || cfg.Argon2.Time != svccfg.MinArgon2Time || cfg.Argon2.Parallelism != svccfg.MinArgon2Parallelism {
@@ -106,8 +120,12 @@ func TestLoadLocalDefaultsAndGDPRSettings(t *testing.T) {
 	logger := slog.New(slog.NewJSONHandler(&logBuf, nil))
 	logger.InfoContext(context.Background(), "jwt config loaded", slog.Any("jwt", cfg.JWT))
 
+	keyLines := strings.Split(jwtKey, "\n")
+	if len(keyLines) < 3 || keyLines[1] == "" {
+		t.Fatalf("unexpected generated PEM format: %d lines", len(keyLines))
+	}
 	combined := fmt.Sprintf("%s %s %+v", string(jsonBytes), logBuf.String(), cfg.JWT)
-	if strings.Contains(combined, "MC4CAQAw") {
+	if strings.Contains(combined, keyLines[0]) || strings.Contains(combined, keyLines[1]) {
 		t.Fatalf("JWTConfig leaked secret material: %s", combined)
 	}
 	if !strings.Contains(logBuf.String(), sharedcfg.RedactedValue) {
@@ -187,7 +205,7 @@ func TestCloudSecurityGuardrailsAndMigrateSubset(t *testing.T) {
 	certPath := writeTempSecret(t, dir, "cert.pem", "dummy-cert")
 	keyPath := writeTempSecret(t, dir, "key.pem", "dummy-key")
 	caPath := writeTempSecret(t, dir, "ca.pem", "dummy-ca")
-	jwtPath := writeTempSecret(t, dir, "jwt.pem", testJWTKey+"\n")
+	jwtPath := writeTempSecret(t, dir, "jwt.pem", generateTestJWTKeyPEM(t)+"\n")
 
 	// LoadMigrate succeeds in prod with ONLY PostgreSQL verify-full + USER_ADMIN_KEK_FILE
 	// without requiring JWT, NATS, or gRPC server certificates (ADR-0017).
