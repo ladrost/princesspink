@@ -51,7 +51,7 @@ Thank you for reporting a bug in PrincessPink!
 
 ## Environment
 
-- **Go Version:** <!-- output of `go version` (baseline: Go 1.27.4+) -->
+- **Go Version:** <!-- output of `go version` (baseline: Go 1.27.5+) -->
 - **Linux Environment & Architecture:** <!-- PrincessPink supports Linux binaries only in Dev, Test, and Prod (ADR-0023) — e.g., `Ubuntu 24.04 (linux/amd64)`, `Linux Dev Container (linux/arm64)`, `Windows WSL2 Ubuntu (linux/amd64)`. Native Windows and macOS binaries are not supported. -->
 - **PostgreSQL Version (if applicable):** <!-- baseline: PostgreSQL 19+ -->
 - **Docker / Kubernetes / Other Runtime (if applicable):** <!-- e.g., Docker 27.x, AKS / kind -->

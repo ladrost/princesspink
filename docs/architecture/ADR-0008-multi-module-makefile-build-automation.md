@@ -10,7 +10,7 @@
 
 ## Context
 
-PrincessPink is organized as a **Go 1.27.4+ multi-module repository** containing shared libraries under `libs/` and 25+ independently versioned microservices under `services/` (Concept §3.3 & §3.5). Root `go.work` and `go.work.sum` are **gitignored** ([`.gitignore`](../../.gitignore)) for optional local multi-module IDE/developer convenience (initialized via `make work-use`), while CI runs with `GOWORK=off` to validate every standalone `go.mod` independently. Developers and CI pipelines need a single, discoverable, reproducible interface to:
+PrincessPink is organized as a **Go 1.27.5+ multi-module repository** containing shared libraries under `libs/` and 25+ independently versioned microservices under `services/` (Concept §3.3 & §3.5). Root `go.work` and `go.work.sum` are **gitignored** ([`.gitignore`](../../.gitignore)) for optional local multi-module IDE/developer convenience (initialized via `make work-use`), while CI runs with `GOWORK=off` to validate every standalone `go.mod` independently. Developers and CI pipelines need a single, discoverable, reproducible interface to:
 
 1. Optionally initialize/synchronize a local gitignored `go.work` (`make work-use`, `make work-sync`) and manage standalone module dependencies (`make deps`, `make tidy`) across `libs/` and `services/`.
 2. Build static Linux binaries (`CGO_ENABLED=0`) with per-service semantic versions read from `services/<service>/VERSION` and injected via `-ldflags`.
@@ -65,7 +65,7 @@ GitHub Actions workflows ([ADR-0009](ADR-0009-github-actions-ci-cd.md)) invoke t
 ## Rationale & Alignment with PrincessPink Requirements
 
 1. **Zero-Friction Contributor Onboarding (Concept §7.3 & README):**
-   Contributors only need Go 1.27+ (`toolchain go1.27.4`), Git, and GNU `make` to discover every workflow command via `make help` and validate changes with `make check`.
+   Contributors only need Go 1.27.5+, Git, and GNU `make` to discover every workflow command via `make help` and validate changes with `make check`.
 2. **Independent Microservice Versioning Enforcement (Concept §3.5):**
    Reading `services/<svc>/VERSION` centrally in `build`, `versions`, `tag`, `docker-build`, `docker-buildx`, `docker-push`, and `docker-scan` guarantees consistent semantic version propagation from binary `-ldflags` to Git tags and ACR container tags.
 3. **Hardened Static Container Builds (Concept §6.3):**

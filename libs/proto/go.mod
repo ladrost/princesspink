@@ -1,6 +1,6 @@
 module github.com/ladrost/princesspink/libs/proto
 
-go 1.27
+go 1.27.5
 
 require (
 	github.com/ladrost/princesspink/libs/config v0.0.0-20261204160745-90bf2d1fb3a6
