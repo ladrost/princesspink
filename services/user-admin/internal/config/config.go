@@ -1,0 +1,457 @@
+// SPDX-License-Identifier: BSD-3-Clause
+
+package config
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"strings"
+	"time"
+
+	sharedcfg "github.com/ladrost/princesspink/libs/config"
+	"github.com/ladrost/princesspink/libs/crypto"
+)
+
+const (
+	// MinArgon2MemoryKiB is the OWASP minimum Argon2id memory cost (64 MiB = 65536 KiB; ADR-0010).
+	MinArgon2MemoryKiB uint32 = 65536
+
+	// MinArgon2Time is the OWASP minimum Argon2id iteration count (ADR-0010).
+	MinArgon2Time uint32 = 3
+
+	// MinArgon2Parallelism is the OWASP minimum Argon2id parallelism degree (ADR-0010).
+	MinArgon2Parallelism uint8 = 2
+
+	// MinArgon2SaltLength is the minimum CSPRNG salt length in bytes (ADR-0010).
+	MinArgon2SaltLength uint32 = 16
+
+	// MinArgon2KeyLength is the minimum derived key length in bytes (ADR-0010).
+	MinArgon2KeyLength uint32 = 32
+
+	// MinAccessTokenTTL is the shortest permitted access JWT lifetime.
+	MinAccessTokenTTL = time.Minute
+
+	// MaxAccessTokenTTL caps access JWT lifetimes to 15 minutes (ADR-0010).
+	MaxAccessTokenTTL = 15 * time.Minute
+
+	// MaxMFAStepUpAge caps fresh MFA step-up validity to 5 minutes (ADR-0016, ADR-0025).
+	MaxMFAStepUpAge = 5 * time.Minute
+
+	// MinGDPRAgeYears is the lowest GDPR Art. 8 digital age of consent permitted in the EU.
+	MinGDPRAgeYears = 13
+
+	// MaxGDPRAgeYears caps the configurable digital age attestation threshold.
+	MaxGDPRAgeYears = 21
+
+	// MaxGDPRErasureGracePeriod bounds Art. 17 erasure grace period strictly below
+	// the 30-day statutory Art. 12(3) deadline (ADR-0025).
+	MaxGDPRErasureGracePeriod = 29 * 24 * time.Hour
+
+	// MaxGDPRExportTTL bounds Art. 15/20 encrypted export artifact retention (ADR-0025).
+	MaxGDPRExportTTL = 7 * 24 * time.Hour
+
+	// MinGDPRAuditRetentionDays is the minimum security accountability log retention window.
+	MinGDPRAuditRetentionDays = 30
+
+	// MaxGDPRBanHoldRetentionDays caps Art. 17(3)(e) banned-user legal holds (3 years max).
+	MaxGDPRBanHoldRetentionDays = 1095
+
+	// MaxOutboxBatchSize bounds a single transactional outbox poll batch.
+	MaxOutboxBatchSize = 1000
+)
+
+// Argon2Config configures OWASP-compliant Argon2id password hashing and
+// concurrency bounding to prevent OOM during credential-stuffing bursts (ADR-0010).
+type Argon2Config struct {
+	// MemoryKiB sets Argon2id memory usage in KiB (minimum 65536 KiB = 64 MiB).
+	MemoryKiB uint32 `env:"ARGON2_MEMORY_KIB" default:"65536"`
+
+	// Time sets the Argon2id iteration count (minimum 3).
+	Time uint32 `env:"ARGON2_TIME" default:"3"`
+
+	// Parallelism sets the Argon2id thread count (minimum 2).
+	Parallelism uint8 `env:"ARGON2_PARALLELISM" default:"2"`
+
+	// SaltLength sets the crypto/rand salt byte length (minimum 16).
+	SaltLength uint32 `env:"ARGON2_SALT_LENGTH" default:"16"`
+
+	// KeyLength sets the derived key length in bytes (minimum 32).
+	KeyLength uint32 `env:"ARGON2_KEY_LENGTH" default:"32"`
+
+	// MaxConcurrent bounds simultaneous Argon2id derivations per pod (>= 1).
+	MaxConcurrent int `env:"ARGON2_MAX_CONCURRENT" default:"4"`
+}
+
+// Validate enforces OWASP Argon2id security minimums and concurrency bounds.
+func (c Argon2Config) Validate() error {
+	var errs []error
+	if c.MemoryKiB < MinArgon2MemoryKiB {
+		errs = append(errs, fmt.Errorf("%w: ARGON2_MEMORY_KIB must be >= %d KiB (got %d)", sharedcfg.ErrInvalidValue, MinArgon2MemoryKiB, c.MemoryKiB))
+	}
+	if c.Time < MinArgon2Time {
+		errs = append(errs, fmt.Errorf("%w: ARGON2_TIME must be >= %d (got %d)", sharedcfg.ErrInvalidValue, MinArgon2Time, c.Time))
+	}
+	if c.Parallelism < MinArgon2Parallelism {
+		errs = append(errs, fmt.Errorf("%w: ARGON2_PARALLELISM must be >= %d (got %d)", sharedcfg.ErrInvalidValue, MinArgon2Parallelism, c.Parallelism))
+	}
+	if c.SaltLength < MinArgon2SaltLength {
+		errs = append(errs, fmt.Errorf("%w: ARGON2_SALT_LENGTH must be >= %d (got %d)", sharedcfg.ErrInvalidValue, MinArgon2SaltLength, c.SaltLength))
+	}
+	if c.KeyLength < MinArgon2KeyLength {
+		errs = append(errs, fmt.Errorf("%w: ARGON2_KEY_LENGTH must be >= %d (got %d)", sharedcfg.ErrInvalidValue, MinArgon2KeyLength, c.KeyLength))
+	}
+	if c.MaxConcurrent < 1 {
+		errs = append(errs, fmt.Errorf("%w: ARGON2_MAX_CONCURRENT must be >= 1 (got %d)", sharedcfg.ErrInvalidValue, c.MaxConcurrent))
+	}
+	return errors.Join(errs...)
+}
+
+// JWTConfig configures short-lived FIPS 204 ML-DSA-65 (with optional
+// transitional Ed25519) access JWT signing and rotating refresh token TTLs
+// (ADR-0010, ADR-0024).
+type JWTConfig struct {
+	// SigningKeyFile points to the mounted ML-DSA-65/87 private signing key PEM
+	// (Azure Key Vault Managed HSM CSI in cloud; mandatory for cloud serve).
+	SigningKeyFile string `env:"JWT_SIGNING_KEY_FILE"`
+
+	// SigningKey holds the loaded private signing key material via *_FILE
+	// indirection and is unconditionally redacted in logs, JSON, and fmt output.
+	SigningKey sharedcfg.Secret `env:"JWT_SIGNING_KEY"`
+
+	// SigningAlgorithm selects the primary FIPS 204 ML-DSA parameter set
+	// ("ML-DSA-65" or "ML-DSA-87"; default "ML-DSA-65").
+	SigningAlgorithm string `env:"JWT_SIGNING_ALG" default:"ML-DSA-65"`
+
+	// TransitionalEd25519KeyFile optionally points to a transitional Ed25519
+	// private key PEM co-published in GetJWKS during migration (ADR-0024).
+	TransitionalEd25519KeyFile string `env:"JWT_TRANSITIONAL_ED25519_KEY_FILE"`
+
+	// TransitionalEd25519Key holds optional transitional Ed25519 key material
+	// loaded via *_FILE indirection and unconditionally redacted.
+	TransitionalEd25519Key sharedcfg.Secret `env:"JWT_TRANSITIONAL_ED25519_KEY"`
+
+	// Issuer is the JWT "iss" claim emitted by user-admin.
+	Issuer string `env:"JWT_ISSUER" default:"princesspink-user-admin"`
+
+	// Audience is the JWT "aud" claim expected by edge and backend verifiers.
+	Audience string `env:"JWT_AUDIENCE" default:"princesspink-platform"`
+
+	// AccessTokenTTL bounds short-lived access JWTs (1m..15m; default 15m).
+	AccessTokenTTL time.Duration `env:"JWT_ACCESS_TOKEN_TTL" default:"15m"`
+
+	// RefreshTokenTTL bounds rotating opaque refresh token sessions (default 168h).
+	RefreshTokenTTL time.Duration `env:"JWT_REFRESH_TOKEN_TTL" default:"168h"`
+}
+
+// LogValue implements [slog.LogValuer], emitting strictly non-secret JWT
+// metadata while redacting private key values.
+func (c JWTConfig) LogValue() slog.Value {
+	return slog.GroupValue(
+		slog.String("signing_algorithm", c.SigningAlgorithm),
+		slog.String("signing_key_file", c.SigningKeyFile),
+		slog.Any("signing_key", c.SigningKey),
+		slog.String("transitional_ed25519_key_file", c.TransitionalEd25519KeyFile),
+		slog.Any("transitional_ed25519_key", c.TransitionalEd25519Key),
+		slog.String("issuer", c.Issuer),
+		slog.String("audience", c.Audience),
+		slog.Duration("access_token_ttl", c.AccessTokenTTL),
+		slog.Duration("refresh_token_ttl", c.RefreshTokenTTL),
+	)
+}
+
+// Validate checks JWT algorithm, path safety, issuer/audience, and TTL bounds.
+func (c JWTConfig) Validate() error {
+	var errs []error
+	if strings.ContainsRune(c.SigningKeyFile, 0) {
+		errs = append(errs, fmt.Errorf("%w: JWT_SIGNING_KEY_FILE must not contain NUL bytes", sharedcfg.ErrInvalidValue))
+	}
+	if strings.ContainsRune(c.TransitionalEd25519KeyFile, 0) {
+		errs = append(errs, fmt.Errorf("%w: JWT_TRANSITIONAL_ED25519_KEY_FILE must not contain NUL bytes", sharedcfg.ErrInvalidValue))
+	}
+	if _, err := crypto.ParseSignatureAlgorithm(c.SigningAlgorithm); err != nil {
+		errs = append(errs, fmt.Errorf("%w: JWT_SIGNING_ALG %q must be ML-DSA-65 or ML-DSA-87", sharedcfg.ErrInvalidValue, c.SigningAlgorithm))
+	}
+	if strings.TrimSpace(c.Issuer) == "" {
+		errs = append(errs, fmt.Errorf("%w: JWT_ISSUER must not be empty", sharedcfg.ErrInvalidValue))
+	}
+	if strings.TrimSpace(c.Audience) == "" {
+		errs = append(errs, fmt.Errorf("%w: JWT_AUDIENCE must not be empty", sharedcfg.ErrInvalidValue))
+	}
+	if c.AccessTokenTTL < MinAccessTokenTTL || c.AccessTokenTTL > MaxAccessTokenTTL {
+		errs = append(errs, fmt.Errorf("%w: JWT_ACCESS_TOKEN_TTL must be in [%s, %s] (got %s)", sharedcfg.ErrInvalidValue, MinAccessTokenTTL, MaxAccessTokenTTL, c.AccessTokenTTL))
+	}
+	if c.RefreshTokenTTL <= c.AccessTokenTTL {
+		errs = append(errs, fmt.Errorf("%w: JWT_REFRESH_TOKEN_TTL (%s) must exceed JWT_ACCESS_TOKEN_TTL (%s)", sharedcfg.ErrInvalidValue, c.RefreshTokenTTL, c.AccessTokenTTL))
+	}
+	return errors.Join(errs...)
+}
+
+// ValidateForEnvironment enforces mandatory file-mounted JWT signing keys in
+// cloud environments (dev, staging, and prod; ADR-0006, ADR-0024).
+func (c JWTConfig) ValidateForEnvironment(env sharedcfg.Environment) error {
+	if !env.IsCloud() {
+		return nil
+	}
+	var errs []error
+	if strings.TrimSpace(c.SigningKeyFile) == "" {
+		errs = append(errs, fmt.Errorf("%w: JWT_SIGNING_KEY_FILE must mount an ML-DSA key file in cloud environment %q", sharedcfg.ErrInsecureCloudConfig, env))
+	} else if c.SigningKey.IsEmpty() {
+		errs = append(errs, fmt.Errorf("%w: JWT_SIGNING_KEY_FILE %q loaded empty key material in cloud environment %q", sharedcfg.ErrInvalidValue, c.SigningKeyFile, env))
+	}
+	if !c.TransitionalEd25519Key.IsEmpty() && strings.TrimSpace(c.TransitionalEd25519KeyFile) == "" {
+		errs = append(errs, fmt.Errorf("%w: JWT_TRANSITIONAL_ED25519_KEY must be mounted via JWT_TRANSITIONAL_ED25519_KEY_FILE in cloud environment %q", sharedcfg.ErrInsecureCloudConfig, env))
+	}
+	return errors.Join(errs...)
+}
+
+// AuthPolicyConfig configures role-gated MFA mandates, email verification,
+// brute-force lockout, fresh MFA step-up windows, and Eco Modus session
+// presence parameters (ADR-0010, ADR-0015, ADR-0016, ADR-0018).
+type AuthPolicyConfig struct {
+	// RequireAdminMFA enforces mandatory MFA for SYSTEM_ADMIN accounts
+	// (strictly required true in dev, staging, and prod).
+	RequireAdminMFA bool `env:"REQUIRE_ADMIN_MFA" default:"true"`
+
+	// RequireGMMFA enforces MFA for GAME_MASTER accounts and peer GM promotions
+	// (enforced true in staging and prod).
+	RequireGMMFA bool `env:"REQUIRE_GM_MFA" default:"false"`
+
+	// RequireScientistMFA enforces MFA for self-registered SCIENTIST accounts
+	// (enforced true in staging and prod; ADR-0015).
+	RequireScientistMFA bool `env:"REQUIRE_SCIENTIST_MFA" default:"false"`
+
+	// RequireEmailVerification requires email verification for newly registered
+	// PLAYER and SCIENTIST accounts (enforced true in staging and prod).
+	RequireEmailVerification bool `env:"REQUIRE_EMAIL_VERIFICATION" default:"false"`
+
+	// MaxFailedLoginAttempts caps consecutive failed logins before progressive lockout.
+	MaxFailedLoginAttempts int16 `env:"AUTH_MAX_FAILED_LOGIN_ATTEMPTS" default:"5"`
+
+	// LockoutDuration sets the base account lockout duration after repeated failed logins.
+	LockoutDuration time.Duration `env:"AUTH_LOCKOUT_DURATION" default:"15m"`
+
+	// MFAStepUpMaxAge bounds fresh MFA step-up verification for high-impact
+	// SysAdmin and GDPR DSR actions (must be in (0, 5m]; ADR-0016, ADR-0025).
+	MFAStepUpMaxAge time.Duration `env:"AUTH_MFA_STEP_UP_MAX_AGE" default:"5m"`
+
+	// SessionPresenceGrace extends active role presence beyond access_jwt_ttl
+	// for Eco Modus two-state presence tracking (ADR-0018).
+	SessionPresenceGrace time.Duration `env:"AUTH_SESSION_PRESENCE_GRACE" default:"2m"`
+
+	// GmPromotionTTL bounds how long a peer GM promotion request stays PENDING.
+	GmPromotionTTL time.Duration `env:"GM_PROMOTION_REQUEST_TTL" default:"168h"`
+}
+
+// Validate checks environment-independent authentication and governance bounds.
+func (c AuthPolicyConfig) Validate() error {
+	var errs []error
+	if c.MaxFailedLoginAttempts < 1 {
+		errs = append(errs, fmt.Errorf("%w: AUTH_MAX_FAILED_LOGIN_ATTEMPTS must be >= 1 (got %d)", sharedcfg.ErrInvalidValue, c.MaxFailedLoginAttempts))
+	}
+	if c.LockoutDuration <= 0 {
+		errs = append(errs, fmt.Errorf("%w: AUTH_LOCKOUT_DURATION must be > 0 (got %s)", sharedcfg.ErrInvalidValue, c.LockoutDuration))
+	}
+	if c.MFAStepUpMaxAge <= 0 || c.MFAStepUpMaxAge > MaxMFAStepUpAge {
+		errs = append(errs, fmt.Errorf("%w: AUTH_MFA_STEP_UP_MAX_AGE must be in (0, %s] (got %s)", sharedcfg.ErrInvalidValue, MaxMFAStepUpAge, c.MFAStepUpMaxAge))
+	}
+	if c.SessionPresenceGrace <= 0 {
+		errs = append(errs, fmt.Errorf("%w: AUTH_SESSION_PRESENCE_GRACE must be > 0 (got %s)", sharedcfg.ErrInvalidValue, c.SessionPresenceGrace))
+	}
+	if c.GmPromotionTTL <= 0 {
+		errs = append(errs, fmt.Errorf("%w: GM_PROMOTION_REQUEST_TTL must be > 0 (got %s)", sharedcfg.ErrInvalidValue, c.GmPromotionTTL))
+	}
+	return errors.Join(errs...)
+}
+
+// ValidateForEnvironment enforces mandatory MFA and verification policies across
+// cloud tiers (ADR-0010, ADR-0015, ADR-0016).
+func (c AuthPolicyConfig) ValidateForEnvironment(env sharedcfg.Environment) error {
+	var errs []error
+	if env.IsCloud() && !c.RequireAdminMFA {
+		errs = append(errs, fmt.Errorf("%w: REQUIRE_ADMIN_MFA must be true in cloud environment %q (ADR-0010, ADR-0016)", sharedcfg.ErrInsecureCloudConfig, env))
+	}
+	if env == sharedcfg.EnvironmentStaging || env == sharedcfg.EnvironmentProd {
+		if !c.RequireGMMFA {
+			errs = append(errs, fmt.Errorf("%w: REQUIRE_GM_MFA must be true in %q environment (ADR-0010)", sharedcfg.ErrInsecureCloudConfig, env))
+		}
+		if !c.RequireScientistMFA {
+			errs = append(errs, fmt.Errorf("%w: REQUIRE_SCIENTIST_MFA must be true in %q environment (ADR-0015)", sharedcfg.ErrInsecureCloudConfig, env))
+		}
+		if !c.RequireEmailVerification {
+			errs = append(errs, fmt.Errorf("%w: REQUIRE_EMAIL_VERIFICATION must be true in %q environment (ADR-0010)", sharedcfg.ErrInsecureCloudConfig, env))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// GDPRConfig holds typed European GDPR (Regulation (EU) 2016/679) age-threshold,
+// erasure grace-period, export TTL/cooldown, and Art. 5(1)(e) storage-limitation
+// retention policies (ADR-0025).
+type GDPRConfig struct {
+	// MinUserAgeYears sets the Art. 8 boolean digital age-of-consent threshold
+	// (default 16; operator-configurable in [13, 21]; zero real birthdates stored).
+	MinUserAgeYears int `env:"MIN_USER_AGE_YEARS" default:"16"`
+
+	// ErasureGracePeriod sets the delay before scheduled Art. 17 erasures
+	// execute irreversibly (default 168h = 7d; 0s allowed in local/dev; strictly < 30d).
+	ErasureGracePeriod time.Duration `env:"GDPR_ERASURE_GRACE_PERIOD" default:"168h"`
+
+	// ExportTTL bounds how long encrypted Art. 15/20 export bundles remain
+	// downloadable before payload_enc is purged (default 72h; max 7d).
+	ExportTTL time.Duration `env:"GDPR_EXPORT_TTL" default:"72h"`
+
+	// ExportCooldown rate-limits repeated self-service data exports per user
+	// (default 24h; 0s allowed in tests).
+	ExportCooldown time.Duration `env:"GDPR_EXPORT_COOLDOWN" default:"24h"`
+
+	// SessionRetentionDays sets how long expired or revoked user_admin.sessions
+	// rows are kept before gdpr-sweep hard-deletes them (default 30 days).
+	SessionRetentionDays int `env:"GDPR_SESSION_RETENTION_DAYS" default:"30"`
+
+	// AuditRetentionDays sets the zero-PII security audit_logs retention period
+	// (default 730 days = 2 years; minimum 30 days).
+	AuditRetentionDays int `env:"GDPR_AUDIT_RETENTION_DAYS" default:"730"`
+
+	// BanHoldRetentionDays bounds Art. 17(3)(e) anti-evasion retention after a
+	// banned user invokes Art. 17 erasure (default 365 days; max 1095 days).
+	BanHoldRetentionDays int `env:"GDPR_BAN_HOLD_RETENTION_DAYS" default:"365"`
+}
+
+// Validate enforces statutory GDPR bounds on age thresholds, grace periods,
+// export TTLs, and retention schedules (ADR-0025).
+func (c GDPRConfig) Validate() error {
+	var errs []error
+	if c.MinUserAgeYears < MinGDPRAgeYears || c.MinUserAgeYears > MaxGDPRAgeYears {
+		errs = append(errs, fmt.Errorf("%w: MIN_USER_AGE_YEARS must be in [%d, %d] (got %d)", sharedcfg.ErrInvalidValue, MinGDPRAgeYears, MaxGDPRAgeYears, c.MinUserAgeYears))
+	}
+	if c.ErasureGracePeriod < 0 || c.ErasureGracePeriod > MaxGDPRErasureGracePeriod {
+		errs = append(errs, fmt.Errorf("%w: GDPR_ERASURE_GRACE_PERIOD must be in [0s, %s] (got %s)", sharedcfg.ErrInvalidValue, MaxGDPRErasureGracePeriod, c.ErasureGracePeriod))
+	}
+	if c.ExportTTL <= 0 || c.ExportTTL > MaxGDPRExportTTL {
+		errs = append(errs, fmt.Errorf("%w: GDPR_EXPORT_TTL must be in (0s, %s] (got %s)", sharedcfg.ErrInvalidValue, MaxGDPRExportTTL, c.ExportTTL))
+	}
+	if c.ExportCooldown < 0 {
+		errs = append(errs, fmt.Errorf("%w: GDPR_EXPORT_COOLDOWN must be >= 0s (got %s)", sharedcfg.ErrInvalidValue, c.ExportCooldown))
+	}
+	if c.SessionRetentionDays < 1 {
+		errs = append(errs, fmt.Errorf("%w: GDPR_SESSION_RETENTION_DAYS must be >= 1 (got %d)", sharedcfg.ErrInvalidValue, c.SessionRetentionDays))
+	}
+	if c.AuditRetentionDays < MinGDPRAuditRetentionDays {
+		errs = append(errs, fmt.Errorf("%w: GDPR_AUDIT_RETENTION_DAYS must be >= %d (got %d)", sharedcfg.ErrInvalidValue, MinGDPRAuditRetentionDays, c.AuditRetentionDays))
+	}
+	if c.BanHoldRetentionDays < 1 || c.BanHoldRetentionDays > MaxGDPRBanHoldRetentionDays {
+		errs = append(errs, fmt.Errorf("%w: GDPR_BAN_HOLD_RETENTION_DAYS must be in [1, %d] (got %d)", sharedcfg.ErrInvalidValue, MaxGDPRBanHoldRetentionDays, c.BanHoldRetentionDays))
+	}
+	return errors.Join(errs...)
+}
+
+// OutboxConfig configures the transactional outbox relay worker publishing
+// decrypted user_admin.outbox_events to NATS JetStream (ADR-0005, ADR-0024).
+type OutboxConfig struct {
+	// PollInterval controls how frequently the worker polls for unpublished rows.
+	PollInterval time.Duration `env:"OUTBOX_POLL_INTERVAL" default:"500ms"`
+
+	// BatchSize caps rows claimed per FOR UPDATE SKIP LOCKED transaction ([1, 1000]).
+	BatchSize int `env:"OUTBOX_BATCH_SIZE" default:"100"`
+
+	// PublishTimeout bounds each JetStream publish acknowledgement.
+	PublishTimeout time.Duration `env:"OUTBOX_PUBLISH_TIMEOUT" default:"5s"`
+
+	// StreamName identifies the target NATS JetStream stream (default "USERS_GOVERNANCE").
+	StreamName string `env:"OUTBOX_STREAM_NAME" default:"USERS_GOVERNANCE"`
+}
+
+// Validate checks positive outbox intervals, batch bounds, and stream name.
+func (c OutboxConfig) Validate() error {
+	var errs []error
+	if c.PollInterval <= 0 {
+		errs = append(errs, fmt.Errorf("%w: OUTBOX_POLL_INTERVAL must be > 0 (got %s)", sharedcfg.ErrInvalidValue, c.PollInterval))
+	}
+	if c.BatchSize < 1 || c.BatchSize > MaxOutboxBatchSize {
+		errs = append(errs, fmt.Errorf("%w: OUTBOX_BATCH_SIZE must be in [1, %d] (got %d)", sharedcfg.ErrInvalidValue, MaxOutboxBatchSize, c.BatchSize))
+	}
+	if c.PublishTimeout <= 0 {
+		errs = append(errs, fmt.Errorf("%w: OUTBOX_PUBLISH_TIMEOUT must be > 0 (got %s)", sharedcfg.ErrInvalidValue, c.PublishTimeout))
+	}
+	if strings.TrimSpace(c.StreamName) == "" {
+		errs = append(errs, fmt.Errorf("%w: OUTBOX_STREAM_NAME must not be empty", sharedcfg.ErrInvalidValue))
+	}
+	return errors.Join(errs...)
+}
+
+// Config is the complete runtime configuration for the user-admin serving
+// process (`user-admin serve`), embedding all mandatory libs/config blocks
+// plus user-admin security, JWT, role-governance, GDPR, and outbox settings.
+type Config struct {
+	// Service identifies service name, namespace, and deployment environment.
+	Service sharedcfg.ServiceInfo
+
+	// Server configures gRPC/HTTP/admin ports, timeouts, and PQ Hybrid mTLS.
+	Server sharedcfg.ServerConfig
+
+	// Postgres configures PostgreSQL 19+ pgxpool connectivity and AIO guardrails.
+	Postgres sharedcfg.PostgresConfig
+
+	// Encryption configures user-admin's isolated Root KEK (USER_ADMIN_KEK_FILE),
+	// blind-index key, AEAD cipher, and PQ TLS enforcement (ADR-0024).
+	Encryption sharedcfg.EncryptionConfig `envPrefix:"USER_ADMIN_"`
+
+	// NATS configures NATS JetStream connectivity and cloud PQ Hybrid mTLS.
+	NATS sharedcfg.NATSConfig
+
+	// Telemetry configures OpenTelemetry OTLP/gRPC tracing and Prometheus /metrics.
+	Telemetry sharedcfg.TelemetryConfig
+
+	// Log configures structured libs/logging output.
+	Log sharedcfg.LogConfig
+
+	// EcoMode configures Eco Modus graceful drain and policy parameters.
+	EcoMode sharedcfg.EcoModeConfig
+
+	// Argon2 configures OWASP-hardened Argon2id password hashing.
+	Argon2 Argon2Config
+
+	// JWT configures ML-DSA-65 (+ optional transitional Ed25519) access JWT signing.
+	JWT JWTConfig
+
+	// AuthPolicy configures role/MFA enforcement, verification, and lockout policy.
+	AuthPolicy AuthPolicyConfig
+
+	// GDPR configures European GDPR retention, age-threshold, export, and grace policies.
+	GDPR GDPRConfig
+
+	// Outbox configures the transactional outbox relay worker.
+	Outbox OutboxConfig
+}
+
+// MigrateConfig is the least-privilege configuration subset required by the
+// ephemeral `user-admin migrate` Job (ADR-0017), mounting strictly PostgreSQL
+// migrator credentials and USER_ADMIN_KEK_FILE without requiring runtime JWT,
+// gRPC server, or NATS credentials.
+type MigrateConfig struct {
+	// Service identifies service name, namespace, and deployment environment.
+	Service sharedcfg.ServiceInfo
+
+	// Postgres configures PostgreSQL 19+ migrator connectivity.
+	Postgres sharedcfg.PostgresConfig
+
+	// Encryption configures USER_ADMIN_KEK_FILE for user_admin.encryption_keys bootstrap.
+	Encryption sharedcfg.EncryptionConfig `envPrefix:"USER_ADMIN_"`
+
+	// Log configures structured libs/logging output.
+	Log sharedcfg.LogConfig
+}
+
+// Load populates and validates [Config] from process environment variables and
+// paired *_FILE secret mounts using libs/config.
+func Load(ctx context.Context, opts ...sharedcfg.Option) (Config, error) {
+	return sharedcfg.LoadWithOptions[Config](ctx, opts...)
+}
+
+// LoadMigrate populates and validates [MigrateConfig] for the `user-admin migrate`
+// subcommand using libs/config.
+func LoadMigrate(ctx context.Context, opts ...sharedcfg.Option) (MigrateConfig, error) {
+	return sharedcfg.LoadWithOptions[MigrateConfig](ctx, opts...)
+}

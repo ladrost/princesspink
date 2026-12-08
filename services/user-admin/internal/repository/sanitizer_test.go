@@ -1,0 +1,138 @@
+// SPDX-License-Identifier: BSD-3-Clause
+
+package repository_test
+
+import (
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgconn"
+
+	sharedcfg "github.com/ladrost/princesspink/libs/config"
+	"github.com/ladrost/princesspink/libs/uuid"
+	"github.com/ladrost/princesspink/services/user-admin/internal/domain"
+	"github.com/ladrost/princesspink/services/user-admin/internal/repository"
+)
+
+func TestSanitizeAuditMapAllowsNonPIIStructuralFields(t *testing.T) {
+	t.Parallel()
+
+	userID, err := uuid.NewUserID()
+	if err != nil {
+		t.Fatalf("NewUserID() error: %v", err)
+	}
+	groupID, err := uuid.NewGroupID()
+	if err != nil {
+		t.Fatalf("NewGroupID() error: %v", err)
+	}
+	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+
+	input := map[string]any{
+		"user_id":               userID,
+		"group_id":              groupID,
+		"role":                  domain.RoleGameMaster,
+		"status":                domain.AccountStatusActive,
+		"request_type":          domain.GdprRequestTypeErasure,
+		"legal_hold_basis":      domain.LegalHoldBasisArt173EAbusePrevention,
+		"email_changed":         true,
+		"display_name_changed":  false,
+		"mfa_enabled":           true,
+		"failed_login_attempts": int16(0),
+		"policy_version":        "v2.1.0",
+		"policy_content_sha384": strings.Repeat("a", 96),
+		"recorded_at":           now,
+	}
+
+	got, err := repository.SanitizeAuditMap(input)
+	if err != nil {
+		t.Fatalf("SanitizeAuditMap() unexpected error: %v", err)
+	}
+	if got["user_id"] != userID.String() {
+		t.Fatalf("user_id = %v, want %s", got["user_id"], userID.String())
+	}
+	if got["role"] != "GAME_MASTER" || got["email_changed"] != true {
+		t.Fatalf("unexpected sanitized audit map: %+v", got)
+	}
+}
+
+func TestSanitizeAuditMapRejectsPIIAndDisallowedFields(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name  string
+		input map[string]any
+	}{
+		{name: "raw_email_key", input: map[string]any{"email": "player@example.org"}},
+		{name: "new_email_key", input: map[string]any{"new_email": "player@example.org"}},
+		{name: "display_name_key", input: map[string]any{"display_name": "Alice"}},
+		{name: "ip_prefix_key", input: map[string]any{"ip_prefix": "198.51.100.0/24"}},
+		{name: "raw_ip_key", input: map[string]any{"ip": "203.0.113.1"}},
+		{name: "password_hash_key", input: map[string]any{"password_hash": "$argon2id$" + "v=19$m=65536,t=3,p=2$synthetic$fixture"}},
+		{name: "secret_key", input: map[string]any{"mfa_secret": "SYNTHETIC-TOTP-FIXTURE"}},
+		{name: "free_text_reason", input: map[string]any{"reason": "Repeated harassment of other players"}},
+		{name: "user_statement", input: map[string]any{"user_statement": "Please delete my account"}},
+		{name: "unlisted_key", input: map[string]any{"custom_field": "hello"}},
+		{name: "email_smuggled_in_allowed_key", input: map[string]any{"reason_code": "alice@example.org"}},
+		{name: "ip_smuggled_in_allowed_key", input: map[string]any{"reason_code": "198.51.100.42"}},
+		{name: "cidr_smuggled_in_allowed_key", input: map[string]any{"reason_code": "198.51.100.0/24"}},
+		{name: "argon2_smuggled_in_allowed_key", input: map[string]any{"policy_version": "$argon2id$v=19$m=65536,t=3,p=2$x$y"}},
+		{name: "jwt_smuggled_in_allowed_key", input: map[string]any{"policy_version": "eyJhbGciOiJNTC1EU0EtNjUifQ.eyJzdWIiOiIxMjMifQ.sig"}},
+		{name: "non_bool_email_changed", input: map[string]any{"email_changed": "alice@example.org"}},
+		{name: "multiline_prose", input: map[string]any{"reason_code": "line1\nline2"}},
+		{name: "overlong_value", input: map[string]any{"reason_code": strings.Repeat("x", 129)}},
+	}
+
+	for _, tc := range cases {
+		_, err := repository.SanitizeAuditMap(tc.input)
+		if !errors.Is(err, domain.ErrAuditPIIDetected) {
+			t.Fatalf("case %s: SanitizeAuditMap() error = %v, want ErrAuditPIIDetected", tc.name, err)
+		}
+	}
+}
+
+func TestDeriveKEKAndMapPGError(t *testing.T) {
+	t.Parallel()
+
+	hexKEK := "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef" +
+		"fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210"
+	kek, err := repository.DeriveKEK(sharedcfg.EncryptionConfig{
+		KEK:           sharedcfg.NewSecret(hexKEK),
+		AEADAlgorithm: sharedcfg.AEADAlgorithmAES256GCM,
+	})
+	if err != nil {
+		t.Fatalf("DeriveKEK(hex) unexpected error: %v", err)
+	}
+	if kek == nil || kek.PublicKey() == nil {
+		t.Fatal("DeriveKEK(hex) returned nil key")
+	}
+
+	rawKEK, err := repository.DeriveKEK(sharedcfg.EncryptionConfig{
+		KEK:           sharedcfg.NewSecret("raw-high-entropy-key-material-exceeding-32-bytes!"),
+		AEADAlgorithm: sharedcfg.AEADAlgorithmAES256GCM,
+	})
+	if err != nil || rawKEK == nil {
+		t.Fatalf("DeriveKEK(raw) unexpected error: %v", err)
+	}
+
+	pgCases := []struct {
+		pgErr   *pgconn.PgError
+		wantErr error
+	}{
+		{pgErr: &pgconn.PgError{Code: "23505", ConstraintName: "users_email_bidx_key"}, wantErr: domain.ErrConflict},
+		{pgErr: &pgconn.PgError{Code: "23514", Message: "SYSTEM_ADMIN role cannot transition"}, wantErr: domain.ErrSystemAdminRoleImmutable},
+		{pgErr: &pgconn.PgError{Code: "23514", Message: "user is permanently erased (DELETED)"}, wantErr: domain.ErrUserDeletedImmutable},
+		{pgErr: &pgconn.PgError{Code: "23514", Message: "key is permanently SHREDDED"}, wantErr: domain.ErrUserKeyShredded},
+		{pgErr: &pgconn.PgError{Code: "23514", Message: "user_admin.system_state bootstrap seal"}, wantErr: domain.ErrBootstrapAlreadySealed},
+		{pgErr: &pgconn.PgError{Code: "23503", ConstraintName: "fk_user"}, wantErr: domain.ErrFailedPrecondition},
+		{pgErr: &pgconn.PgError{Code: "42501", Message: "permission denied"}, wantErr: domain.ErrPermissionDenied},
+	}
+
+	for _, tc := range pgCases {
+		got := repository.MapPGError(tc.pgErr)
+		if !errors.Is(got, tc.wantErr) {
+			t.Fatalf("MapPGError(%+v) = %v, want %v", tc.pgErr, got, tc.wantErr)
+		}
+	}
+}

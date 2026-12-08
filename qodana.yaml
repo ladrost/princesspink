@@ -33,14 +33,29 @@ licenseRules:
     allowed:
       - "BSD-3-CLAUSE-NO-TRADEMARK"
 
-# Unlinked upstream test-only transitive dependency of modernc.org/libc.test
-# (modernc.org/sqlite -> modernc.org/libc -> modernc.org/libc.test ->
-# modernc.org/ccgo/v4 -> modernc.org/gc/v3 -> github.com/hashicorp/golang-lru/v2,
-# MPL-2.0). Absent from PrincessPink runtime and test build graphs on
-# linux/amd64 and linux/arm64; scoped here rather than allowing MPL-2.0 globally
-# in licenseRules so real copyleft dependencies remain strictly prohibited.
+# Unlinked upstream test-only transitive dependencies absent from PrincessPink
+# runtime and test build graphs on linux/amd64 and linux/arm64; scoped here
+# rather than allowing MPL-2.0 globally in licenseRules so real copyleft
+# dependencies remain strictly prohibited:
+# - github.com/hashicorp/golang-lru/v2 (MPL-2.0): modernc.org/sqlite ->
+#   modernc.org/libc -> modernc.org/libc.test -> modernc.org/ccgo/v4 ->
+#   modernc.org/gc/v3.
+# - pgregory.net/rapid (MPL-2.0): github.com/testcontainers/testcontainers-go ->
+#   github.com/moby/moby/client -> github.com/moby/moby/api/types/plugin.test.
 dependencyIgnores:
   - name: "github.com/hashicorp/golang-lru/v2"
+  - name: "pgregory.net/rapid"
+
+# All Go source code in github.com/opencontainers/go-digest (testcontainers-go
+# integration-test dependency) is Apache-2.0 (LICENSE); its repository also
+# ships CC-BY-SA-4.0 (LICENSE.docs) exclusively for README.md/CONTRIBUTING.md,
+# which Qodana reports as an uncategorized code license unless overridden to
+# the actual code license.
+dependencyOverrides:
+  - name: "github.com/opencontainers/go-digest"
+    version: "v1.0.0"
+    licenses:
+      - key: "Apache-2.0"
 
 profile:
   name: qodana.recommended
