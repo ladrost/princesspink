@@ -38,9 +38,12 @@ PrincessPink implements a modular **GitHub Actions** pipeline suite under `.gith
 
 To keep pull-request feedback fast as the service catalog grows:
 
-- **Targeted Runs:** When a PR modifies only `services/<svc>/**` or a single `libs/<lib>/**` module, `ci.yml` runs the Go test/lint/vuln matrix strictly for the affected module(s) via `make ... SERVICE=<svc>` or `make ... MODULE=<path>`.
-- **Full-Workspace Fan-Out:** When a PR modifies `libs/**`, `Makefile`, `.golangci.yml`, `qodana.yaml`, or `.github/workflows/**`, `ci.yml` automatically expands the matrix to validate all `libs/` and `services/` modules in parallel (targeting individual modules via `MODULE=<path>`)—including compulsory Go and Protobuf source code documentation checks ([ADR-0014](ADR-0014-compulsory-go-and-open-source-source-code-documentation.md)).
-- **Protobuf Contract Gate:** Whenever `libs/proto/**` changes (or on every PR once `libs/proto` exists), CI runs `make proto-lint`, `make proto-breaking` (against `.git#branch=main,subdir=libs/proto`), and `make proto-gen-check` (confirming zero uncommitted diffs under `libs/proto/gen/go/`).
+- **Targeted Runs:** When a PR modifies `services/<svc>/**` or `libs/<lib>/**` modules under standalone `GOWORK=off` resolution, `ci.yml` runs the Go test/lint/vuln, simulation, and integration matrices strictly for the affected module(s) (plus any module declaring a local `go.mod` `replace` targeting a changed module) via `make ... SERVICE=<svc>` or `make ... MODULE=<path>`, alongside `Qodana Go`.
+- **Tooling-Scoped & Full-Workspace Fan-Out:**
+  - `qodana.yaml` or root `LICENSE` → triggers `Qodana Go` only without fanning out `Go Check`, `Protobuf Contracts`, simulation, or integration jobs to untouched `libs/` or `services/` modules.
+  - `.golangci.yml` → expands `Go Check` (`fmt-check`, `vet`, `doc`, `lint`, `test-race`, `build`, `vuln`) across all `libs/` and `services/` modules without triggering `Protobuf Contracts`, simulation, integration, or Qodana jobs for untouched modules.
+  - `Makefile`, `.github/workflows/ci.yml`, or `push` to `main` → full-workspace parallel fan-out across all `libs/` and `services/` modules, `Protobuf Contracts`, and `Qodana Go`—including compulsory Go and Protobuf source code documentation checks ([ADR-0014](ADR-0014-compulsory-go-and-open-source-source-code-documentation.md)).
+- **Protobuf Contract Gate:** Whenever `libs/proto/**`, `Makefile`, or `.github/workflows/ci.yml` changes (or on `push` to `main`), CI runs `make proto-lint`, `make proto-breaking` (against `.git#branch=main,subdir=libs/proto`), and `make proto-gen-check` (confirming zero uncommitted diffs under `libs/proto/gen/go/`).
 - **PostgreSQL 19+ Integration Parity ([ADR-0001](ADR-0001-minimum-postgresql-version.md)):** Integration test jobs run against **PostgreSQL 19** (`postgres:19-alpine` via Testcontainers or GitHub Actions service containers) and NATS JetStream, validating RBAC boundaries, `uuidv7()` schemas, `ADR-0024` column-/field-level encryption, and outbox/event flows.
 
 ### 3. Per-Service Release Flow & Cloud Security
@@ -58,7 +61,7 @@ flowchart LR
 - **Strict Linux-Only Runners & Release Artifacts ([ADR-0023](ADR-0023-linux-binaries-only-for-dev-test-and-prod.md)):** Every workflow job executes strictly on `ubuntu-latest` (Linux) with `GOOS=linux`; `windows-latest` and `macos-latest` runners, Windows/macOS test matrices, and Windows/macOS binary release downloads are strictly omitted across Test and Prod.
 - **Keyless Azure Authentication (OIDC):** Release and deployment workflows authenticate to Microsoft Azure (ACR & AKS) exclusively via **GitHub OIDC + Azure Workload Identity Federation**—zero long-lived Azure service principal secrets stored in GitHub Secrets.
 - **Least-Privilege Permissions & Supply-Chain Hardening:**
-  - Every workflow declares explicit top-level `permissions: contents: read` and elevates permissions (`id-token: write`, `security-events: write`, `packages: write`) only on the specific job that needs them.
+  - Every workflow declares explicit top-level `permissions: contents: read` and elevates permissions (`id-token: write`, `checks: write`, `security-events: write`, `packages: write`) only on the specific job that needs them.
   - Third-party GitHub Actions are pinned to immutable full commit SHAs (with version comments) and kept current via Dependabot / Renovate alongside Go module dependencies.
   - Concurrency groups (`concurrency: { group: ${{ github.workflow }}-${{ github.ref }}, cancel-in-progress: true }`) prevent redundant PR runs while never canceling in-flight `main` or release-tag pipelines.
 - **Environment Protection Rules:** AKS promotions to `staging` and `prod` use GitHub Environments with required approvals and branch/tag protection policies.
