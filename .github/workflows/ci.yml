@@ -4,9 +4,14 @@
 # Runs exclusively on Linux (ubuntu-latest, GOOS=linux) with full root Makefile parity
 # using explicit Go 1.27.4 and standalone module resolution (GOWORK=off — no reliance on
 # gitignored local go.work):
-#   - Change-aware module matrix (isolated services/<svc>/** -> SERVICE=<svc>;
-#     shared libs/**, Makefile, .golangci.yml, qodana.yaml, or
-#     .github/workflows/** -> full-workspace parallel fan-out across all modules).
+#   - Change-aware module matrix:
+#       * isolated services/<svc>/** or libs/<lib>/** -> only affected module(s)
+#         (plus any module declaring a local go.mod replace on a changed module),
+#         with Protobuf checks strictly on libs/proto/**;
+#       * qodana.yaml or root LICENSE -> Qodana Go only (no Go Check / proto fan-out);
+#       * .golangci.yml -> Go Check fan-out across all modules only;
+#       * Makefile, .github/workflows/ci.yml, or push to main -> full-workspace
+#         parallel fan-out across all modules, Protobuf Contracts, and Qodana Go.
 #   - Layered Go quality gates (fmt-check, vet, doc, lint, test-race, build, vuln),
 #     JetBrains Qodana Go static analysis (qodana.yaml, failThreshold: 0) with scoped
 #     SARIF Code Scanning upload, Protobuf contract gates (proto-lint, proto-breaking
@@ -52,6 +57,7 @@ jobs:
       integration_modules: ${{ steps.detect.outputs.integration_modules }}
       has_integration_modules: ${{ steps.detect.outputs.has_integration_modules }}
       run_proto: ${{ steps.detect.outputs.run_proto }}
+      run_qodana: ${{ steps.detect.outputs.run_qodana }}
       golangci_lint_version: ${{ steps.detect.outputs.golangci_lint_version }}
       govulncheck_version: ${{ steps.detect.outputs.govulncheck_version }}
       buf_version: ${{ steps.detect.outputs.buf_version }}
@@ -140,6 +146,19 @@ jobs:
             return 1
           }
 
+          go_mod_replaces_module() {
+            local gomod="$1"
+            local target="github.com/ladrost/princesspink/$2"
+            awk -v target="$target" '
+              { sub(/\/\/.*/, "") }
+              /^[[:space:]]*replace[[:space:]]*\(/ { in_replace = 1; next }
+              in_replace && /^[[:space:]]*\)/ { in_replace = 0; next }
+              in_replace && $1 == target && ($2 == "=>" || $3 == "=>") { found = 1; exit 0 }
+              $1 == "replace" && $2 == target && ($3 == "=>" || $4 == "=>") { found = 1; exit 0 }
+              END { exit(found ? 0 : 1) }
+            ' "$gomod"
+          }
+
           # Parse pinned developer tool versions from root Makefile (single source of truth).
           golangci_lint_version="$(extract_makefile_var GOLANGCI_LINT_VERSION)"
           govulncheck_version="$(extract_makefile_var GOVULNCHECK_VERSION)"
@@ -154,12 +173,15 @@ jobs:
           )
 
           full_workspace="false"
+          go_check_all="false"
           proto_changed="false"
-          declare -A changed_services=()
+          qodana_changed="false"
+          full_workspace_reasons=()
+          declare -A changed_modules=()
 
           if [ "${EVENT_NAME}" = "push" ]; then
             full_workspace="true"
-            proto_changed="true"
+            full_workspace_reasons+=("push")
           else
             # On pull_request, HEAD is the synthetic merge commit (HEAD^1 = base, HEAD^2 = PR head).
             # Diffing HEAD^1..HEAD isolates only files introduced by the PR even if main moved.
@@ -170,39 +192,83 @@ jobs:
             else
               echo "Warning: unable to determine PR base commit; falling back to full-workspace fan-out." >&2
               full_workspace="true"
+              full_workspace_reasons+=("unknown-base-sha")
               changed_files=()
             fi
 
             for path in "${changed_files[@]}"; do
               case "${path}" in
-                libs/proto/*)
+                Makefile|.github/workflows/ci.yml)
                   full_workspace="true"
+                  full_workspace_reasons+=("${path}")
+                  ;;
+                .golangci.yml)
+                  go_check_all="true"
+                  ;;
+                LICENSE|qodana.yaml)
+                  qodana_changed="true"
+                  ;;
+                libs/proto/*)
                   proto_changed="true"
                   ;;
-                LICENSE|libs/*|Makefile|.golangci.yml|qodana.yaml|.github/workflows/*)
-                  full_workspace="true"
-                  ;;
-                services/*/*)
-                  svc="${path#services/}"
-                  svc="${svc%%/*}"
-                  if [ -f "services/${svc}/go.mod" ]; then
-                    changed_services["services/${svc}"]=1
-                  fi
-                  ;;
               esac
+
+              # Map any changed file inside a discovered Go module (libs/* or services/*)
+              # to its owning module via longest-prefix match.
+              best_mod=""
+              for mod in "${all_modules[@]}"; do
+                if [[ "${path}" == "${mod}/"* ]] && [ "${#mod}" -gt "${#best_mod}" ]; then
+                  best_mod="${mod}"
+                fi
+              done
+              if [ -n "${best_mod}" ]; then
+                changed_modules["${best_mod}"]=1
+              fi
             done
+
+            # Under GOWORK=off standalone modules (zero local replace directives),
+            # untouched modules pin immutable commit pseudo-versions and are unaffected
+            # by sibling libs/* edits. If any module explicitly declares a local replace
+            # targeting a changed module, include that dependent transitively.
+            if [ "${full_workspace}" != "true" ] && [ "${#changed_modules[@]}" -gt 0 ]; then
+              added=1
+              while [ "${added}" -eq 1 ]; do
+                added=0
+                for other in "${all_modules[@]}"; do
+                  if [ -n "${changed_modules[${other}]+x}" ]; then
+                    continue
+                  fi
+                  other_gomod="${other}/go.mod"
+                  [ -f "${other_gomod}" ] || continue
+                  for dep in "${!changed_modules[@]}"; do
+                    if go_mod_replaces_module "${other_gomod}" "${dep}"; then
+                      changed_modules["${other}"]=1
+                      added=1
+                      break
+                    fi
+                  done
+                done
+              done
+            fi
           fi
 
           selected_modules=()
-          if [ "${full_workspace}" = "true" ]; then
+          if [ "${full_workspace}" = "true" ] || [ "${go_check_all}" = "true" ]; then
             selected_modules=("${all_modules[@]}")
-          elif [ "${#changed_services[@]}" -gt 0 ]; then
-            mapfile -t selected_modules < <(printf '%s\n' "${!changed_services[@]}" | sort -u)
+          elif [ "${#changed_modules[@]}" -gt 0 ]; then
+            mapfile -t selected_modules < <(printf '%s\n' "${!changed_modules[@]}" | sort -u)
+          fi
+
+          test_modules=()
+          if [ "${full_workspace}" = "true" ]; then
+            test_modules=("${all_modules[@]}")
+          elif [ "${#changed_modules[@]}" -gt 0 ]; then
+            mapfile -t test_modules < <(printf '%s\n' "${!changed_modules[@]}" | sort -u)
           fi
 
           sim_modules=()
           integration_modules=()
-          for mod in "${selected_modules[@]}"; do
+          for mod in "${test_modules[@]}"; do
             if module_has_build_tag "${mod}" "simulation"; then
               sim_modules+=("${mod}")
             fi
@@ -235,6 +301,11 @@ jobs:
             run_proto="true"
           fi
 
+          run_qodana="false"
+          if [ "${#all_modules[@]}" -gt 0 ] && { [ "${full_workspace}" = "true" ] || [ "${qodana_changed}" = "true" ] || [ "${#changed_modules[@]}" -gt 0 ]; }; then
+            run_qodana="true"
+          fi
+
           {
             echo "full_workspace=${full_workspace}"
             echo "modules=${modules_json}"
@@ -244,16 +315,19 @@ jobs:
             echo "integration_modules=${integration_modules_json}"
             echo "has_integration_modules=${has_integration_modules}"
             echo "run_proto=${run_proto}"
+            echo "run_qodana=${run_qodana}"
             echo "golangci_lint_version=${golangci_lint_version}"
             echo "govulncheck_version=${govulncheck_version}"
             echo "buf_version=${buf_version}"
           } >> "${GITHUB_OUTPUT}"
 
-          echo "full_workspace=${full_workspace}"
+          echo "full_workspace=${full_workspace} (reasons: ${full_workspace_reasons[*]:-none})"
+          echo "go_check_all=${go_check_all}"
           echo "selected_modules=${modules_json}"
           echo "sim_modules=${sim_modules_json}"
           echo "integration_modules=${integration_modules_json}"
           echo "run_proto=${run_proto}"
+          echo "run_qodana=${run_qodana}"
           echo "tools: golangci-lint=${golangci_lint_version}, govulncheck=${govulncheck_version}, buf=${buf_version}"
 
   go-check:
@@ -471,7 +545,7 @@ jobs:
     name: Qodana Go
     needs:
       - changes
-    if: needs.changes.outputs.has_modules == 'true'
+    if: needs.changes.outputs.run_qodana == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     permissions:
@@ -587,6 +661,7 @@ jobs:
           TEST_SIM_RESULT: ${{ needs.test-sim.result }}
           TEST_INTEGRATION_RESULT: ${{ needs.test-integration.result }}
           HAS_MODULES: ${{ needs.changes.outputs.has_modules }}
+          RUN_QODANA: ${{ needs.changes.outputs.run_qodana }}
           RUN_PROTO: ${{ needs.changes.outputs.run_proto }}
           HAS_SIM_MODULES: ${{ needs.changes.outputs.has_sim_modules }}
           HAS_INTEGRATION_MODULES: ${{ needs.changes.outputs.has_integration_modules }}
@@ -615,7 +690,7 @@ jobs:
           }
 
           check_gate "go-check" "${HAS_MODULES}" "${GO_CHECK_RESULT}"
-          check_gate "qodana" "${HAS_MODULES}" "${QODANA_RESULT}"
+          check_gate "qodana" "${RUN_QODANA}" "${QODANA_RESULT}"
           check_gate "proto" "${RUN_PROTO}" "${PROTO_RESULT}"
           check_gate "test-sim" "${HAS_SIM_MODULES}" "${TEST_SIM_RESULT}"
           check_gate "test-integration" "${HAS_INTEGRATION_MODULES}" "${TEST_INTEGRATION_RESULT}"
