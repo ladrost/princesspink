@@ -787,6 +787,13 @@ dev-up: require-linux-host ## Start local Linux development stack (PG 19+, encry
 		echo "No compose.yaml found."; \
 		exit 1; \
 	fi; \
+	crlf_scripts="$$(LC_ALL=C find deploy/local -type f -name '*.sh' -exec grep -l -F $$'\r' {} + 2>/dev/null || true)"; \
+	if [ -n "$$crlf_scripts" ]; then \
+		echo "Error: CRLF line endings detected in local Linux shell script(s):" >&2; \
+		printf '%s\n' "$$crlf_scripts" | sed 's/^/  /' >&2; \
+		echo "Normalize them to LF (for example: sed -i 's/\\r\$$//' deploy/local/*.sh deploy/local/*/*.sh) and ensure Git enforces .gitattributes (eol=lf)." >&2; \
+		exit 1; \
+	fi; \
 	./deploy/local/init-secrets.sh; \
 	$(DOCKER) compose up -d; \
 	DOCKER="$(DOCKER)" ./deploy/local/wait-healthy.sh
