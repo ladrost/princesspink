@@ -61,7 +61,7 @@ flowchart LR
 - **Strict Linux-Only Runners & Release Artifacts ([ADR-0023](ADR-0023-linux-binaries-only-for-dev-test-and-prod.md)):** Every workflow job executes strictly on `ubuntu-latest` (Linux) with `GOOS=linux`; `windows-latest` and `macos-latest` runners, Windows/macOS test matrices, and Windows/macOS binary release downloads are strictly omitted across Test and Prod.
 - **Keyless Azure Authentication (OIDC):** Release and deployment workflows authenticate to Microsoft Azure (ACR & AKS) exclusively via **GitHub OIDC + Azure Workload Identity Federation**—zero long-lived Azure service principal secrets stored in GitHub Secrets.
 - **Least-Privilege Permissions & Supply-Chain Hardening:**
-  - Every workflow declares explicit top-level `permissions: contents: read` and elevates permissions (`id-token: write`, `security-events: write`, `packages: write`) only on the specific job that needs them.
+  - Every workflow declares explicit top-level `permissions: contents: read` and elevates permissions (`id-token: write`, `checks: write`, `security-events: write`, `packages: write`) only on the specific job that needs them.
   - Third-party GitHub Actions are pinned to immutable full commit SHAs (with version comments) and kept current via Dependabot / Renovate alongside Go module dependencies.
   - Concurrency groups (`concurrency: { group: ${{ github.workflow }}-${{ github.ref }}, cancel-in-progress: true }`) prevent redundant PR runs while never canceling in-flight `main` or release-tag pipelines.
 - **Environment Protection Rules:** AKS promotions to `staging` and `prod` use GitHub Environments with required approvals and branch/tag protection policies.

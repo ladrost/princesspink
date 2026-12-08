@@ -550,6 +550,7 @@ jobs:
     timeout-minutes: 25
     permissions:
       contents: read
+      checks: write
       security-events: write
     steps:
       - name: Evaluate Qodana token & fork PR policy

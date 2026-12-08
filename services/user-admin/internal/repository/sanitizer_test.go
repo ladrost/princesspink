@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	sharedcfg "github.com/ladrost/princesspink/libs/config"
+	"github.com/ladrost/princesspink/libs/crypto"
 	"github.com/ladrost/princesspink/libs/uuid"
 	"github.com/ladrost/princesspink/services/user-admin/internal/domain"
 	"github.com/ladrost/princesspink/services/user-admin/internal/repository"
@@ -107,13 +108,64 @@ func TestDeriveKEKAndMapPGError(t *testing.T) {
 	if kek == nil || kek.PublicKey() == nil {
 		t.Fatal("DeriveKEK(hex) returned nil key")
 	}
+	wantHexKEK, err := crypto.DeriveKEKFromHex(hexKEK)
+	if err != nil {
+		t.Fatalf("DeriveKEKFromHex() unexpected error: %v", err)
+	}
+	sampleDEK, err := crypto.GenerateDEK()
+	if err != nil {
+		t.Fatalf("GenerateDEK() unexpected error: %v", err)
+	}
+	wrapped, err := crypto.WrapDEK(wantHexKEK.PublicKey(), sampleDEK, []byte("test-kek-parity"))
+	if err != nil {
+		t.Fatalf("WrapDEK() unexpected error: %v", err)
+	}
+	unwrapped, err := crypto.UnwrapDEK(kek, wrapped, []byte("test-kek-parity"))
+	if err != nil || string(unwrapped) != string(sampleDEK) {
+		t.Fatalf("DeriveKEK(hex) did not match crypto.DeriveKEKFromHex: err=%v", err)
+	}
 
+	rawSeed := "raw-high-entropy-key-material-exceeding-32-bytes!"
 	rawKEK, err := repository.DeriveKEK(sharedcfg.EncryptionConfig{
-		KEK:           sharedcfg.NewSecret("raw-high-entropy-key-material-exceeding-32-bytes!"),
+		KEK:           sharedcfg.NewSecret(rawSeed),
 		AEADAlgorithm: sharedcfg.AEADAlgorithmAES256GCM,
 	})
 	if err != nil || rawKEK == nil {
 		t.Fatalf("DeriveKEK(raw) unexpected error: %v", err)
+	}
+	wantRawKEK, err := crypto.DeriveKEKPair([]byte(rawSeed))
+	if err != nil {
+		t.Fatalf("DeriveKEKPair(raw) unexpected error: %v", err)
+	}
+	wrappedRaw, err := crypto.WrapDEK(wantRawKEK.PublicKey(), sampleDEK, []byte("test-raw-parity"))
+	if err != nil {
+		t.Fatalf("WrapDEK(raw) unexpected error: %v", err)
+	}
+	unwrappedRaw, err := crypto.UnwrapDEK(rawKEK, wrappedRaw, []byte("test-raw-parity"))
+	if err != nil || string(unwrappedRaw) != string(sampleDEK) {
+		t.Fatalf("DeriveKEK(raw) did not match crypto.DeriveKEKPair: err=%v", err)
+	}
+
+	// Odd-length hex-character strings are treated as raw key bytes (matching libs/config).
+	oddHex := "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0"
+	oddKEK, err := repository.DeriveKEK(sharedcfg.EncryptionConfig{
+		KEK:           sharedcfg.NewSecret(oddHex),
+		AEADAlgorithm: sharedcfg.AEADAlgorithmAES256GCM,
+	})
+	if err != nil || oddKEK == nil {
+		t.Fatalf("DeriveKEK(odd hex) unexpected error: %v", err)
+	}
+	wantOddKEK, err := crypto.DeriveKEKPair([]byte(oddHex))
+	if err != nil {
+		t.Fatalf("DeriveKEKPair(odd hex) unexpected error: %v", err)
+	}
+	wrappedOdd, err := crypto.WrapDEK(wantOddKEK.PublicKey(), sampleDEK, []byte("test-odd-parity"))
+	if err != nil {
+		t.Fatalf("WrapDEK(odd hex) unexpected error: %v", err)
+	}
+	unwrappedOdd, err := crypto.UnwrapDEK(oddKEK, wrappedOdd, []byte("test-odd-parity"))
+	if err != nil || string(unwrappedOdd) != string(sampleDEK) {
+		t.Fatalf("DeriveKEK(odd hex) did not treat odd-length hex as raw bytes: err=%v", err)
 	}
 
 	pgCases := []struct {
