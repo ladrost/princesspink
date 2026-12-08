@@ -1,7 +1,7 @@
 # `libs/uuid` — Shared RFC 9562 UUIDv7 Utilities
 
 - **Module Path:** `github.com/ladrost/princesspink/libs/uuid`
-- **Go Baseline:** Go 1.27.4+ (standalone Go module verified with `GOWORK=off` in CI; optional local gitignored `go.work`; Linux-only per [`ADR-0023`](../../docs/architecture/ADR-0023-linux-binaries-only-for-dev-test-and-prod.md))
+- **Go Baseline:** Go 1.27.5+ (standalone Go module verified with `GOWORK=off` in CI; optional local gitignored `go.work`; Linux-only per [`ADR-0023`](../../docs/architecture/ADR-0023-linux-binaries-only-for-dev-test-and-prod.md))
 - **License:** [BSD-3-Clause](../../LICENSE)
 - **Governing Specifications:** [`docs/Concept.md`](../../docs/Concept.md), [`ADR-0001`](../../docs/architecture/ADR-0001-minimum-postgresql-version.md), [`ADR-0007`](../../docs/architecture/ADR-0007-shared-uuid-utilities.md), [`ADR-0014`](../../docs/architecture/ADR-0014-compulsory-go-and-open-source-source-code-documentation.md)
 

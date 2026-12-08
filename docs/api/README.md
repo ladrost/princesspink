@@ -33,7 +33,7 @@
 
 ## 1. Overview & Contract-First Principles
 
-**PrincessPink** is an open-source, pure-Go (`Go 1.27.4+`, [`ADR-0011`](../architecture/ADR-0011-go-as-sole-programming-language.md)), multi-module microservice platform modeling scientific population-level human reproduction and generational lineage through a pen-and-paper RPG interface. Every microservice owns its isolated column-/field-encrypted PostgreSQL 19+ schema or encrypted SQLite store ([`docs/domain/data-models.md`](../domain/data-models.md), [`ADR-0024`](../architecture/ADR-0024-quantum-safe-cryptography-encryption-at-rest-and-column-field-encryption.md)) and communicates strictly across explicit, versioned API boundaries.
+**PrincessPink** is an open-source, pure-Go (`Go 1.27.5+`, [`ADR-0011`](../architecture/ADR-0011-go-as-sole-programming-language.md)), multi-module microservice platform modeling scientific population-level human reproduction and generational lineage through a pen-and-paper RPG interface. Every microservice owns its isolated column-/field-encrypted PostgreSQL 19+ schema or encrypted SQLite store ([`docs/domain/data-models.md`](../domain/data-models.md), [`ADR-0024`](../architecture/ADR-0024-quantum-safe-cryptography-encryption-at-rest-and-column-field-encryption.md)) and communicates strictly across explicit, versioned API boundaries.
 
 To prevent tight coupling, implicit breaking changes, and security drift across 35+ independently versioned microservices, PrincessPink mandates **contract-first development** starting in Phase 0 and enforced continuously across Phases 1–5:
 

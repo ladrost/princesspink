@@ -21,7 +21,7 @@ PrincessPink uses a polyglot persistence architecture in which **Azure Database 
 - `sysadmin-service` (`sysadmin.*` schema): Isolated operational execution ledger (`sysadmin.action_executions` sealed immutable on terminal states with `REVOKE DELETE`), target concurrency locks (`sysadmin.action_locks`), and transactional outbox (`sysadmin.outbox_events`) serving Private Technical System Administration with zero grants on gameplay, chat, or PII schemas ([ADR-0016](ADR-0016-technical-system-administration.md)).
 - `sim-clock` and transactional outbox tables used to guarantee atomic state commits and event bus publication.
 
-PrincessPink is currently in early **Phase 1 (Platform Foundation)**—prior to deploying `services/user-admin` or any production schema—already targeting a modern **Go 1.27.4+** toolchain and quantum-safe cryptography ([ADR-0024](ADR-0024-quantum-safe-cryptography-encryption-at-rest-and-column-field-encryption.md)). With **PostgreSQL 19.0 released upstream on 19 November 2026** and launched day-zero on **Azure Database for PostgreSQL Flexible Server** (Public Preview on 19 November 2026, projected to reach multi-region GA well ahead of PrincessPink's Phase 5 production deployment), adopting PostgreSQL 19 immediately avoids a disruptive mid-project major-version upgrade while extending our community security support runway by a full additional year. We need a clear **minimum PostgreSQL major version** that:
+PrincessPink is currently in early **Phase 1 (Platform Foundation)**—prior to deploying `services/user-admin` or any production schema—already targeting a modern **Go 1.27.5+** toolchain and quantum-safe cryptography ([ADR-0024](ADR-0024-quantum-safe-cryptography-encryption-at-rest-and-column-field-encryption.md)). With **PostgreSQL 19.0 released upstream on 19 November 2026** and launched day-zero on **Azure Database for PostgreSQL Flexible Server** (Public Preview on 19 November 2026, projected to reach multi-region GA well ahead of PrincessPink's Phase 5 production deployment), adopting PostgreSQL 19 immediately avoids a disruptive mid-project major-version upgrade while extending our community security support runway by a full additional year. We need a clear **minimum PostgreSQL major version** that:
 
 1. Provides a **full 5-year upstream community security support runway (through November 2031)** aligned with our Phase 1–5 delivery timeline and Azure Database for PostgreSQL Flexible Server trajectory.
 2. Directly supports PrincessPink's domain, online maintenance, graph/lineage query, performance, and security hardening requirements without unnecessary third-party extensions.
@@ -76,7 +76,7 @@ Status verified as of **December 2026** against the PostgreSQL community version
 ## Consequences
 
 ### Positive
-- Single modern, future-proof baseline (**PostgreSQL 19+**) aligned with **Go 1.27.4+** and **ADR-0024** quantum-safe encryption across local dev, CI, and Azure AKS production.
+- Single modern, future-proof baseline (**PostgreSQL 19+**) aligned with **Go 1.27.5+** and **ADR-0024** quantum-safe encryption across local dev, CI, and Azure AKS production.
 - Five-year upstream security support runway (through November 2031) plus lock-free `REPACK (CONCURRENTLY)` for online re-encryption and bloat management.
 - Zero reliance on third-party extensions for time-ordered UUIDs (`uuidv7()`), online repacking, or atomic `ON CONFLICT DO SELECT` upserts.
 

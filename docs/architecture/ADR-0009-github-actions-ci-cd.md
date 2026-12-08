@@ -1,8 +1,8 @@
 # ADR-0009: GitHub Actions CI/CD Architecture (`.github/workflows/`)
 
-- **Status:** Accepted *(Amended 2026-12-05 — Explicit Go `1.27.4` & `GOWORK=off` Standalone Module CI Without Gitignored `go.work`, `qodana.yaml` `make deps` Bootstrap & PostgreSQL 19+ Integration Parity [#128](https://github.com/ladrost/princesspink/issues/128))*
+- **Status:** Accepted *(Amended 2026-12-08 — Explicit Go `1.27.5` & `GOWORK=off` Standalone Module CI Without Gitignored `go.work`, `qodana.yaml` `make deps` Bootstrap & PostgreSQL 19+ Integration Parity [#128](https://github.com/ladrost/princesspink/issues/128), [#129](https://github.com/ladrost/princesspink/issues/129))*
 - **Date:** 2026-11-22
-- **Amended:** 2026-12-05
+- **Amended:** 2026-12-08
 - **Deciders:** PrincessPink Architecture
 - **Related Documents:** [`docs/Concept.md`](../Concept.md), [`README.md`](../../README.md), [`Makefile`](../../Makefile), [`.golangci.yml`](../../.golangci.yml), [`qodana.yaml`](../../qodana.yaml), [`ADR-0001`](ADR-0001-minimum-postgresql-version.md), [`ADR-0005`](ADR-0005-shared-grpc-protobuf-contracts.md), [`ADR-0008`](ADR-0008-multi-module-makefile-build-automation.md), [`ADR-0014`](ADR-0014-compulsory-go-and-open-source-source-code-documentation.md), [`ADR-0023`](ADR-0023-linux-binaries-only-for-dev-test-and-prod.md), [`ADR-0024`](ADR-0024-quantum-safe-cryptography-encryption-at-rest-and-column-field-encryption.md)
 
@@ -10,13 +10,13 @@
 
 ## Context
 
-PrincessPink is hosted on GitHub (`ladrost/princesspink`), structured as a Go 1.27.4+ multi-module repository (`libs/` shared libraries and 25+ independently versioned microservices under `services/`; `go.work` / `go.work.sum` are gitignored optional local developer convenience files) targeting **Azure Container Registry (ACR)** and **Azure Kubernetes Service (AKS)** (Concept §3.5, §6.2 & §7.3).
+PrincessPink is hosted on GitHub (`ladrost/princesspink`), structured as a Go 1.27.5+ multi-module repository (`libs/` shared libraries and 25+ independently versioned microservices under `services/`; `go.work` / `go.work.sum` are gitignored optional local developer convenience files) targeting **Azure Container Registry (ACR)** and **Azure Kubernetes Service (AKS)** (Concept §3.5, §6.2 & §7.3).
 
 A naive monorepo CI pipeline that rebuilds, retests, and redeploys every microservice on every commit does not scale to 25+ services and contradicts PrincessPink's independent per-service semantic versioning (`<service>/v<MAJOR.MINOR.PATCH>`). Conversely, overly fragmented pipelines risk skipping cross-cutting checks when shared `libs/` libraries or Protobuf contracts change.
 
 We need a clear, secure, and maintainable **GitHub Actions CI/CD architecture** under `.github/workflows/` that:
 
-1. Enforces PrincessPink's full quality and security gates (`fmt-check`, `vet`, `golangci-lint`, `-race` tests, fixed-seed simulation tests, `buf` contract checks, `govulncheck`, PostgreSQL 19+ integration tests, and Trivy image scans) with explicit `GO_VERSION: '1.27.4'` and `GOWORK=off` (zero reliance on gitignored `go.work`).
+1. Enforces PrincessPink's full quality and security gates (`fmt-check`, `vet`, `golangci-lint`, `-race` tests, fixed-seed simulation tests, `buf` contract checks, `govulncheck`, PostgreSQL 19+ integration tests, and Trivy image scans) with explicit `GO_VERSION: '1.27.5'` and `GOWORK=off` (zero reliance on gitignored `go.work`).
 2. Runs fast, change-aware pipelines on pull requests while validating the entire workspace whenever shared `libs/` contracts or workspace tooling change.
 3. Runs exclusively on **Linux GitHub Actions runners (`ubuntu-latest`)** and publishes **Linux-only** independently versioned multi-arch (`linux/amd64,linux/arm64`) `distroless/static` container images to ACR using keyless OIDC authentication—never building, testing, or publishing Windows or macOS binaries ([ADR-0023](ADR-0023-linux-binaries-only-for-dev-test-and-prod.md))—and drives GitOps/Helm promotion to Linux AKS (`dev` → `staging` → `prod`).
 
@@ -30,7 +30,7 @@ PrincessPink implements a modular **GitHub Actions** pipeline suite under `.gith
 
 | Workflow File | Trigger | Responsibilities |
 | :--- | :--- | :--- |
-| **`ci.yml`** | `pull_request`, `push` to `main` | Runs strictly on **Linux (`ubuntu-latest`)** ([ADR-0023](ADR-0023-linux-binaries-only-for-dev-test-and-prod.md)) with explicit `GO_VERSION: '1.27.4'` and `GOWORK=off` (never relying on gitignored `go.work`): change detection (`libs/` vs. affected `services/`), Go quality gate (`fmt-check`, `vet`, `doc`, `lint`, `test-race`, `vuln`), JetBrains Qodana (`qodana.yaml` with `bootstrap: make deps`), deterministic simulation tests (`test-sim`), Protobuf `buf lint` + `buf breaking` + clean-diff verification, and Testcontainers integration tests (`test-integration` with **PostgreSQL 19+** `postgres:19-alpine` & NATS). Zero `windows-latest` or `macos-latest` jobs. |
+| **`ci.yml`** | `pull_request`, `push` to `main` | Runs strictly on **Linux (`ubuntu-latest`)** ([ADR-0023](ADR-0023-linux-binaries-only-for-dev-test-and-prod.md)) with explicit `GO_VERSION: '1.27.5'` and `GOWORK=off` (never relying on gitignored `go.work`): change detection (`libs/` vs. affected `services/`), Go quality gate (`fmt-check`, `vet`, `doc`, `lint`, `test-race`, `vuln`), JetBrains Qodana (`qodana.yaml` with `bootstrap: make deps`), deterministic simulation tests (`test-sim`), Protobuf `buf lint` + `buf breaking` + clean-diff verification, and Testcontainers integration tests (`test-integration` with **PostgreSQL 19+** `postgres:19-alpine` & NATS). Zero `windows-latest` or `macos-latest` jobs. |
 | **`release-service.yml`** | Scoped Git tags `<service>/v*.*.*` | Runs strictly on **Linux (`ubuntu-latest`)**: validates that the tag matches `services/<service>/VERSION`, runs full `make check SERVICE=<service>`, builds and pushes a **Linux-only** multi-arch (`linux/amd64,linux/arm64`) hardened `distroless/static` image to ACR (`princesspink.azurecr.io/<service>:<version>` — **zero Windows or macOS binaries or GitHub Release archives published**, per [ADR-0023](ADR-0023-linux-binaries-only-for-dev-test-and-prod.md)), scans with **Trivy** (`--severity HIGH,CRITICAL --exit-code 1`), generates an SBOM/attestation, and triggers GitOps/Helm deployment (`dev` → `staging` → `prod`). |
 | **`security.yml`** | Weekly schedule (`cron`) + `workflow_dispatch` | Runs strictly on **Linux (`ubuntu-latest`)**: full-workspace `govulncheck` across all `libs/` and `services/` modules, CodeQL static analysis for Go, and container vulnerability re-scans of active Linux ACR images so newly disclosed CVEs are caught even between code changes. |
 
@@ -99,5 +99,5 @@ flowchart LR
 
 ### Trade-offs & Operational Notes
 - **Scoped Tag Discipline:** Releasing a microservice requires updating `services/<service>/VERSION` and pushing the matching `<service>/v<VERSION>` tag (`make tag SERVICE=<svc>`); CI fails fast if the tag and `VERSION` file diverge.
-- **GitHub Actions Minute & Cache Management:** Caching the Go build/module cache (`actions/setup-go` using workflow-level `GO_VERSION: '1.27.4'` and `cache-dependency-path` matching `**/go.mod` and `**/go.sum` without relying on gitignored `go.work`) and `golangci-lint` cache per module is essential to keep full-workspace runs triggered by `libs/` edits fast. Similarly, `qodana.yaml` runs `bootstrap: make deps` so Qodana downloads dependencies across every standalone module without requiring a root `go.work` or `go.mod`.
+- **GitHub Actions Minute & Cache Management:** Caching the Go build/module cache (`actions/setup-go` using workflow-level `GO_VERSION: '1.27.5'` and `cache-dependency-path` matching `**/go.mod` and `**/go.sum` without relying on gitignored `go.work`) and `golangci-lint` cache per module is essential to keep full-workspace runs triggered by `libs/` edits fast. Similarly, `qodana.yaml` runs `bootstrap: make deps` so Qodana downloads dependencies across every standalone module without requiring a root `go.work` or `go.mod`.
 - **Phased Activation:** During Phase 0 (before `libs/` and `services/` modules exist), `Makefile` targets exit cleanly when no Go modules are present, allowing `ci.yml` to be enabled incrementally in Phase 1 as the first `libs/` modules and `user-admin` are committed.

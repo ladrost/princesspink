@@ -49,7 +49,7 @@ Once microservices begin releasing under PrincessPink's **independent per-servic
 | **`main` branch** | Supported | Active development and security fixes. |
 | **Latest release per microservice (`<service>/vX.Y.Z`)** | Supported | Security fixes are published as independent patch or minor releases for each affected service. |
 | **Older microservice releases** | Not supported | Users and operators are expected to upgrade to the latest release of the affected service. |
-| **Go Toolchain (`go.mod` / CI)** | **Go 1.27.4+** (`GO_VERSION: '1.27.4'`, `GOWORK=off`) | Aligned with the upstream [Go Security Policy](https://go.dev/security/policy) (two most recent Go major releases) and native Go 1.27 PQ cryptography (`crypto/mlkem`, `crypto/mldsa`, `crypto/hpke`). |
+| **Go Toolchain (`go.mod` / CI)** | **Go 1.27.5+** (`go 1.27.5`, `GO_VERSION: '1.27.5'`, `GOWORK=off`) | Aligned with the upstream [Go Security Policy](https://go.dev/security/policy) (two most recent Go major releases) and native Go 1.27.5 PQ cryptography (`crypto/mlkem`, `crypto/mldsa`, `crypto/hpke`, `crypto/tls` key-share hardening & `cmd/go` ML-DSA SumDB verification). |
 | **Target Binaries & OS ([ADR-0023](docs/architecture/ADR-0023-linux-binaries-only-for-dev-test-and-prod.md))** | **Linux only (`linux/amd64`, `linux/arm64`)** | Windows (`windows/*`) and macOS (`darwin/*`) binaries are neither built, tested, published, nor supported in Dev, Test, or Prod. |
 | **PostgreSQL Baseline ([ADR-0001](docs/architecture/ADR-0001-minimum-postgresql-version.md))** | **PostgreSQL 19+** | Supported through upstream PostgreSQL 19 security runway (~November 2031). |
 

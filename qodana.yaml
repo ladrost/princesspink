@@ -3,7 +3,7 @@
 # Docs: https://www.jetbrains.com/help/qodana/configuration-reference.html
 version: "1.0"
 
-# Run Qodana for Go in native mode so analysis uses the Go 1.27.4+ toolchain
+# Run Qodana for Go in native mode so analysis uses the Go 1.27.5+ toolchain
 # installed via actions/setup-go in CI (without relying on gitignored go.work)
 # and natively on Linux developer hosts per ADR-0023, instead of an older Go SDK
 # bundled in the Docker container image.
