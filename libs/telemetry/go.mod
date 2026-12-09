@@ -4,7 +4,7 @@ go 1.27.5
 
 require (
 	github.com/gin-gonic/gin v1.12.0
-	github.com/ladrost/princesspink/libs/config v0.0.0-20261204160745-90bf2d1fb3a6
+	github.com/ladrost/princesspink/libs/config v0.1.0
 	github.com/nats-io/nats.go v1.56.0
 	github.com/prometheus/client_golang v1.25.0
 	github.com/prometheus/otlptranslator v1.0.0
