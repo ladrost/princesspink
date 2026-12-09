@@ -1,7 +1,7 @@
 # PrincessPink — Developer Guide
 
-- **Status:** Authoritative Engineering Guide *(Phase 1 — Platform Foundation In Progress: Waves 1A & 1B complete & signed off [12 of 25 board tasks Done] — `Makefile`, all six `libs/{uuid,config,logging,telemetry,proto,crypto}`, Linux CI/Qodana, PQ Hybrid TLS 1.3 / `EncryptionConfig` / PG 19+ guardrails, and local Linux PG 19+ `compose.yaml` complete; active playbook across Phases 1–5)*
-- **Last Updated:** 2026-12-08
+- **Status:** Authoritative Engineering Guide *(Phase 1 — Platform Foundation In Progress: Waves 1A–1B & early Wave 1C complete [14 of 26 board tasks Done] — `Makefile`, all six `libs/{uuid,config,logging,telemetry,proto,crypto}` [incl. `P1-22` EU GDPR contracts], Linux CI/Qodana, PQ Hybrid TLS 1.3 / `EncryptionConfig` / PG 19+ guardrails, local Linux PG 19+ `compose.yaml`, and `services/user-admin` scaffold `P1-10` complete; active playbook across Phases 1–5)*
+- **Last Updated:** 2026-12-09
 - **License:** [BSD-3-Clause](../LICENSE)
 - **Go Baseline:** Go **1.27.5+** (`go 1.27.5` in every standalone `go.mod`, `GO_VERSION: '1.27.5'`, `GOWORK=off` in CI; optional local gitignored `go.work` via `make work-use`, [`ADR-0011`](architecture/ADR-0011-go-as-sole-programming-language.md))
 - **Target OS & Binaries:** **Linux binaries exclusively** (`GOOS=linux`, `CGO_ENABLED=0`, `linux/amd64` & `linux/arm64` across Dev, Test & Prod; [`ADR-0023`](architecture/ADR-0023-linux-binaries-only-for-dev-test-and-prod.md))
@@ -164,7 +164,7 @@ make check
 make doc
 ```
 
-> **Phase 1 Progress Note:** PrincessPink is in **Phase 1 — Platform Foundation** ([`docs/ROADMAP.md` §6](ROADMAP.md#6-phase-1--platform-foundation-kanban--scrum-task-board), **12 of 25 board tasks complete — Waves 1A & 1B signed off**). All six shared platform modules `libs/{uuid,config,logging,telemetry,proto,crypto}`, root `Makefile` `MODULE=`/`SERVICE=` scoping, Linux-only GitHub Actions CI with JetBrains Qodana (`.github/workflows/ci.yml`, Go `1.27.5`, `GOWORK=off`), PQ Hybrid TLS 1.3 / `EncryptionConfig` / PostgreSQL 19+ guardrails (`P1-21` / `#132`), the Quantum-Safe / PostgreSQL 19+ baseline (`P1-81` / `#128`, `ADR-0024`), and the local Linux PG 19+ / AES-256 NATS `compose.yaml` + `deploy/local/` stack (`P1-09` / `#109`, `make dev-up` / `make dev-down`) are complete; remaining Phase 1 board tasks deliver Wave 1C EU GDPR contracts (`P1-22`, [`ADR-0025`](architecture/ADR-0025-eu-gdpr-compliance-and-user-data-subject-rights.md)), `services/user-admin` + EU GDPR engine & local setup automation (`P1-10`–`P1-14`, `P1-23`–`P1-24`, `P1-15`–`P1-16`), and Wave 1D service doc templates (`P1-17` / `#16`), release/security workflows (`P1-18` / `#117`), and the Go upgrade checklist (`P1-19` / `#75`).
+> **Phase 1 Progress Note:** PrincessPink is in **Phase 1 — Platform Foundation** ([`docs/ROADMAP.md` §6](ROADMAP.md#6-phase-1--platform-foundation-kanban--scrum-task-board), **14 of 26 board tasks complete — Waves 1A–1B & `P1-22`/`P1-10` signed off**). All six shared platform modules `libs/{uuid,config,logging,telemetry,proto,crypto}` (including `P1-22` EU GDPR contracts [`ADR-0025`](architecture/ADR-0025-eu-gdpr-compliance-and-user-data-subject-rights.md)), root `Makefile` `MODULE=`/`SERVICE=` scoping, Linux-only GitHub Actions CI with JetBrains Qodana (`.github/workflows/ci.yml`, Go `1.27.5`, `GOWORK=off`), PQ Hybrid TLS 1.3 / `EncryptionConfig` / PostgreSQL 19+ guardrails (`P1-21` / `#132`), the Quantum-Safe / PostgreSQL 19+ baseline (`P1-81` / `#128`, `ADR-0024`), the local Linux PG 19+ / AES-256 NATS `compose.yaml` + `deploy/local/` stack (`P1-09` / `#109`, `make dev-up` / `make dev-down`), and the `services/user-admin` scaffold + 23-table PG 19+ migrations (`P1-10` / `#110`) are complete; remaining Phase 1 board tasks deliver Wave 1C **`P1-25`** (independent SemVer `VERSION`/`libs/<name>/v0.1.0` tags for all six `libs/*` modules & `go.mod` reference migration off pseudo-versions), remaining `services/user-admin` + EU GDPR engine & local setup automation (`P1-11`–`P1-14`, `P1-23`–`P1-24`, `P1-15`–`P1-16`), and Wave 1D module/service doc templates (`P1-17` / `#16`), release/security workflows (`P1-18` / `#117`), and the Go upgrade checklist (`P1-19` / `#75`).
 
 #### Multi-Module Repository & Optional Local `go.work` Rules
 
@@ -178,7 +178,7 @@ make tidy           # Tidies go.mod / go.sum across all modules (or MODULE=<path
 make deps           # Downloads and verifies standalone module checksums (`go mod verify`)
 ```
 
-**Important Multi-Module Pitfall:** A local gitignored `go.work` lets you develop changes across `libs/` and `services/` conveniently without temporary `replace` directives—**never** commit local filesystem `replace` directives inside `services/*/go.mod` and **never** rely on `go.work` for CI builds. Always run `GOWORK=off make check` before pushing to prove every standalone `go.mod` resolves cleanly on its own!
+**Important Multi-Module Pitfall:** A local gitignored `go.work` lets you prototype changes across `libs/` and `services/` conveniently without temporary `replace` directives—**never** commit local filesystem `replace` directives inside any `go.mod`, **never** pin internal `github.com/ladrost/princesspink/libs/*` dependencies to raw commit pseudo-versions (`v0.0.0-...`), and **never** rely on `go.work` for CI builds. Always follow the two-PR cross-module release workflow in [§10.3](#103-github-actions-cicd-parity--independent-semver-releases) and run `GOWORK=off make check` before pushing to prove every standalone `go.mod` resolves cleanly against tagged `libs/<name>/v<VERSION>` releases!
 
 #### Recommended IDE Configuration
 
@@ -255,7 +255,7 @@ Using a single multi-module Git repository must **never** turn PrincessPink into
 2. **Zero Cross-Schema Foreign Keys or SQL Joins:** Each of the **8 PostgreSQL 19+ schemas** (`user_admin.*`, `website.*`, `chat.*`, `character_registry.*`, `sim_clock.*`, `gamification.*`, `stats.*`, `sysadmin.*`) belongs to a single Bounded Context with its own isolated Root KEK (`ADR-0024`). Cross-context IDs (`owner_user_id`, `group_id`, `character_id`) are opaque `UUID` values validated over PQ mTLS gRPC (`libs/proto`) or reconciled via NATS JetStream events.
 3. **Single-Writer Principle per Schema:** Exactly one microservice mutates each schema (for example, only `character-registry` writes `character_registry.*`; `sheet-aggregator` and `attr-*` hold **zero** PostgreSQL credentials; `frontend-*` pods hold **zero** PostgreSQL credentials and have zero network route to `snet-postgresql`).
 4. **Least-Privilege Migrator vs. App Roles (`ADR-0017`):** Runtime serving pods connect as `<schema>_app` (DML only; `REVOKE UPDATE, DELETE` on append-only ledgers). Schema migrations execute strictly in ephemeral `<service> migrate` Jobs connecting as `<schema>_migrator` (DDL only).
-5. **Independent Service Semantic Versioning:** Every microservice owns its own `services/<service-name>/VERSION` file and release tag `<service-name>/v<MAJOR.MINOR.PATCH>`. Services must remain wire-compatible across staggered releases via `buf breaking` (`ADR-0005`).
+5. **Independent Module & Service Semantic Versioning:** Every shared library (`libs/<name>/VERSION`, Go submodule tag `libs/<name>/v<MAJOR.MINOR.PATCH>`) and every microservice (`services/<service-name>/VERSION`, deployment tag `<service-name>/v<MAJOR.MINOR.PATCH>`) evolves on its own independent SemVer cadence. Services must remain wire-compatible across staggered releases via `buf breaking` (`ADR-0005`).
 
 ### 3.3 Canonical Microservice Layout & Scaffolding Walkthrough
 
@@ -1286,13 +1286,34 @@ GitHub Actions workflows under `.github/workflows/` ([`ADR-0009`](architecture/A
 
 - **`ci.yml` (PR & `main` — *Active on `main` via `P1-07`/`#108`, `P1-08`/`#17`, & `P1-81`/`#128`, alongside Go `.github/dependabot.yml`*):** Runs with explicit `GO_VERSION: '1.27.5'` and `GOWORK: off` (zero reliance on gitignored `go.work`); change-aware module matrix (`MODULE=<path>` / `SERVICE=<svc>` strictly for affected `libs/<lib>/**` or `services/<svc>/**` modules; `qodana.yaml` / root `LICENSE` scoped to `Qodana Go` only; `.golangci.yml` scoped to workspace-wide `Go Check`; full-workspace fan-out on `Makefile`, `.github/workflows/ci.yml`, or `push` to `main`), running `make check`, `make doc`, JetBrains Qodana (`qodana.yaml` with `bootstrap: make deps`, `failThreshold: 0`), `make test-sim`, `make test-integration` (`postgres:19-alpine` + NATS), and `make proto-lint` / `make proto-breaking` / `make proto-gen-check`.
 - **`security.yml` (Weekly & On-Demand — *Planned in `P1-18`/`#117`*):** Full-workspace `govulncheck`, CodeQL for Go, and Trivy re-scans of active Linux ACR images.
+- **Independent Shared Library Versioning (`libs/<name>/v<MAJOR.MINOR.PATCH>`, Go Multi-Module VCS Specification):**
+  - Every shared library (`libs/{uuid,config,logging,telemetry,proto,crypto}`) maintains its own single-line SemVer file `libs/<name>/VERSION` (initialized at `0.1.0`) and is released via annotated **Go submodule-prefixed Git tags** (`libs/<name>/v<VERSION>`, e.g., `libs/uuid/v0.1.0`), distinct from microservice deployment tags (`<service>/v<VERSION>`, which trigger `release-service.yml`).
+  - **Pre-`1.0` (`v0.x.y`) vs. `v2+` Major-Suffix Rules:** All six `libs/*` modules stay on pre-`1.0` semantic versions (`v0.1.0`, `v0.x.y`) through Phases 1–4 so each library evolves on its own independent minor/patch cadence while keeping clean Go import paths (`github.com/ladrost/princesspink/libs/<name>`) without `/v2` module-path suffixes. Once a library stabilizes at `v1.0.0`, any breaking API change must obey Go Semantic Import Versioning (incrementing the module path to `.../v2` and tagging `libs/<name>/v2.0.0`).
+  - **Two-PR Cross-Module Release Workflow Under `GOWORK=off`:**
+    1. *Optional Local Prototyping:* When developing a library change alongside a consuming library or microservice, initialize a local gitignored `go.work` (`make work-use && make work-sync`) so both modules compile together without adding `replace` directives. Remember to remove or disable `go.work` (`GOWORK=off`) before final verification (and note `make qodana` forbids `GOWORK=off` while `go.work` exists).
+    2. *PR 1 — Library Release:* Land the library change and bump `libs/<name>/VERSION` (and its `README.md` version metadata) in its own PR, verify `GOWORK=off make check MODULE=libs/<name>`, and merge to `main`. Maintainers then cut and push the immutable Go submodule tag (in topological order when stacked libraries change: leaf `uuid`/`config`/`crypto` → `logging`/`telemetry` → `proto`):
+       ```bash
+       make versions                           # Verify all libs/* & services/* SemVer files and tags
+       make tag MODULE=libs/config             # Creates annotated tag `libs/config/v0.1.1`
+       git push origin libs/config/v0.1.1      # Publishes immutable Go submodule tag
+       ```
+    3. *PR 2 — Consumer Adoption:* In each consuming `libs/*` or `services/*` module, update to the tagged release with zero `replace` directives and zero `v0.0.0-` internal pseudo-versions:
+       ```bash
+       cd services/user-admin
+       GOWORK=off go get github.com/ladrost/princesspink/libs/config@v0.1.1
+       GOWORK=off go mod tidy
+       cd ../..
+       GOWORK=off make check SERVICE=user-admin
+       ```
+  - **`sum.golang.org` Tag Immutability (Non-Negotiable):** Once a `libs/<name>/v<VERSION>` tag is pushed and fetched by Go's module proxy (`proxy.golang.org`) and checksum database (`sum.golang.org`), its checksum is permanently immutable. **Never** delete, re-tag, or force-move a published Go module tag—always fix forward by bumping `libs/<name>/VERSION` to the next patch or minor version (e.g., `0.1.1` → `0.1.2`).
+  - **Dependabot Alignment (`.github/dependabot.yml`):** Because `.github/dependabot.yml` scans `gomod` across `/libs/*` and `/services/*` with `minor-and-patch` grouping, publishing real SemVer tags (`libs/<name>/v0.x.y`) enables Dependabot to propose clean internal library updates automatically once new library tags land on `main`.
 - **`release-service.yml` (Scoped Git Tag `<service>/v<MAJOR.MINOR.PATCH>` — *Planned in `P1-18`/`#117`*):**
   - Each microservice maintains its own SemVer in `services/<service>/VERSION` and release notes in `services/<service>/CHANGELOG.md`.
   - **Do NOT create Git tags in feature PRs.** After merge to `main`, maintainers bump `VERSION` / `CHANGELOG.md` and run:
     ```bash
-    make versions                        # Inspect all service versions
+    make versions                        # Inspect all libs/* & services/* versions and tags
     make tag SERVICE=user-admin          # Creates annotated tag `user-admin/v0.1.0`
-    git push upstream user-admin/v0.1.0  # Triggers release-service.yml
+    git push origin user-admin/v0.1.0    # Triggers release-service.yml
     ```
   - `release-service.yml` verifies tag == `VERSION`, runs `make check SERVICE=<svc>`, builds and pushes a Linux multi-arch (`linux/amd64,linux/arm64`) `distroless/static` image to private ACR via **keyless Azure OIDC**, gates on **Trivy** (`HIGH,CRITICAL`), attaches an SBOM/attestation, and promotes via GitOps (`dev` → `staging` → `prod`). Zero Windows or macOS binaries are ever published.
 

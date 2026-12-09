@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: BSD-3-Clause
 # PrincessPink — Multi-Module Go Microservices Makefile
 # Aligned with docs/Concept.md, standalone multi-module libs/* & services/* layout
-# (with optional local gitignored go.work), independent per-service versioning,
+# (with optional local gitignored go.work), independent per-module versioning,
 # and the strict Linux-binaries-only policy for Dev, Test, and Prod (ADR-0023).
 
 SHELL        := /usr/bin/env bash
@@ -173,7 +173,9 @@ help: ## Display this help message
 	@printf "  make proto-lint                           # Lint Protobuf contracts under libs/proto/\n"
 	@printf "  make proto-gen-check                      # Verify committed Go stubs under libs/proto/gen/go/\n"
 	@printf "  make docker-build SERVICE=sim-dna         # Build versioned Linux container image\n"
-	@printf "  make tag SERVICE=attr-eye-color           # Create scoped git tag (<service>/v<VERSION>)\n\n"
+	@printf "  make versions                             # List all libs/* & services/* modules and semantic versions\n"
+	@printf "  make tag MODULE=libs/uuid                 # Create Go submodule tag (libs/<name>/v<VERSION>)\n"
+	@printf "  make tag SERVICE=user-admin               # Create service release tag (<service>/v<VERSION>)\n\n"
 
 # ------------------------------------------------------------------------------
 # Go Workspace & Dependencies
@@ -619,43 +621,98 @@ proto-gen-check: ## Regenerate Protobuf stubs and verify zero uncommitted diffs 
 	fi
 
 # ------------------------------------------------------------------------------
-# Independent Microservice Versioning
+# Independent Module & Microservice Versioning
 # ------------------------------------------------------------------------------
 ##@ Versioning
 
 .PHONY: versions
-versions: ## List all discovered microservices and their independent semantic versions
-	@if [ -z "$(SERVICES)" ]; then \
-		echo "No microservices found under services/."; \
+versions: ## List all discovered libs/* and services/* modules with their independent semantic versions and tags
+	@if [ -z "$(TARGET_MODULES)" ]; then \
+		echo "No Go modules found under libs/ or services/."; \
 		exit 0; \
 	fi; \
-	printf "%-30s %s\n" "SERVICE" "VERSION"; \
-	printf "%-30s %s\n" "-------" "-------"; \
-	for svc in $(SERVICES); do \
-		if [ -f "services/$$svc/VERSION" ]; then \
-			ver="$$(tr -d '[:space:]' < "services/$$svc/VERSION")"; \
-		else \
-			ver="0.0.0-dev (missing VERSION file)"; \
+	printf "%-30s %-14s %s\n" "MODULE" "VERSION" "TAG"; \
+	printf "%-30s %-14s %s\n" "------" "-------" "---"; \
+	semver_re='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$$'; \
+	invalid=0; \
+	for mod in $(TARGET_MODULES); do \
+		if [ ! -f "$$mod/go.mod" ]; then \
+			echo "Error: Go module not found at $$mod/go.mod" >&2; \
+			exit 1; \
 		fi; \
-		printf "%-30s %s\n" "$$svc" "$$ver"; \
-	done
+		ver_file="$$mod/VERSION"; \
+		if [ ! -f "$$ver_file" ]; then \
+			printf "%-30s %-14s %s\n" "$$mod" "MISSING" "INVALID (missing VERSION file)"; \
+			invalid=1; \
+			continue; \
+		fi; \
+		line_count="$$(awk 'END { print NR }' "$$ver_file")"; \
+		ver="$$(tr -d '\r\n' < "$$ver_file")"; \
+		if [ "$$line_count" -ne 1 ] || [[ ! "$$ver" =~ $$semver_re ]]; then \
+			display_ver="$$(tr '\r\n' ' ' < "$$ver_file" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$$//')"; \
+			if [ -z "$$display_ver" ]; then display_ver="EMPTY"; fi; \
+			printf "%-30s %-14s %s\n" "$$mod" "$$display_ver" "INVALID (expected single-line SemVer X.Y.Z)"; \
+			invalid=1; \
+			continue; \
+		fi; \
+		if [[ "$$mod" == libs/* ]]; then \
+			tag="$$mod/v$$ver"; \
+		else \
+			svc="$${mod#services/}"; \
+			tag="$$svc/v$$ver"; \
+		fi; \
+		printf "%-30s %-14s %s\n" "$$mod" "$$ver" "$$tag"; \
+	done; \
+	if [ "$$invalid" -ne 0 ]; then \
+		echo "Error: one or more modules have a missing or malformed SemVer VERSION file (expected single-line MAJOR.MINOR.PATCH)." >&2; \
+		exit 1; \
+	fi
 
 .PHONY: tag
-tag: ## Create an annotated scoped Git tag '<SERVICE>/v<VERSION>' (requires SERVICE=<name>)
-	@if [ -z "$(SCOPE_MODULE)" ] || [ -z "$(TARGET_SERVICES)" ]; then \
-		echo "Error: SERVICE is required (e.g. make tag SERVICE=sim-gamete-surface or MODULE=services/sim-gamete-surface)" >&2; \
+tag: ## Create annotated tag ('libs/<name>/v<VERSION>' for MODULE=libs/<name>, or '<service>/v<VERSION>' for SERVICE=<name>)
+	@if [ -z "$(SCOPE_MODULE)" ]; then \
+		echo "Error: MODULE=libs/<name> or SERVICE=<name> (or MODULE=services/<name>) is required (e.g. make tag MODULE=libs/uuid or make tag SERVICE=user-admin)." >&2; \
 		exit 1; \
 	fi; \
-	svc="$(TARGET_SERVICES)"; \
-	ver_file="services/$$svc/VERSION"; \
+	mod="$(SCOPE_MODULE)"; \
+	if [ ! -f "$$mod/go.mod" ]; then \
+		echo "Error: Go module not found at $$mod/go.mod." >&2; \
+		exit 1; \
+	fi; \
+	ver_file="$$mod/VERSION"; \
 	if [ ! -f "$$ver_file" ]; then \
 		echo "Error: $$ver_file not found." >&2; \
 		exit 1; \
 	fi; \
-	ver="$$(tr -d '[:space:]' < "$$ver_file")"; \
-	tag="$$svc/v$$ver"; \
+	semver_re='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$$'; \
+	line_count="$$(awk 'END { print NR }' "$$ver_file")"; \
+	ver="$$(tr -d '\r\n' < "$$ver_file")"; \
+	if [ "$$line_count" -ne 1 ] || [[ ! "$$ver" =~ $$semver_re ]]; then \
+		echo "Error: invalid semantic version in $$ver_file (expected single-line MAJOR.MINOR.PATCH, e.g. 0.1.0)." >&2; \
+		exit 1; \
+	fi; \
+	if [[ "$$mod" == libs/* ]]; then \
+		tag="$$mod/v$$ver"; \
+		label="$$mod"; \
+		is_lib=1; \
+	else \
+		svc="$${mod#services/}"; \
+		tag="$$svc/v$$ver"; \
+		label="$$svc"; \
+		is_lib=0; \
+	fi; \
+	if git rev-parse --verify --quiet "refs/tags/$$tag" >/dev/null; then \
+		echo "Error: Git tag '$$tag' already exists. Never delete or force-move published tags; bump $$ver_file to a new semantic version instead." >&2; \
+		exit 1; \
+	fi; \
 	echo "==> Creating Git tag $$tag"; \
-	git tag -a "$$tag" -m "Release $$svc v$$ver"
+	git tag -a "$$tag" -m "Release $$label v$$ver"; \
+	echo "Next step: push the tag once verified on main (for example: git push origin $$tag)."; \
+	if [ "$$is_lib" -eq 1 ]; then \
+		echo "WARNING: Published Go module tags recorded in sum.golang.org are permanently immutable — never delete or force-move '$$tag' after pushing; bump $$ver_file for any follow-up change."; \
+	else \
+		echo "WARNING: Published release tags are immutable — never delete or force-move '$$tag' after pushing; bump $$ver_file for any follow-up release."; \
+	fi
 
 # ------------------------------------------------------------------------------
 # Containers (ACR / AKS) & Local Development

@@ -1,8 +1,8 @@
 # ADR-0008: Multi-Module Developer Workflow & Build Automation (`Makefile`)
 
-- **Status:** Accepted *(Amended 2026-12-05 — Optional Local Gitignored `go.work` Workflow & Standalone CI Parity [#128](https://github.com/ladrost/princesspink/issues/128))*
+- **Status:** Accepted *(Amended 2026-12-05 — Optional Local Gitignored `go.work` Workflow & Standalone CI Parity [#128](https://github.com/ladrost/princesspink/issues/128); Amended 2026-12-09 — Independent Shared-Library SemVer `libs/*/VERSION` & `libs/<name>/v<VERSION>` Tagging Support in `versions` and `tag`)*
 - **Date:** 2026-11-22
-- **Amended:** 2026-12-05
+- **Amended:** 2026-12-09
 - **Deciders:** PrincessPink Architecture
 - **Related Documents:** [`docs/Concept.md`](../Concept.md), [`docs/SETUP.md`](../SETUP.md), [`README.md`](../../README.md), [`Makefile`](../../Makefile), [`.gitignore`](../../.gitignore), [`.golangci.yml`](../../.golangci.yml), [`qodana.yaml`](../../qodana.yaml), [`ADR-0005`](ADR-0005-shared-grpc-protobuf-contracts.md), [`ADR-0006`](ADR-0006-shared-configuration-library.md), [`ADR-0009`](ADR-0009-github-actions-ci-cd.md), [`ADR-0014`](ADR-0014-compulsory-go-and-open-source-source-code-documentation.md), [`ADR-0017`](ADR-0017-system-setup-and-bootstrap-process.md), [`ADR-0023`](ADR-0023-linux-binaries-only-for-dev-test-and-prod.md), [`ADR-0024`](ADR-0024-quantum-safe-cryptography-encryption-at-rest-and-column-field-encryption.md)
 
@@ -27,7 +27,7 @@ PrincessPink adopts a single root **GNU `Makefile`** as the canonical developer 
 ### 1. Workspace Discovery & Single-Module / Single-Service Scoping
 
 - **Automatic Module Discovery:** The `Makefile` dynamically discovers all Go modules under `libs/*/go.mod` (`LIBS_MODULES`) and `services/*/go.mod` (`SERVICE_MODULES`), gracefully handling the pre-module state when no modules exist yet.
-- **Optional Scoping via `MODULE=<path>` or `SERVICE=<name>`:** Module targets (`deps`, `tidy`, `fmt`, `fmt-check`, `vet`, `lint`, `doc`, `qodana`, `vuln`, `test`, `test-race`, `test-cover`, `test-sim`, `test-integration`, `bench`, `generate`, and `check`) run across the full workspace by default, or narrow deterministically to a single shared library or microservice via `MODULE=<path>` (e.g., `make check MODULE=libs/uuid`, `make doc MODULE=libs/config`, `make check MODULE=services/user-admin`) or shorthand `SERVICE=<service-name>` (e.g., `make test-race SERVICE=user-admin`, `make build SERVICE=sim-gamete-surface`). Service-only targets (`build`, `tag`, `docker-*`) accept `SERVICE=<name>` or `MODULE=services/<name>` and reject library paths.
+- **Optional Scoping via `MODULE=<path>` or `SERVICE=<name>`:** Module targets (`deps`, `tidy`, `fmt`, `fmt-check`, `vet`, `lint`, `doc`, `qodana`, `vuln`, `test`, `test-race`, `test-cover`, `test-sim`, `test-integration`, `bench`, `generate`, `versions`, and `check`) run across the full workspace by default, or narrow deterministically to a single shared library or microservice via `MODULE=<path>` (e.g., `make check MODULE=libs/uuid`, `make doc MODULE=libs/config`, `make check MODULE=services/user-admin`) or shorthand `SERVICE=<service-name>` (e.g., `make test-race SERVICE=user-admin`, `make build SERVICE=sim-gamete-surface`). Versioning tag creation (`tag`) accepts either `MODULE=libs/<name>` (creating Go submodule-prefixed tags `libs/<name>/v<VERSION>`) or `SERVICE=<name>` / `MODULE=services/<name>` (creating service deployment tags `<service>/v<VERSION>`). Service-only binary/container targets (`build`, `docker-*`) accept `SERVICE=<name>` or `MODULE=services/<name>` and reject library paths.
 - **Strict Linux-Binaries-Only Enforcement ([ADR-0023](ADR-0023-linux-binaries-only-for-dev-test-and-prod.md)):** Pins `GOOS := linux` (never auto-detecting Windows or macOS from the host) with parse-time guards failing fast if `GOOS != linux` or if `PLATFORMS` includes any non-`linux/*` entry, and enforces a `require-linux-host` check (`uname -s == Linux`) on all test and benchmark targets so Windows and macOS binaries are never built, tested, published, or used in Dev, Test, or Prod.
 - **Strict Shell Execution:** Uses `SHELL := /usr/bin/env bash` with `.SHELLFLAGS := -euo pipefail -c` so subshell errors and unset variables fail immediately rather than silently continuing.
 - **Self-Documenting CLI:** Defaults to `make help`, parsing `##@` section headers and `##` target descriptions to display usage and concrete examples.
@@ -41,7 +41,7 @@ PrincessPink adopts a single root **GNU `Makefile`** as the canonical developer 
 | **Testing** | `test`, `test-race`, `test-cover`, `test-sim`, `test-integration`, `bench` | Execute **Linux** unit tests, race detection (`-race -count=1`), atomic coverage HTML reports, fixed-seed simulation cohorts (`-tags=simulation`), Testcontainers integration suites (`-tags=integration`), and benchmarks (guarded by `require-linux-host` per [ADR-0023](ADR-0023-linux-binaries-only-for-dev-test-and-prod.md)). |
 | **Code Quality & Security** | `fmt`, `fmt-check`, `vet`, `lint`, `doc`, `qodana`, `vuln`, `check` | Format with `gofmt -s`, run `go vet`, `golangci-lint` (using root [`.golangci.yml`](../../.golangci.yml) enforcing [ADR-0014](ADR-0014-compulsory-go-and-open-source-source-code-documentation.md)), render `go doc -all -ex`, run JetBrains Qodana ([`qodana.yaml`](../../qodana.yaml), loading `QODANA_TOKEN` from environment or gitignored `QODANA_TOKEN_FILE` `.local/secrets/qodana-token`), run `govulncheck`, and aggregate core gates into `make check`. |
 | **Contracts & Generation** | `generate`, `proto-lint`, `proto-breaking`, `proto-gen`, `proto-gen-check` | Run `go generate` and `buf` Protobuf lint, breaking-change detection against `.git#branch=main,subdir=libs/proto`, Go code generation under `libs/proto/`, and clean-diff verification under `libs/proto/gen/go/` ([ADR-0005](ADR-0005-shared-grpc-protobuf-contracts.md)). |
-| **Independent Versioning** | `versions`, `tag` | Display all services and their `VERSION` files; create annotated scoped Git tags (`<service>/v<VERSION>`) per Concept §3.5. |
+| **Independent Versioning** | `versions`, `tag` | Display all `libs/*` and `services/*` modules with their `VERSION` files and expected tag prefixes (flagging missing or malformed SemVer `X.Y.Z` files); create annotated SemVer-validated Git tags (`libs/<name>/v<VERSION>` for `MODULE=libs/<name>`, or `<service>/v<VERSION>` for `SERVICE=<name>` / `MODULE=services/<name>`) with existing-tag protection and `sum.golang.org` immutability warnings per Concept §3.5. |
 | **Containers & Local Stack** | `docker-build`, `docker-buildx`, `docker-push`, `docker-scan`, `dev-up`, `dev-down` *(Phase 1+ setup targets: `setup-local`, `setup-verify`, `setup-reset-local` per [ADR-0017](ADR-0017-system-setup-and-bootstrap-process.md))* | Build version-tagged images for ACR (`princesspink.azurecr.io`), multi-arch `linux/amd64,linux/arm64` builds, Trivy `HIGH,CRITICAL` scans, and local Linux Docker Compose + idempotent first-run setup & verification workflows. |
 | **Tooling & Cleanup** | `tools`, `tools-qodana`, `clean` | Install pinned reproducible Linux versions of `govulncheck`, `golangci-lint` (v2), and `buf` (`tools`) plus SHA-256-verified official Linux Qodana CLI (`tools-qodana`); clean `bin/` and `.coverage/`. |
 
@@ -66,8 +66,8 @@ GitHub Actions workflows ([ADR-0009](ADR-0009-github-actions-ci-cd.md)) invoke t
 
 1. **Zero-Friction Contributor Onboarding (Concept §7.3 & README):**
    Contributors only need Go 1.27.5+, Git, and GNU `make` to discover every workflow command via `make help` and validate changes with `make check`.
-2. **Independent Microservice Versioning Enforcement (Concept §3.5):**
-   Reading `services/<svc>/VERSION` centrally in `build`, `versions`, `tag`, `docker-build`, `docker-buildx`, `docker-push`, and `docker-scan` guarantees consistent semantic version propagation from binary `-ldflags` to Git tags and ACR container tags.
+2. **Independent Module & Microservice Versioning Enforcement (Concept §3.5):**
+   Reading `libs/<name>/VERSION` and `services/<svc>/VERSION` centrally in `versions`, `tag`, `build`, `docker-build`, `docker-buildx`, `docker-push`, and `docker-scan` validates strict single-line `MAJOR.MINOR.PATCH` SemVer, enforces Go's multi-module submodule tag prefix (`libs/<name>/v<VERSION>`) for `GOWORK=off` dependency resolution without `replace` directives, warns against mutating published `sum.golang.org` tags, and guarantees consistent service version propagation from binary `-ldflags` to Git tags and ACR container tags.
 3. **Hardened Static Container Builds (Concept §6.3):**
    Defaulting to `CGO_ENABLED=0`, `-trimpath`, and `-s -w` produces reproducible static binaries ready for non-root `distroless/static` AKS containers.
 
@@ -77,7 +77,7 @@ GitHub Actions workflows ([ADR-0009](ADR-0009-github-actions-ci-cd.md)) invoke t
 
 ### Positive
 - Single source of truth for build, test, lint, Protobuf, versioning, and container commands across local machines and GitHub Actions CI.
-- Adding a new microservice under `services/<new-service>/` with a `go.mod` and `VERSION` file automatically integrates it into all `Makefile` targets with zero edits to the `Makefile`.
+- Adding a new shared library under `libs/<name>/` or microservice under `services/<new-service>/` with a `go.mod` and `VERSION` file automatically integrates it into `Makefile` discovery, `make versions`, `make tag`, and quality gates with zero edits to the `Makefile`.
 - Fast inner-loop development via `MODULE=<path>` and `SERVICE=<name>` scoping.
 
 ### Trade-offs & Operational Notes
