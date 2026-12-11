@@ -30,17 +30,27 @@ func TestSanitizeAuditMapAllowsNonPIIStructuralFields(t *testing.T) {
 	}
 	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
 
+	familyID, err := uuid.NewV7()
+	if err != nil {
+		t.Fatalf("NewV7() error: %v", err)
+	}
+
 	input := map[string]any{
 		"user_id":               userID,
 		"group_id":              groupID,
+		"token_family_id":       familyID,
 		"role":                  domain.RoleGameMaster,
 		"status":                domain.AccountStatusActive,
 		"request_type":          domain.GdprRequestTypeErasure,
 		"legal_hold_basis":      domain.LegalHoldBasisArt173EAbusePrevention,
 		"email_changed":         true,
 		"display_name_changed":  false,
+		"must_change_password":  true,
+		"password_changed":      true,
 		"mfa_enabled":           true,
 		"failed_login_attempts": int16(0),
+		"email_verified_at":     now,
+		"locked_until":          now.Add(15 * time.Minute),
 		"policy_version":        "v2.1.0",
 		"policy_content_sha384": strings.Repeat("a", 96),
 		"recorded_at":           now,
@@ -81,6 +91,9 @@ func TestSanitizeAuditMapRejectsPIIAndDisallowedFields(t *testing.T) {
 		{name: "argon2_smuggled_in_allowed_key", input: map[string]any{"policy_version": "$argon2id$v=19$m=65536,t=3,p=2$x$y"}},
 		{name: "jwt_smuggled_in_allowed_key", input: map[string]any{"policy_version": "eyJhbGciOiJNTC1EU0EtNjUifQ.eyJzdWIiOiIxMjMifQ.sig"}},
 		{name: "non_bool_email_changed", input: map[string]any{"email_changed": "alice@example.org"}},
+		{name: "non_bool_must_change_password", input: map[string]any{"must_change_password": "secret-pass"}},
+		{name: "non_bool_password_changed", input: map[string]any{"password_changed": "secret-pass"}},
+		{name: "invalid_token_family_id", input: map[string]any{"token_family_id": "not-a-uuid"}},
 		{name: "multiline_prose", input: map[string]any{"reason_code": "line1\nline2"}},
 		{name: "overlong_value", input: map[string]any{"reason_code": strings.Repeat("x", 129)}},
 	}

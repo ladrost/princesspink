@@ -7,12 +7,38 @@ import (
 	"log/slog"
 
 	sharedcfg "github.com/ladrost/princesspink/libs/config"
+	useradminv1 "github.com/ladrost/princesspink/libs/proto/gen/go/princesspink/useradmin/v1"
 	"github.com/ladrost/princesspink/libs/proto/grpcutil"
 	"github.com/ladrost/princesspink/libs/telemetry"
 	svccfg "github.com/ladrost/princesspink/services/user-admin/internal/config"
 	"github.com/ladrost/princesspink/services/user-admin/internal/domain"
 	"github.com/ladrost/princesspink/services/user-admin/internal/service"
 )
+
+// GRPCServerOption registers PrincessPink gRPC service handlers onto the
+// server constructed by [NewGRPCServer].
+type GRPCServerOption func(*grpcServerOptions)
+
+type grpcServerOptions struct {
+	authService useradminv1.AuthServiceServer
+	userService useradminv1.UserServiceServer
+}
+
+// WithAuthService registers a [useradminv1.AuthServiceServer] handler and marks
+// princesspink.useradmin.v1.AuthService SERVING on grpc.health.v1.Health.
+func WithAuthService(h useradminv1.AuthServiceServer) GRPCServerOption {
+	return func(o *grpcServerOptions) {
+		o.authService = h
+	}
+}
+
+// WithUserService registers a [useradminv1.UserServiceServer] handler and marks
+// princesspink.useradmin.v1.UserService SERVING on grpc.health.v1.Health.
+func WithUserService(h useradminv1.UserServiceServer) GRPCServerOption {
+	return func(o *grpcServerOptions) {
+		o.userService = h
+	}
+}
 
 // NewGRPCServer constructs user-admin's managed internal gRPC server via
 // [grpcutil.NewServer], enforcing mandatory cloud Post-Quantum Hybrid mTLS
@@ -25,12 +51,20 @@ func NewGRPCServer(
 	foundation *service.Foundation,
 	logger *slog.Logger,
 	rt *telemetry.Runtime,
+	serverOpts ...GRPCServerOption,
 ) (*grpcutil.Server, error) {
 	if foundation == nil {
 		return nil, fmt.Errorf("%w: service foundation is nil", domain.ErrInvalidArgument)
 	}
 	if logger == nil {
 		logger = slog.New(slog.DiscardHandler)
+	}
+
+	var handlerOpts grpcServerOptions
+	for _, opt := range serverOpts {
+		if opt != nil {
+			opt(&handlerOpts)
+		}
 	}
 
 	opts := []grpcutil.ServerOption{
@@ -56,6 +90,13 @@ func NewGRPCServer(
 	)
 	if err != nil {
 		return nil, fmt.Errorf("create user-admin grpc server: %w", err)
+	}
+
+	if handlerOpts.authService != nil {
+		srv.RegisterService(&useradminv1.AuthService_ServiceDesc, handlerOpts.authService)
+	}
+	if handlerOpts.userService != nil {
+		srv.RegisterService(&useradminv1.UserService_ServiceDesc, handlerOpts.userService)
 	}
 
 	return srv, nil

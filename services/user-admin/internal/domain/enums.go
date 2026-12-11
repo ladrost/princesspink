@@ -372,6 +372,12 @@ func (p ConsentPurpose) String() string {
 	return string(p)
 }
 
+// IsOptionalArt6a reports whether p is an unbundled optional GDPR Art. 6(1)(a)
+// consent purpose that defaults to false at SignUp (ADR-0025).
+func (p ConsentPurpose) IsOptionalArt6a() bool {
+	return p == ConsentPurposeOptionalCommunityDisplay || p == ConsentPurposeOptionalProductCommunications
+}
+
 // ParseConsentPurpose parses and normalizes a raw GDPR consent purpose string.
 func ParseConsentPurpose(raw string) (ConsentPurpose, error) {
 	p := ConsentPurpose(strings.ToUpper(strings.TrimSpace(raw)))

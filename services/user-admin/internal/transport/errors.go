@@ -31,8 +31,10 @@ func ToGRPCError(err error) error {
 		return status.Error(codes.DeadlineExceeded, "request deadline exceeded")
 	case errors.Is(err, domain.ErrInvalidArgument), errors.Is(err, domain.ErrAuditPIIDetected):
 		return status.Error(codes.InvalidArgument, "invalid request parameters")
-	case errors.Is(err, domain.ErrUnauthenticated):
+	case errors.Is(err, domain.ErrUnauthenticated), errors.Is(err, domain.ErrTokenReuseDetected):
 		return status.Error(codes.Unauthenticated, "authentication required")
+	case errors.Is(err, domain.ErrAccountLocked):
+		return status.Error(codes.FailedPrecondition, "account temporarily locked")
 	case errors.Is(err, domain.ErrPermissionDenied), errors.Is(err, domain.ErrRegistrationPrivilegeRejected):
 		return status.Error(codes.PermissionDenied, "permission denied")
 	case errors.Is(err, domain.ErrNotFound):
