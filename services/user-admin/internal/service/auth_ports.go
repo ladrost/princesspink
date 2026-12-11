@@ -88,6 +88,9 @@ type UserStore interface {
 
 	// SetMFAEnabled updates mfa_enabled on user_admin.users.
 	SetMFAEnabled(ctx context.Context, db repository.DBTX, userID uuid.UserID, enabled bool, now time.Time) (repository.UserAuthTransition, error)
+
+	// UpdateUserEmail atomically replaces email_enc, email_bidx, bidx_key_version, and email_verified_at using PostgreSQL 19 RETURNING OLD, NEW.
+	UpdateUserEmail(ctx context.Context, db repository.DBTX, userID uuid.UserID, emailEnc, emailBidx []byte, bidxKeyVersion uint16, verifiedAt, now time.Time) (repository.UserAuthTransition, error)
 }
 
 // UserErasureKeyTxStore provides transactional read/write access to
@@ -105,8 +108,35 @@ type ConsentStore interface {
 	// AppendConsents inserts one or more immutable rows into user_admin.user_consents.
 	AppendConsents(ctx context.Context, db repository.DBTX, entries []domain.UserConsent) error
 
-	// ListConsentsByUser lists consent rows recorded for userID.
+	// ListConsentsByUser lists consent rows recorded for userID ordered chronologically.
 	ListConsentsByUser(ctx context.Context, db repository.DBTX, userID uuid.UserID) ([]domain.UserConsent, error)
+
+	// ListConsentsNewestFirst lists consent rows recorded for userID ordered newest first.
+	ListConsentsNewestFirst(ctx context.Context, db repository.DBTX, userID uuid.UserID) ([]domain.UserConsent, error)
+}
+
+// EmailChangeTokenStore manages single-use encrypted GDPR Art. 16 email
+// change tokens in user_admin.email_change_tokens (ADR-0024, ADR-0025).
+type EmailChangeTokenStore interface {
+	// CreateEmailChangeToken inserts an encrypted pending email change token.
+	CreateEmailChangeToken(ctx context.Context, db repository.DBTX, rec repository.EmailChangeTokenRecord) error
+
+	// InvalidateUnusedEmailChangeTokens marks prior unused email change tokens for userID consumed.
+	InvalidateUnusedEmailChangeTokens(ctx context.Context, db repository.DBTX, userID uuid.UserID, now time.Time) error
+
+	// ConsumeEmailChangeTokenForUser atomically consumes an unused, unexpired token strictly owned by userID.
+	ConsumeEmailChangeTokenForUser(ctx context.Context, db repository.DBTX, userID uuid.UserID, tokenHash []byte, now time.Time) (repository.EmailChangeTokenRecord, error)
+}
+
+// EmailChangeNotifier is an optional consumer-side out-of-band delivery hook
+// for verified GDPR Art. 16 email rectification requests (never logged and
+// never returned in gRPC responses; ADR-0025).
+type EmailChangeNotifier interface {
+	// DispatchEmailChangeVerification delivers the single-use confirmation token to newEmail.
+	DispatchEmailChangeVerification(ctx context.Context, userID uuid.UserID, newEmail, token string, expiresAt time.Time) error
+
+	// DispatchEmailChangeSecurityNotice delivers a security alert to existingEmail when an email change is initiated.
+	DispatchEmailChangeSecurityNotice(ctx context.Context, userID uuid.UserID, existingEmail string, expiresAt time.Time) error
 }
 
 // AuthTokenStore manages single-use SHA-384-hashed email verification and
@@ -221,6 +251,7 @@ var (
 	_ UserErasureKeyTxStore = (*repository.UserErasureKeyRepository)(nil)
 	_ ConsentStore          = (*repository.ConsentRepository)(nil)
 	_ AuthTokenStore        = (*repository.AuthTokenRepository)(nil)
+	_ EmailChangeTokenStore = (*repository.AuthTokenRepository)(nil)
 	_ SessionStore          = (*repository.SessionRepository)(nil)
 	_ MFAStore              = (*repository.MFARepository)(nil)
 )

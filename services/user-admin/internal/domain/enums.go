@@ -518,6 +518,12 @@ func (s GdprRequestStatus) String() string {
 	return string(s)
 }
 
+// IsOpen reports whether s represents a non-terminal DSR state occupying a
+// per-(user_id, request_type) active slot (PENDING, IN_PROGRESS, or GRACE_PERIOD).
+func (s GdprRequestStatus) IsOpen() bool {
+	return s == GdprRequestStatusPending || s == GdprRequestStatusInProgress || s == GdprRequestStatusGracePeriod
+}
+
 // ParseGdprRequestStatus parses and normalizes a raw GDPR request status string.
 func ParseGdprRequestStatus(raw string) (GdprRequestStatus, error) {
 	s := GdprRequestStatus(strings.ToUpper(strings.TrimSpace(raw)))

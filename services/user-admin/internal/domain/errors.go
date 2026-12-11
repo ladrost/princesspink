@@ -67,4 +67,8 @@ var (
 	// refresh token was re-presented, triggering immediate token-family
 	// revocation and high-severity security auditing (ADR-0010).
 	ErrTokenReuseDetected = errors.New("user-admin: refresh token reuse detected")
+
+	// ErrRateLimited indicates that a caller exceeded an operational cooldown
+	// (such as GDPR_EXPORT_COOLDOWN between Art. 15/20 data exports; ADR-0025).
+	ErrRateLimited = errors.New("user-admin: rate limit or cooldown active")
 )

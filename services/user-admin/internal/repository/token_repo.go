@@ -37,6 +37,38 @@ type AuthTokenRecord struct {
 	CreatedAt time.Time
 }
 
+// EmailChangeTokenRecord represents a persisted single-use GDPR Art. 16 email
+// change verification token in user_admin.email_change_tokens (ADR-0024,
+// ADR-0025).
+type EmailChangeTokenRecord struct {
+	// ID is the RFC 9562 UUIDv7 row identifier bound into new_email_enc AAD.
+	ID uuid.UUID
+
+	// UserID is the owning user UUIDv7.
+	UserID uuid.UserID
+
+	// NewEmailEnc holds the ppenc1 AEAD ciphertext sealed via per-user user_pii_dek.
+	NewEmailEnc []byte
+
+	// NewEmailBidx holds the 48-byte HMAC-SHA-384 blind index of the candidate new email.
+	NewEmailBidx []byte
+
+	// BidxKeyVersion records the HMAC key version used for NewEmailBidx.
+	BidxKeyVersion uint16
+
+	// TokenHash holds the 48-byte SHA-384 digest of the >= 256-bit crypto/rand token.
+	TokenHash []byte
+
+	// ExpiresAt is the UTC expiration timestamp (default 24h TTL).
+	ExpiresAt time.Time
+
+	// UsedAt records when the single-use token was confirmed, if used.
+	UsedAt *time.Time
+
+	// CreatedAt is the UTC creation timestamp.
+	CreatedAt time.Time
+}
+
 // AuthTokenRepository persists and atomically consumes single-use hashed email
 // verification and password reset tokens (ADR-0010).
 type AuthTokenRepository struct {
@@ -173,6 +205,119 @@ func (r *AuthTokenRepository) ConsumePasswordResetToken(
 	return nil
 }
 
+// CreateEmailChangeToken inserts a single-use SHA-384-hashed GDPR Art. 16
+// email change verification token with new_email_enc sealed under the user's
+// per-user PII DEK (ADR-0024, ADR-0025).
+func (r *AuthTokenRepository) CreateEmailChangeToken(ctx context.Context, db DBTX, rec EmailChangeTokenRecord) error {
+	if db == nil {
+		db = r.pool
+	}
+	if rec.UserID.IsNil() || len(rec.NewEmailEnc) == 0 || len(rec.NewEmailBidx) != 48 ||
+		rec.BidxKeyVersion == 0 || len(rec.TokenHash) != 48 || rec.ExpiresAt.IsZero() {
+		return fmt.Errorf("%w: invalid email change token record", domain.ErrInvalidArgument)
+	}
+	id := rec.ID
+	if id.IsNil() {
+		genID, err := uuid.NewV7()
+		if err != nil {
+			return fmt.Errorf("generate email_change_tokens UUIDv7: %w", err)
+		}
+		id = genID
+	}
+	createdAt := rec.CreatedAt.UTC()
+	if createdAt.IsZero() {
+		createdAt = time.Now().UTC()
+	}
+
+	const insertSQL = `
+		INSERT INTO user_admin.email_change_tokens (
+			id,
+			user_id,
+			new_email_enc,
+			new_email_bidx,
+			bidx_key_version,
+			token_hash,
+			expires_at,
+			created_at
+		)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+	`
+	if _, err := db.Exec(
+		ctx,
+		insertSQL,
+		id.String(),
+		rec.UserID.String(),
+		rec.NewEmailEnc,
+		rec.NewEmailBidx,
+		rec.BidxKeyVersion,
+		rec.TokenHash,
+		rec.ExpiresAt.UTC(),
+		createdAt,
+	); err != nil {
+		return fmt.Errorf("insert user_admin.email_change_tokens: %w", MapPGError(err))
+	}
+	return nil
+}
+
+// InvalidateUnusedEmailChangeTokens marks previously issued unused email change
+// tokens for userID consumed so only the latest confirmation link remains
+// valid.
+func (r *AuthTokenRepository) InvalidateUnusedEmailChangeTokens(
+	ctx context.Context,
+	db DBTX,
+	userID uuid.UserID,
+	now time.Time,
+) error {
+	if db == nil {
+		db = r.pool
+	}
+	if userID.IsNil() {
+		return fmt.Errorf("%w: user_id must not be nil", domain.ErrInvalidArgument)
+	}
+	const updateSQL = `
+		UPDATE user_admin.email_change_tokens
+		SET used_at = $2
+		WHERE user_id = $1
+		  AND used_at IS NULL
+	`
+	if _, err := db.Exec(ctx, updateSQL, userID.String(), now.UTC()); err != nil {
+		return fmt.Errorf("invalidate prior email_change_tokens: %w", err)
+	}
+	return nil
+}
+
+// ConsumeEmailChangeTokenForUser atomically marks an unused, unexpired email
+// change token strictly owned by userID as consumed and returns the row.
+// Scoping the update to user_id prevents cross-account token redemption
+// (ADR-0025).
+func (r *AuthTokenRepository) ConsumeEmailChangeTokenForUser(
+	ctx context.Context,
+	db DBTX,
+	userID uuid.UserID,
+	tokenHash []byte,
+	now time.Time,
+) (EmailChangeTokenRecord, error) {
+	if db == nil {
+		db = r.pool
+	}
+	if userID.IsNil() || len(tokenHash) != 48 {
+		return EmailChangeTokenRecord{}, fmt.Errorf("%w: user_id and 48-byte token hash are required", domain.ErrInvalidArgument)
+	}
+
+	const consumeSQL = `
+		UPDATE user_admin.email_change_tokens
+		SET used_at = $3
+		WHERE token_hash = $1
+		  AND user_id = $2
+		  AND used_at IS NULL
+		  AND expires_at > $3
+		RETURNING
+			id, user_id, new_email_enc, new_email_bidx, bidx_key_version,
+			token_hash, expires_at, used_at, created_at
+	`
+	return scanEmailChangeToken(db.QueryRow(ctx, consumeSQL, tokenHash, userID.String(), now.UTC()))
+}
+
 func (r *AuthTokenRepository) insertToken(ctx context.Context, db DBTX, table string, rec AuthTokenRecord) error {
 	if db == nil {
 		db = r.pool
@@ -245,6 +390,49 @@ func scanAuthToken(row pgx.Row) (AuthTokenRecord, error) {
 	}
 	rec.ID = parsedID
 	rec.UserID = parsedUID
+	rec.ExpiresAt = rec.ExpiresAt.UTC()
+	rec.CreatedAt = rec.CreatedAt.UTC()
+	return rec, nil
+}
+
+func scanEmailChangeToken(row pgx.Row) (EmailChangeTokenRecord, error) {
+	var (
+		rawID     string
+		rawUserID string
+		rawKeyVer int16
+		rec       EmailChangeTokenRecord
+	)
+	err := row.Scan(
+		&rawID,
+		&rawUserID,
+		&rec.NewEmailEnc,
+		&rec.NewEmailBidx,
+		&rawKeyVer,
+		&rec.TokenHash,
+		&rec.ExpiresAt,
+		&rec.UsedAt,
+		&rec.CreatedAt,
+	)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return EmailChangeTokenRecord{}, domain.ErrNotFound
+	}
+	if err != nil {
+		return EmailChangeTokenRecord{}, fmt.Errorf("scan email_change_tokens: %w", MapPGError(err))
+	}
+	if rawKeyVer < 1 {
+		return EmailChangeTokenRecord{}, fmt.Errorf("invalid email_change_tokens bidx_key_version %d", rawKeyVer)
+	}
+	parsedID, err := uuid.ParseNonNil(rawID)
+	if err != nil {
+		return EmailChangeTokenRecord{}, fmt.Errorf("parse email_change_tokens id: %w", err)
+	}
+	parsedUID, err := uuid.ParseUserID(rawUserID)
+	if err != nil {
+		return EmailChangeTokenRecord{}, fmt.Errorf("parse email_change_tokens user_id: %w", err)
+	}
+	rec.ID = parsedID
+	rec.UserID = parsedUID
+	rec.BidxKeyVersion = uint16(rawKeyVer)
 	rec.ExpiresAt = rec.ExpiresAt.UTC()
 	rec.CreatedAt = rec.CreatedAt.UTC()
 	return rec, nil

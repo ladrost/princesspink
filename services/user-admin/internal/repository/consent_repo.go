@@ -95,6 +95,17 @@ func (r *ConsentRepository) AppendConsents(ctx context.Context, db DBTX, entries
 // ListConsentsByUser returns all append-only consent rows recorded for userID
 // ordered chronologically.
 func (r *ConsentRepository) ListConsentsByUser(ctx context.Context, db DBTX, userID uuid.UserID) ([]domain.UserConsent, error) {
+	return r.listConsentsByUser(ctx, db, userID, true)
+}
+
+// ListConsentsNewestFirst returns all append-only consent rows recorded for
+// userID ordered newest first (recorded_at DESC, id DESC) for GDPR Art. 7
+// effective-state resolution and audit history display (ADR-0025).
+func (r *ConsentRepository) ListConsentsNewestFirst(ctx context.Context, db DBTX, userID uuid.UserID) ([]domain.UserConsent, error) {
+	return r.listConsentsByUser(ctx, db, userID, false)
+}
+
+func (r *ConsentRepository) listConsentsByUser(ctx context.Context, db DBTX, userID uuid.UserID, ascending bool) ([]domain.UserConsent, error) {
 	if db == nil {
 		db = r.pool
 	}
@@ -102,12 +113,20 @@ func (r *ConsentRepository) ListConsentsByUser(ctx context.Context, db DBTX, use
 		return nil, fmt.Errorf("%w: user_id must not be nil", domain.ErrInvalidArgument)
 	}
 
-	const query = `
+	query := `
 		SELECT id, user_id, purpose, granted, policy_version, policy_content_sha384, source, recorded_at
 		FROM user_admin.user_consents
 		WHERE user_id = $1
-		ORDER BY recorded_at ASC, id ASC
+		ORDER BY recorded_at DESC, id DESC
 	`
+	if ascending {
+		query = `
+			SELECT id, user_id, purpose, granted, policy_version, policy_content_sha384, source, recorded_at
+			FROM user_admin.user_consents
+			WHERE user_id = $1
+			ORDER BY recorded_at ASC, id ASC
+		`
+	}
 	rows, err := db.Query(ctx, query, userID.String())
 	if err != nil {
 		return nil, fmt.Errorf("select user_admin.user_consents: %w", err)

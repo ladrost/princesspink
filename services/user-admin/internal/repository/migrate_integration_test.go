@@ -978,12 +978,29 @@ func verifyTransactionalOutboxRelay(
 	}
 
 	// Confirm outbox row was marked published_at IS NOT NULL.
+	// consumer.Next() can return as soon as JetStream stores the message,
+	// before the background RelayBatch goroutine executes UPDATE published_at
+	// and commits its PostgreSQL transaction.
+	deadline := time.Now().Add(10 * time.Second)
+	ticker := time.NewTicker(25 * time.Millisecond)
+	defer ticker.Stop()
+
 	var publishedAt *time.Time
-	if pubErr := appPool.QueryRow(ctx, `SELECT published_at FROM user_admin.outbox_events WHERE id = $1`, eventID).Scan(&publishedAt); pubErr != nil {
-		t.Fatalf("select published_at: %v", pubErr)
-	}
-	if publishedAt == nil {
-		t.Fatal("expected published_at to be populated after JetStream relay")
+	for {
+		if pubErr := appPool.QueryRow(ctx, `SELECT published_at FROM user_admin.outbox_events WHERE id = $1`, eventID).Scan(&publishedAt); pubErr != nil {
+			t.Fatalf("select published_at: %v", pubErr)
+		}
+		if publishedAt != nil {
+			break
+		}
+		if !time.Now().Before(deadline) {
+			t.Fatal("expected published_at to be populated after JetStream relay")
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatalf("context canceled waiting for outbox published_at: %v", ctx.Err())
+		case <-ticker.C:
+		}
 	}
 
 	shutCtx, shutCancel := context.WithTimeout(ctx, 5*time.Second)

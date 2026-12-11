@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	"google.golang.org/protobuf/types/known/structpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -235,6 +236,50 @@ func parseOptionalActorAndCorrelation[T interface {
 		return nil, uuid.CorrelationID{}, ToGRPCError(err)
 	}
 	return &actor, corrID, nil
+}
+
+type targetUserRequest interface {
+	actorRequest
+	GetTargetUserId() *commonv1.Uuid
+}
+
+type exportRequestIDRequest interface {
+	actorRequest
+	GetRequestId() *commonv1.Uuid
+}
+
+func parseActorWithOptionalTargetUser[T interface {
+	comparable
+	targetUserRequest
+}](ctx context.Context, req T) (service.Actor, *uuid.UserID, error) {
+	actor, err := requireActorFromRequest(ctx, req)
+	if err != nil {
+		return service.Actor{}, nil, err
+	}
+	var targetID *uuid.UserID
+	if rawTarget := strings.TrimSpace(req.GetTargetUserId().GetValue()); rawTarget != "" {
+		parsed, parseErr := uuid.ParseUserID(rawTarget)
+		if parseErr != nil {
+			return service.Actor{}, nil, ToGRPCError(fmt.Errorf("%w: invalid target_user_id", domain.ErrInvalidArgument))
+		}
+		targetID = &parsed
+	}
+	return actor, targetID, nil
+}
+
+func parseActorWithRequiredRequestID[T interface {
+	comparable
+	exportRequestIDRequest
+}](ctx context.Context, req T) (service.Actor, uuid.UUID, error) {
+	actor, err := requireActorFromRequest(ctx, req)
+	if err != nil {
+		return service.Actor{}, uuid.Nil, err
+	}
+	reqID, err := uuid.ParseNonNil(strings.TrimSpace(req.GetRequestId().GetValue()))
+	if err != nil {
+		return service.Actor{}, uuid.Nil, ToGRPCError(fmt.Errorf("%w: invalid request_id", domain.ErrInvalidArgument))
+	}
+	return actor, reqID, nil
 }
 
 // groupStatusToProto converts a [domain.GroupStatus] to its Protobuf enum.
@@ -558,4 +603,227 @@ func rolePresenceCountToProto(c domain.RolePresenceCount) *useradminv1.RolePrese
 		ActiveSessionCount:     c.ActiveSessionCount,
 		PrewarmingSessionCount: c.PrewarmingSessionCount,
 	}
+}
+
+// consentPurposeToProto converts a domain [domain.ConsentPurpose] to its wire
+// [useradminv1.ConsentPurpose] enum.
+func consentPurposeToProto(purpose domain.ConsentPurpose) useradminv1.ConsentPurpose {
+	switch purpose {
+	case domain.ConsentPurposePrivacyNoticeAcknowledged:
+		return useradminv1.ConsentPurpose_CONSENT_PURPOSE_PRIVACY_NOTICE_ACKNOWLEDGED
+	case domain.ConsentPurposeAgeThresholdAttested:
+		return useradminv1.ConsentPurpose_CONSENT_PURPOSE_AGE_THRESHOLD_ATTESTED
+	case domain.ConsentPurposeOptionalCommunityDisplay:
+		return useradminv1.ConsentPurpose_CONSENT_PURPOSE_OPTIONAL_COMMUNITY_DISPLAY
+	case domain.ConsentPurposeOptionalProductCommunications:
+		return useradminv1.ConsentPurpose_CONSENT_PURPOSE_OPTIONAL_PRODUCT_COMMUNICATIONS
+	default:
+		return useradminv1.ConsentPurpose_CONSENT_PURPOSE_UNSPECIFIED
+	}
+}
+
+// consentSourceToProto converts a domain [domain.ConsentSource] to its wire
+// [useradminv1.ConsentSource] enum.
+func consentSourceToProto(source domain.ConsentSource) useradminv1.ConsentSource {
+	switch source {
+	case domain.ConsentSourceSignUp:
+		return useradminv1.ConsentSource_CONSENT_SOURCE_SIGN_UP
+	case domain.ConsentSourceAccountPrivacyUI:
+		return useradminv1.ConsentSource_CONSENT_SOURCE_ACCOUNT_PRIVACY_UI
+	case domain.ConsentSourceAPI:
+		return useradminv1.ConsentSource_CONSENT_SOURCE_API
+	case domain.ConsentSourceAdminRecorded:
+		return useradminv1.ConsentSource_CONSENT_SOURCE_ADMIN_RECORDED
+	default:
+		return useradminv1.ConsentSource_CONSENT_SOURCE_UNSPECIFIED
+	}
+}
+
+// consentSourceFromProto converts an optional wire [useradminv1.ConsentSource]
+// enum into a domain [domain.ConsentSource] pointer (nil when unspecified).
+func consentSourceFromProto(source useradminv1.ConsentSource) (*domain.ConsentSource, error) {
+	switch source {
+	case useradminv1.ConsentSource_CONSENT_SOURCE_UNSPECIFIED:
+		return nil, nil
+	case useradminv1.ConsentSource_CONSENT_SOURCE_SIGN_UP:
+		s := domain.ConsentSourceSignUp
+		return &s, nil
+	case useradminv1.ConsentSource_CONSENT_SOURCE_ACCOUNT_PRIVACY_UI:
+		s := domain.ConsentSourceAccountPrivacyUI
+		return &s, nil
+	case useradminv1.ConsentSource_CONSENT_SOURCE_API:
+		s := domain.ConsentSourceAPI
+		return &s, nil
+	case useradminv1.ConsentSource_CONSENT_SOURCE_ADMIN_RECORDED:
+		s := domain.ConsentSourceAdminRecorded
+		return &s, nil
+	default:
+		return nil, fmt.Errorf("%w: unsupported consent source %v", domain.ErrInvalidArgument, source)
+	}
+}
+
+// consentRecordToProto serializes a [domain.UserConsent] into its wire
+// [useradminv1.ConsentRecord] message.
+func consentRecordToProto(c domain.UserConsent) *useradminv1.ConsentRecord {
+	return &useradminv1.ConsentRecord{
+		ConsentId:           &commonv1.Uuid{Value: c.ID.String()},
+		UserId:              &commonv1.Uuid{Value: c.UserID.String()},
+		Purpose:             consentPurposeToProto(c.Purpose),
+		Granted:             c.Granted,
+		PolicyVersion:       c.PolicyVersion,
+		PolicyContentSha384: c.PolicyContentSHA384,
+		Source:              consentSourceToProto(c.Source),
+		RecordedAt:          timestamppb.New(c.RecordedAt.UTC()),
+	}
+}
+
+// consentRecordsToProto converts a slice of [domain.UserConsent] records to wire messages.
+func consentRecordsToProto(items []domain.UserConsent) []*useradminv1.ConsentRecord {
+	out := make([]*useradminv1.ConsentRecord, 0, len(items))
+	for _, c := range items {
+		out = append(out, consentRecordToProto(c))
+	}
+	return out
+}
+
+func gdprRequestTypeToProto(t domain.GdprRequestType) useradminv1.GdprRequestType {
+	switch t {
+	case domain.GdprRequestTypeAccessExport:
+		return useradminv1.GdprRequestType_GDPR_REQUEST_TYPE_ACCESS_EXPORT
+	case domain.GdprRequestTypeRectification:
+		return useradminv1.GdprRequestType_GDPR_REQUEST_TYPE_RECTIFICATION
+	case domain.GdprRequestTypeErasure:
+		return useradminv1.GdprRequestType_GDPR_REQUEST_TYPE_ERASURE
+	case domain.GdprRequestTypeRestriction:
+		return useradminv1.GdprRequestType_GDPR_REQUEST_TYPE_RESTRICTION
+	case domain.GdprRequestTypeObjection:
+		return useradminv1.GdprRequestType_GDPR_REQUEST_TYPE_OBJECTION
+	default:
+		return useradminv1.GdprRequestType_GDPR_REQUEST_TYPE_UNSPECIFIED
+	}
+}
+
+func gdprRequestStatusToProto(s domain.GdprRequestStatus) useradminv1.GdprRequestStatus {
+	switch s {
+	case domain.GdprRequestStatusPending:
+		return useradminv1.GdprRequestStatus_GDPR_REQUEST_STATUS_PENDING
+	case domain.GdprRequestStatusInProgress:
+		return useradminv1.GdprRequestStatus_GDPR_REQUEST_STATUS_IN_PROGRESS
+	case domain.GdprRequestStatusGracePeriod:
+		return useradminv1.GdprRequestStatus_GDPR_REQUEST_STATUS_GRACE_PERIOD
+	case domain.GdprRequestStatusCompleted:
+		return useradminv1.GdprRequestStatus_GDPR_REQUEST_STATUS_COMPLETED
+	case domain.GdprRequestStatusRejected:
+		return useradminv1.GdprRequestStatus_GDPR_REQUEST_STATUS_REJECTED
+	case domain.GdprRequestStatusCancelled:
+		return useradminv1.GdprRequestStatus_GDPR_REQUEST_STATUS_CANCELLED //nolint:misspell // Generated Protobuf enum identifier matches schema literal.
+	case domain.GdprRequestStatusPartiallyRetainedLegalHold:
+		return useradminv1.GdprRequestStatus_GDPR_REQUEST_STATUS_PARTIALLY_RETAINED_LEGAL_HOLD
+	default:
+		return useradminv1.GdprRequestStatus_GDPR_REQUEST_STATUS_UNSPECIFIED
+	}
+}
+
+func legalHoldBasisToProto(b *domain.LegalHoldBasis) useradminv1.LegalHoldBasis {
+	if b == nil {
+		return useradminv1.LegalHoldBasis_LEGAL_HOLD_BASIS_UNSPECIFIED
+	}
+	switch *b {
+	case domain.LegalHoldBasisArt173BLegalObligation:
+		return useradminv1.LegalHoldBasis_LEGAL_HOLD_BASIS_ART_17_3_B_LEGAL_OBLIGATION
+	case domain.LegalHoldBasisArt173EAbusePrevention:
+		return useradminv1.LegalHoldBasis_LEGAL_HOLD_BASIS_ART_17_3_E_ABUSE_PREVENTION
+	case domain.LegalHoldBasisArt173ELegalClaims:
+		return useradminv1.LegalHoldBasis_LEGAL_HOLD_BASIS_ART_17_3_E_LEGAL_CLAIMS
+	default:
+		return useradminv1.LegalHoldBasis_LEGAL_HOLD_BASIS_UNSPECIFIED
+	}
+}
+
+func gdprRecipientAckStatusToProto(s domain.GdprRecipientAckStatus) useradminv1.GdprRecipientAckStatus {
+	switch s {
+	case domain.GdprRecipientAckStatusPending:
+		return useradminv1.GdprRecipientAckStatus_GDPR_RECIPIENT_ACK_STATUS_PENDING
+	case domain.GdprRecipientAckStatusAcknowledged:
+		return useradminv1.GdprRecipientAckStatus_GDPR_RECIPIENT_ACK_STATUS_ACKNOWLEDGED
+	case domain.GdprRecipientAckStatusFailed:
+		return useradminv1.GdprRecipientAckStatus_GDPR_RECIPIENT_ACK_STATUS_FAILED
+	default:
+		return useradminv1.GdprRecipientAckStatus_GDPR_RECIPIENT_ACK_STATUS_UNSPECIFIED
+	}
+}
+
+func gdprRequestToProto(req domain.GdprRequest) *useradminv1.GdprRequest {
+	acks := make([]*useradminv1.GdprRecipientAcknowledgment, 0, len(req.RecipientAcknowledgments))
+	for _, ack := range req.RecipientAcknowledgments {
+		pbAck := &useradminv1.GdprRecipientAcknowledgment{
+			RecipientService: ack.RecipientService,
+			Status:           gdprRecipientAckStatusToProto(ack.Status),
+			ServiceVersion:   ack.ServiceVersion,
+			UpdatedAt:        timestamppb.New(ack.UpdatedAt.UTC()),
+		}
+		if ack.AcknowledgedAt != nil {
+			pbAck.AcknowledgedAt = timestamppb.New(ack.AcknowledgedAt.UTC())
+		}
+		acks = append(acks, pbAck)
+	}
+
+	out := &useradminv1.GdprRequest{
+		RequestId:                &commonv1.Uuid{Value: req.ID.String()},
+		UserId:                   &commonv1.Uuid{Value: req.UserID.String()},
+		RequestType:              gdprRequestTypeToProto(req.Type),
+		Status:                   gdprRequestStatusToProto(req.Status),
+		GroundsCode:              req.GroundsCode,
+		UserStatement:            req.UserStatement,
+		ResolutionReason:         req.ResolutionReason,
+		LegalHoldBasis:           legalHoldBasisToProto(req.LegalHoldBasis),
+		RequestedByActorId:       &commonv1.Uuid{Value: req.RequestedByActorID.String()},
+		RequestedAt:              timestamppb.New(req.RequestedAt.UTC()),
+		DueAt:                    timestamppb.New(req.DueAt.UTC()),
+		UpdatedAt:                timestamppb.New(req.UpdatedAt.UTC()),
+		RecipientAcknowledgments: acks,
+	}
+	if req.ResolvedByAdminID != nil {
+		out.ResolvedByAdminId = &commonv1.Uuid{Value: req.ResolvedByAdminID.String()}
+	}
+	if req.ExtendedDueAt != nil {
+		out.ExtendedDueAt = timestamppb.New(req.ExtendedDueAt.UTC())
+	}
+	if req.ExecuteAfter != nil {
+		out.ExecuteAfter = timestamppb.New(req.ExecuteAfter.UTC())
+	}
+	if req.CompletedAt != nil {
+		out.CompletedAt = timestamppb.New(req.CompletedAt.UTC())
+	}
+	return out
+}
+
+func dataExportStatusToProto(req domain.GdprRequest, art *domain.GdprExportArtifact, now time.Time) *useradminv1.DataExportStatus {
+	out := &useradminv1.DataExportStatus{
+		RequestId: &commonv1.Uuid{Value: req.ID.String()},
+		UserId:    &commonv1.Uuid{Value: req.UserID.String()},
+		Status:    gdprRequestStatusToProto(req.Status),
+	}
+	if art == nil {
+		return out
+	}
+
+	out.ArtifactId = &commonv1.Uuid{Value: art.ID.String()}
+	out.ExportFormat = art.ExportFormat
+	out.ExportSchemaVersion = art.ExportSchemaVersion
+	out.IncludedContexts = append([]string(nil), art.IncludedContexts...)
+	out.PayloadSha384 = art.PayloadSHA384
+	out.PayloadSizeBytes = art.PayloadSizeBytes
+	out.GeneratedAt = timestamppb.New(art.GeneratedAt.UTC())
+	out.ExpiresAt = timestamppb.New(art.ExpiresAt.UTC())
+	if art.DownloadedAt != nil {
+		out.DownloadedAt = timestamppb.New(art.DownloadedAt.UTC())
+	}
+	if art.PurgedAt != nil {
+		out.PurgedAt = timestamppb.New(art.PurgedAt.UTC())
+	}
+	out.DownloadAvailable = req.Status == domain.GdprRequestStatusCompleted &&
+		art.PurgedAt == nil &&
+		art.ExpiresAt.After(now.UTC())
+	return out
 }

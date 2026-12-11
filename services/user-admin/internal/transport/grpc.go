@@ -25,6 +25,7 @@ type grpcServerOptions struct {
 	groupService          useradminv1.GroupServiceServer
 	roleGovernanceService useradminv1.RoleGovernanceServiceServer
 	ecoPolicyService      useradminv1.EcoPolicyServiceServer
+	gdprService           useradminv1.GdprServiceServer
 }
 
 // WithAuthService registers a [useradminv1.AuthServiceServer] handler and marks
@@ -66,6 +67,14 @@ func WithRoleGovernanceService(h useradminv1.RoleGovernanceServiceServer) GRPCSe
 func WithEcoPolicyService(h useradminv1.EcoPolicyServiceServer) GRPCServerOption {
 	return func(o *grpcServerOptions) {
 		o.ecoPolicyService = h
+	}
+}
+
+// WithGdprService registers a [useradminv1.GdprServiceServer] handler and marks
+// princesspink.useradmin.v1.GdprService SERVING on grpc.health.v1.Health.
+func WithGdprService(h useradminv1.GdprServiceServer) GRPCServerOption {
+	return func(o *grpcServerOptions) {
+		o.gdprService = h
 	}
 }
 
@@ -135,6 +144,9 @@ func NewGRPCServer(
 	}
 	if handlerOpts.ecoPolicyService != nil {
 		srv.RegisterService(&useradminv1.EcoPolicyService_ServiceDesc, handlerOpts.ecoPolicyService)
+	}
+	if handlerOpts.gdprService != nil {
+		srv.RegisterService(&useradminv1.GdprService_ServiceDesc, handlerOpts.gdprService)
 	}
 	return srv, nil
 }

@@ -12,7 +12,6 @@ import (
 
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	"github.com/ladrost/princesspink/libs/logging"
 	commonv1 "github.com/ladrost/princesspink/libs/proto/gen/go/princesspink/common/v1"
 	useradminv1 "github.com/ladrost/princesspink/libs/proto/gen/go/princesspink/useradmin/v1"
 	"github.com/ladrost/princesspink/libs/uuid"
@@ -52,6 +51,51 @@ type UpdateProfileInput struct {
 // UpdateProfileOutput returns the updated sanitized profile.
 type UpdateProfileOutput struct {
 	// User is the updated sanitized profile.
+	User domain.User
+
+	// ServiceVersion is the embedded user-admin SemVer string.
+	ServiceVersion string
+}
+
+// RequestEmailChangeInput carries parameters for [UserService.RequestEmailChange].
+type RequestEmailChangeInput struct {
+	// Actor identifies the authenticated caller.
+	Actor Actor
+
+	// NewEmail is the candidate replacement email address to verify via single-use token.
+	NewEmail string
+
+	// CurrentPassword confirms the caller's current password before dispatching verification.
+	CurrentPassword string
+
+	// TOTPCode optionally supplies a fresh RFC 6238 code when MFA is enabled without a fresh step-up.
+	TOTPCode *string
+}
+
+// RequestEmailChangeOutput reports the pending Art. 16 email rectification expiry.
+type RequestEmailChangeOutput struct {
+	// PendingVerification is true when the single-use confirmation token was stored and dispatched.
+	PendingVerification bool
+
+	// ExpiresAt records the UTC expiration timestamp of the pending change token.
+	ExpiresAt time.Time
+
+	// ServiceVersion is the embedded user-admin SemVer string.
+	ServiceVersion string
+}
+
+// ConfirmEmailChangeInput carries parameters for [UserService.ConfirmEmailChange].
+type ConfirmEmailChangeInput struct {
+	// Actor identifies the authenticated caller completing email rectification.
+	Actor Actor
+
+	// ChangeToken is the single-use opaque confirmation token sent to the candidate new email.
+	ChangeToken string
+}
+
+// ConfirmEmailChangeOutput returns the rectified user profile.
+type ConfirmEmailChangeOutput struct {
+	// User holds the updated sanitized profile with the new verified email address.
 	User domain.User
 
 	// ServiceVersion is the embedded user-admin SemVer string.
@@ -233,6 +277,15 @@ type UserServiceDeps struct {
 	// Challenges stores short-lived single-use WebAuthn registration challenges.
 	Challenges ChallengeStore
 
+	// EmailChangeTokens persists single-use encrypted GDPR Art. 16 email change tokens.
+	EmailChangeTokens EmailChangeTokenStore
+
+	// BlindIndex computes keyed 48-byte HMAC-SHA-384 blind indexes for email uniqueness checks.
+	BlindIndex *uacrypto.BlindIndexer
+
+	// EmailChangeNotifier dispatches out-of-band confirmation and security notice emails (optional).
+	EmailChangeNotifier EmailChangeNotifier
+
 	// Presence records bounded Eco Modus role-presence Prometheus gauges (optional).
 	Presence PresenceRecorder
 
@@ -247,26 +300,29 @@ type UserServiceDeps struct {
 // Generic UpdateUserRole operations are intentionally omitted so every role
 // mutation routes strictly through RoleGovernanceService (ADR-0010, ADR-0017, ADR-0025).
 type UserService struct {
-	cfg           svccfg.Config
-	version       string
-	readDB        repository.DBTX
-	tx            Transactor
-	users         UserStore
-	erasureKeys   UserErasureKeyTxStore
-	sessions      SessionStore
-	mfa           MFAStore
-	audit         AuditWriter
-	outbox        OutboxEnqueuer
-	passwords     *uacrypto.PasswordHasher
-	erasureKeyMgr *uacrypto.UserErasureKeyManager
-	jwt           *uacrypto.JWTManager
-	totp          *uacrypto.TOTPEngine
-	webauthn      *uacrypto.WebAuthnEngine
-	recoveryCodes *uacrypto.RecoveryCodeEngine
-	challenges    ChallengeStore
-	presence      PresenceRecorder
-	logger        *slog.Logger
-	nowFn         func() time.Time
+	cfg                 svccfg.Config
+	version             string
+	readDB              repository.DBTX
+	tx                  Transactor
+	users               UserStore
+	erasureKeys         UserErasureKeyTxStore
+	sessions            SessionStore
+	mfa                 MFAStore
+	audit               AuditWriter
+	outbox              OutboxEnqueuer
+	passwords           *uacrypto.PasswordHasher
+	erasureKeyMgr       *uacrypto.UserErasureKeyManager
+	jwt                 *uacrypto.JWTManager
+	totp                *uacrypto.TOTPEngine
+	webauthn            *uacrypto.WebAuthnEngine
+	recoveryCodes       *uacrypto.RecoveryCodeEngine
+	challenges          ChallengeStore
+	emailChangeTokens   EmailChangeTokenStore
+	blindIndex          *uacrypto.BlindIndexer
+	emailChangeNotifier EmailChangeNotifier
+	presence            PresenceRecorder
+	logger              *slog.Logger
+	nowFn               func() time.Time
 }
 
 // NewUserService validates dependencies and constructs a [UserService].
@@ -283,26 +339,29 @@ func NewUserService(deps UserServiceDeps) (*UserService, error) {
 	challenges, logger, nowFn, version := resolveServiceDefaults(deps.Challenges, deps.Logger, deps.Now, deps.ServiceVersion)
 
 	return &UserService{
-		cfg:           deps.Config,
-		version:       version,
-		readDB:        deps.ReadDB,
-		tx:            deps.Transactor,
-		users:         deps.Users,
-		erasureKeys:   deps.ErasureKeys,
-		sessions:      deps.Sessions,
-		mfa:           deps.MFA,
-		audit:         deps.Audit,
-		outbox:        deps.Outbox,
-		passwords:     deps.Passwords,
-		erasureKeyMgr: deps.ErasureKeyManager,
-		jwt:           deps.JWT,
-		totp:          deps.TOTP,
-		webauthn:      deps.WebAuthn,
-		recoveryCodes: deps.RecoveryCodes,
-		challenges:    challenges,
-		presence:      deps.Presence,
-		logger:        logger,
-		nowFn:         nowFn,
+		cfg:                 deps.Config,
+		version:             version,
+		readDB:              deps.ReadDB,
+		tx:                  deps.Transactor,
+		users:               deps.Users,
+		erasureKeys:         deps.ErasureKeys,
+		sessions:            deps.Sessions,
+		mfa:                 deps.MFA,
+		audit:               deps.Audit,
+		outbox:              deps.Outbox,
+		passwords:           deps.Passwords,
+		erasureKeyMgr:       deps.ErasureKeyManager,
+		jwt:                 deps.JWT,
+		totp:                deps.TOTP,
+		webauthn:            deps.WebAuthn,
+		recoveryCodes:       deps.RecoveryCodes,
+		challenges:          challenges,
+		emailChangeTokens:   deps.EmailChangeTokens,
+		blindIndex:          deps.BlindIndex,
+		emailChangeNotifier: deps.EmailChangeNotifier,
+		presence:            deps.Presence,
+		logger:              logger,
+		nowFn:               nowFn,
 	}, nil
 }
 
@@ -432,6 +491,331 @@ func (s *UserService) UpdateProfile(ctx context.Context, in UpdateProfileInput) 
 	}
 
 	return UpdateProfileOutput{
+		User:           profile,
+		ServiceVersion: s.version,
+	}, nil
+}
+
+// RequestEmailChange initiates verified GDPR Art. 16 email rectification by
+// validating the caller's current password (and MFA factor if enabled), checking
+// uniqueness without leaking cross-account state, sealing the candidate email
+// with the user's per-user PII DEK in user_admin.email_change_tokens, and
+// emitting a zero-PII audit log (ADR-0024, ADR-0025).
+func (s *UserService) RequestEmailChange(ctx context.Context, in RequestEmailChangeInput) (RequestEmailChangeOutput, error) {
+	ctx, corrID := resolveCorrelationID(ctx, in.Actor.CorrelationID)
+	now := s.now()
+
+	if s.emailChangeTokens == nil || s.blindIndex == nil {
+		return RequestEmailChangeOutput{}, fmt.Errorf("%w: email change dependencies are not configured", domain.ErrFailedPrecondition)
+	}
+	if in.CurrentPassword == "" {
+		return RequestEmailChangeOutput{}, fmt.Errorf("%w: current_password is required", domain.ErrInvalidArgument)
+	}
+
+	normalizedNewEmail, err := domain.NormalizeAndValidateEmail(in.NewEmail)
+	if err != nil {
+		return RequestEmailChangeOutput{}, err
+	}
+
+	actorUser, actorSess, err := s.loadAndVerifyActor(ctx, in.Actor, now)
+	if err != nil {
+		return RequestEmailChangeOutput{}, err
+	}
+	if actorSess != nil && actorSess.Scope == domain.SessionScopeBootstrapOnboardingOnly {
+		return RequestEmailChangeOutput{}, fmt.Errorf("%w: complete onboarding before changing email", domain.ErrPermissionDenied)
+	}
+
+	totpUsage, err := verifySensitiveUserReauth(
+		ctx,
+		s.readDB,
+		s.passwords,
+		s.mfa,
+		s.totp,
+		s.cfg.AuthPolicy,
+		actorUser,
+		actorSess,
+		in.Actor,
+		in.CurrentPassword,
+		in.TOTPCode,
+		false,
+		now,
+	)
+	if err != nil {
+		return RequestEmailChangeOutput{}, err
+	}
+
+	keyRec, err := s.erasureKeys.Get(ctx, s.readDB, actorUser.ID)
+	if err != nil {
+		return RequestEmailChangeOutput{}, fmt.Errorf("load erasure key for email change request: %w", err)
+	}
+	if keyRec.Status == domain.ErasureKeyStatusShredded {
+		return RequestEmailChangeOutput{}, fmt.Errorf("%w: account PII key has been shredded", domain.ErrFailedPrecondition)
+	}
+	currentEmailBytes, err := s.erasureKeyMgr.OpenUserPIIWithRecord(ctx, keyRec, uacrypto.PIIColumnUserEmail, actorUser.ID.UUID(), actorUser.EmailEnc)
+	if err != nil {
+		return RequestEmailChangeOutput{}, fmt.Errorf("decrypt current user email: %w", err)
+	}
+	currentEmail := string(currentEmailBytes)
+	if normalizedNewEmail == currentEmail {
+		return RequestEmailChangeOutput{}, fmt.Errorf("%w: new email must differ from current email", domain.ErrInvalidArgument)
+	}
+
+	lookupCandidates, err := s.blindIndex.LookupUserEmailCandidates(normalizedNewEmail)
+	if err != nil {
+		return RequestEmailChangeOutput{}, fmt.Errorf("compute email uniqueness blind indexes: %w", err)
+	}
+	if _, lookupErr := s.users.GetUserByEmailBlindIndexes(ctx, s.readDB, blindIndexDigests(lookupCandidates)); lookupErr == nil {
+		// Return a uniform conflict error without leaking which account holds the address.
+		return RequestEmailChangeOutput{}, fmt.Errorf("%w: requested email address is unavailable", domain.ErrConflict)
+	} else if !errors.Is(lookupErr, domain.ErrNotFound) {
+		return RequestEmailChangeOutput{}, fmt.Errorf("check replacement email availability: %w", lookupErr)
+	}
+
+	tokenID, err := uuid.NewV7()
+	if err != nil {
+		return RequestEmailChangeOutput{}, fmt.Errorf("generate email change token UUIDv7: %w", err)
+	}
+	changeToken, err := uacrypto.GenerateOpaqueToken(uacrypto.TokenKindEmailChange)
+	if err != nil {
+		return RequestEmailChangeOutput{}, fmt.Errorf("generate opaque email change token: %w", err)
+	}
+	changeBidx, err := s.blindIndex.ComputeEmailChange(normalizedNewEmail)
+	if err != nil {
+		return RequestEmailChangeOutput{}, fmt.Errorf("compute email_change_tokens blind index: %w", err)
+	}
+	newEmailEnc, err := s.erasureKeyMgr.SealUserPIIWithRecord(
+		ctx,
+		keyRec,
+		uacrypto.PIIColumnEmailChangeNewEmail,
+		tokenID,
+		[]byte(normalizedNewEmail),
+	)
+	if err != nil {
+		return RequestEmailChangeOutput{}, fmt.Errorf("seal pending replacement email: %w", err)
+	}
+
+	tokenTTL := s.cfg.AuthPolicy.EmailVerificationTTL
+	if tokenTTL <= 0 {
+		tokenTTL = 24 * time.Hour
+	}
+	expiresAt := now.Add(tokenTTL)
+	err = runTx(ctx, s.tx, func(txCtx context.Context, tx repository.DBTX) error {
+		if totpUsage != nil {
+			advanced, advErr := s.mfa.AdvanceTOTPTimestep(txCtx, tx, totpUsage.credentialID, actorUser.ID, totpUsage.timestep)
+			if advErr != nil {
+				return advErr
+			}
+			if !advanced {
+				return fmt.Errorf("%w: TOTP verification code has already been used", domain.ErrUnauthenticated)
+			}
+		}
+
+		// Re-check email availability inside the transaction before creating the token.
+		if _, dupErr := s.users.GetUserByEmailBlindIndexes(txCtx, tx, blindIndexDigests(lookupCandidates)); dupErr == nil {
+			return fmt.Errorf("%w: requested email address is unavailable", domain.ErrConflict)
+		} else if !errors.Is(dupErr, domain.ErrNotFound) {
+			return fmt.Errorf("re-check replacement email availability: %w", dupErr)
+		}
+
+		if invErr := s.emailChangeTokens.InvalidateUnusedEmailChangeTokens(txCtx, tx, actorUser.ID, now); invErr != nil {
+			return invErr
+		}
+		if createErr := s.emailChangeTokens.CreateEmailChangeToken(txCtx, tx, repository.EmailChangeTokenRecord{
+			ID:             tokenID,
+			UserID:         actorUser.ID,
+			NewEmailEnc:    newEmailEnc,
+			NewEmailBidx:   changeBidx.Digest[:],
+			BidxKeyVersion: changeBidx.KeyVersion,
+			TokenHash:      changeToken.DigestBytes(),
+			ExpiresAt:      expiresAt,
+			CreatedAt:      now,
+		}); createErr != nil {
+			return createErr
+		}
+
+		targetUUID := actorUser.ID.UUID()
+		role := actorUser.Role
+		return recordAudit(txCtx, s.audit, tx, domain.AuditEntry{
+			ActorUserID:    &actorUser.ID,
+			ActorRole:      &role,
+			Action:         "USER_EMAIL_CHANGE_REQUESTED",
+			TargetType:     "user",
+			TargetID:       &targetUUID,
+			CorrelationID:  corrID,
+			ServiceVersion: s.version,
+			Metadata: map[string]any{
+				"expires_at":       expiresAt.UTC().Format(time.RFC3339Nano),
+				"bidx_key_version": changeBidx.KeyVersion,
+			},
+		})
+	})
+	if err != nil {
+		return RequestEmailChangeOutput{}, err
+	}
+
+	if s.emailChangeNotifier != nil {
+		if notifyErr := s.emailChangeNotifier.DispatchEmailChangeVerification(ctx, actorUser.ID, normalizedNewEmail, changeToken.Plaintext, expiresAt); notifyErr != nil {
+			s.logger.WarnContext(ctx, "failed to dispatch email change verification token", "error", notifyErr.Error())
+		}
+		if noticeErr := s.emailChangeNotifier.DispatchEmailChangeSecurityNotice(ctx, actorUser.ID, currentEmail, expiresAt); noticeErr != nil {
+			s.logger.WarnContext(ctx, "failed to dispatch email change security notice", "error", noticeErr.Error())
+		}
+	}
+
+	return RequestEmailChangeOutput{
+		PendingVerification: true,
+		ExpiresAt:           expiresAt,
+		ServiceVersion:      s.version,
+	}, nil
+}
+
+// ConfirmEmailChange consumes a single-use email change verification token
+// owned by the caller, decrypts the replacement email, updates users.email_enc,
+// email_bidx, and email_verified_at using PostgreSQL 19 RETURNING OLD, NEW,
+// records a zero-PII audit log, and emits user.profile.rectified (ADR-0001,
+// ADR-0024, ADR-0025).
+func (s *UserService) ConfirmEmailChange(ctx context.Context, in ConfirmEmailChangeInput) (ConfirmEmailChangeOutput, error) {
+	ctx, corrID := resolveCorrelationID(ctx, in.Actor.CorrelationID)
+	now := s.now()
+
+	if s.emailChangeTokens == nil || s.blindIndex == nil {
+		return ConfirmEmailChangeOutput{}, fmt.Errorf("%w: email change dependencies are not configured", domain.ErrFailedPrecondition)
+	}
+	if strings.TrimSpace(in.ChangeToken) == "" {
+		return ConfirmEmailChangeOutput{}, fmt.Errorf("%w: change_token is required", domain.ErrInvalidArgument)
+	}
+	tokenDigest, err := uacrypto.HashOpaqueToken(in.ChangeToken)
+	if err != nil {
+		return ConfirmEmailChangeOutput{}, fmt.Errorf("%w: email change token is invalid", domain.ErrUnauthenticated)
+	}
+
+	actorUser, actorSess, err := s.loadAndVerifyActor(ctx, in.Actor, now)
+	if err != nil {
+		return ConfirmEmailChangeOutput{}, err
+	}
+	if actorSess != nil && actorSess.Scope == domain.SessionScopeBootstrapOnboardingOnly {
+		return ConfirmEmailChangeOutput{}, fmt.Errorf("%w: complete onboarding before confirming email change", domain.ErrPermissionDenied)
+	}
+
+	var profile domain.User
+	err = runTx(ctx, s.tx, func(txCtx context.Context, tx repository.DBTX) error {
+		tokenRec, consumeErr := s.emailChangeTokens.ConsumeEmailChangeTokenForUser(txCtx, tx, actorUser.ID, tokenDigest[:], now)
+		if consumeErr != nil {
+			if errors.Is(consumeErr, domain.ErrNotFound) {
+				return fmt.Errorf("%w: email change token is invalid or expired", domain.ErrUnauthenticated)
+			}
+			return consumeErr
+		}
+
+		keyRec, keyErr := s.erasureKeys.Get(txCtx, tx, actorUser.ID)
+		if keyErr != nil {
+			return fmt.Errorf("load erasure key for email change confirmation: %w", keyErr)
+		}
+		if keyRec.Status == domain.ErasureKeyStatusShredded {
+			return fmt.Errorf("%w: account PII key has been shredded", domain.ErrFailedPrecondition)
+		}
+
+		plainNewEmail, openErr := s.erasureKeyMgr.OpenUserPIIWithRecord(
+			txCtx,
+			keyRec,
+			uacrypto.PIIColumnEmailChangeNewEmail,
+			tokenRec.ID,
+			tokenRec.NewEmailEnc,
+		)
+		if openErr != nil {
+			return fmt.Errorf("decrypt pending replacement email: %w", openErr)
+		}
+		normalizedNewEmail, valErr := domain.NormalizeAndValidateEmail(string(plainNewEmail))
+		if valErr != nil {
+			return valErr
+		}
+
+		lookupCandidates, bidxErr := s.blindIndex.LookupUserEmailCandidates(normalizedNewEmail)
+		if bidxErr != nil {
+			return fmt.Errorf("compute replacement email blind index candidates: %w", bidxErr)
+		}
+		if existing, lookupErr := s.users.GetUserByEmailBlindIndexes(txCtx, tx, blindIndexDigests(lookupCandidates)); lookupErr == nil {
+			if existing.ID != actorUser.ID {
+				return fmt.Errorf("%w: requested email address is unavailable", domain.ErrConflict)
+			}
+		} else if !errors.Is(lookupErr, domain.ErrNotFound) {
+			return fmt.Errorf("check replacement email availability on confirm: %w", lookupErr)
+		}
+
+		userEmailBidx, computeErr := s.blindIndex.ComputeUserEmail(normalizedNewEmail)
+		if computeErr != nil {
+			return fmt.Errorf("compute users.email_bidx: %w", computeErr)
+		}
+		newEmailEnc, sealErr := s.erasureKeyMgr.SealUserPIIWithRecord(
+			txCtx,
+			keyRec,
+			uacrypto.PIIColumnUserEmail,
+			actorUser.ID.UUID(),
+			[]byte(normalizedNewEmail),
+		)
+		if sealErr != nil {
+			return fmt.Errorf("seal rectified users.email_enc: %w", sealErr)
+		}
+
+		tr, updErr := s.users.UpdateUserEmail(
+			txCtx,
+			tx,
+			actorUser.ID,
+			newEmailEnc,
+			userEmailBidx.Digest[:],
+			userEmailBidx.KeyVersion,
+			now,
+			now,
+		)
+		if updErr != nil {
+			return updErr
+		}
+
+		actorUser.EmailEnc = newEmailEnc
+		actorUser.EmailBidx = userEmailBidx.Digest[:]
+		actorUser.BidxKeyVersion = int16(userEmailBidx.KeyVersion) //nolint:gosec // BlindIndex key versions are bounded small positive integers fitting SMALLINT.
+		actorUser.EmailVerifiedAt = tr.New.EmailVerifiedAt
+		actorUser.UpdatedAt = now
+
+		var decErr error
+		profile, decErr = decryptStoredUser(txCtx, tx, s.erasureKeys, s.erasureKeyMgr, actorUser)
+		if decErr != nil {
+			return decErr
+		}
+
+		targetUUID := actorUser.ID.UUID()
+		role := tr.New.Role
+		if auditErr := recordAudit(txCtx, s.audit, tx, domain.AuditEntry{
+			ActorUserID:    &actorUser.ID,
+			ActorRole:      &role,
+			Action:         "USER_EMAIL_RECTIFIED",
+			TargetType:     "user",
+			TargetID:       &targetUUID,
+			CorrelationID:  corrID,
+			ServiceVersion: s.version,
+			OldState:       tr.Old.ToAuditMap(),
+			NewState:       tr.New.ToAuditMap(),
+			Metadata: map[string]any{
+				"email_changed":        true,
+				"display_name_changed": false,
+				"bidx_key_version":     userEmailBidx.KeyVersion,
+			},
+		}); auditErr != nil {
+			return auditErr
+		}
+
+		return enqueueDomainEvent(txCtx, s.outbox, tx, SubjectUserProfileRectified, s.version, corrID, now, &useradminv1.UserProfileRectifiedEvent{
+			UserId:             &commonv1.Uuid{Value: actorUser.ID.String()},
+			EmailChanged:       true,
+			DisplayNameChanged: false,
+			RectifiedAt:        timestamppb.New(now),
+		})
+	})
+	if err != nil {
+		return ConfirmEmailChangeOutput{}, err
+	}
+
+	return ConfirmEmailChangeOutput{
 		User:           profile,
 		ServiceVersion: s.version,
 	}, nil
@@ -926,33 +1310,7 @@ func (s *UserService) loadWebAuthnActor(ctx context.Context, actor Actor, now ti
 }
 
 func (s *UserService) loadAndVerifyActor(ctx context.Context, actor Actor, now time.Time) (repository.StoredUser, *repository.StoredSession, error) {
-	if actor.UserID.IsNil() {
-		return repository.StoredUser{}, nil, fmt.Errorf("%w: authenticated actor user_id is required", domain.ErrUnauthenticated)
-	}
-	ctx = logging.WithUserID(ctx, actor.UserID)
-
-	storedUser, err := s.users.GetUserByID(ctx, s.readDB, actor.UserID)
-	if err != nil {
-		if errors.Is(err, domain.ErrNotFound) {
-			return repository.StoredUser{}, nil, fmt.Errorf("%w: actor account not found", domain.ErrUnauthenticated)
-		}
-		return repository.StoredUser{}, nil, err
-	}
-	if storedUser.Status == domain.AccountStatusBanned ||
-		storedUser.Status == domain.AccountStatusDeleted ||
-		storedUser.Status == domain.AccountStatusSuspended ||
-		storedUser.Status == domain.AccountStatusPendingVerification {
-		return repository.StoredUser{}, nil, fmt.Errorf("%w: actor account is not active", domain.ErrUnauthenticated)
-	}
-
-	if actor.SessionID.IsNil() {
-		return storedUser, nil, nil
-	}
-	sess, err := s.sessions.GetSessionByID(ctx, s.readDB, actor.SessionID)
-	if err != nil || sess.UserID != actor.UserID || sess.RevokedAt != nil || !sess.ExpiresAt.After(now) {
-		return repository.StoredUser{}, nil, fmt.Errorf("%w: active session required", domain.ErrUnauthenticated)
-	}
-	return storedUser, &sess, nil
+	return loadAuthenticatedActor(ctx, s.readDB, s.users, s.sessions, actor, false, now)
 }
 
 // maybeGraduateOnboardingSessionTx upgrades a BOOTSTRAP_ONBOARDING_ONLY session

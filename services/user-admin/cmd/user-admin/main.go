@@ -623,6 +623,8 @@ func runServe(ctx context.Context, buildInfo sharedcfg.BuildInfo) error {
 		WebAuthn:          webAuthnEngine,
 		RecoveryCodes:     recoveryEngine,
 		Challenges:        challengeStore,
+		EmailChangeTokens: tokenRepo,
+		BlindIndex:        blindIndexer,
 		Presence:          presenceRecorder,
 		Logger:            logger,
 	})
@@ -722,6 +724,36 @@ func runServe(ctx context.Context, buildInfo sharedcfg.BuildInfo) error {
 		return fmt.Errorf("create eco policy gRPC handler: %w", err)
 	}
 
+	gdprRepo, err := repository.NewGdprRepository(pool, keyRing)
+	if err != nil {
+		return fmt.Errorf("create gdpr repository: %w", err)
+	}
+	gdprSvc, err := service.NewGdprService(service.GdprServiceDeps{
+		Config:            cfg,
+		ServiceVersion:    buildInfo.Version,
+		ReadDB:            pool,
+		Transactor:        foundation.Transactor(),
+		Users:             userRepo,
+		ErasureKeys:       erasureKeyRepo,
+		Consents:          consentRepo,
+		Sessions:          sessionRepo,
+		MFA:               mfaRepo,
+		Gdpr:              gdprRepo,
+		Audit:             auditRecorder,
+		Outbox:            outboxStore,
+		Passwords:         passwordHasher,
+		TOTP:              totpEngine,
+		ErasureKeyManager: erasureKeyMgr,
+		Logger:            logger,
+	})
+	if err != nil {
+		return fmt.Errorf("initialize gdpr service: %w", err)
+	}
+	gdprHandler, err := transport.NewGdprHandler(gdprSvc)
+	if err != nil {
+		return fmt.Errorf("create gdpr gRPC handler: %w", err)
+	}
+
 	if presenceErr := authSvc.RefreshRolePresenceGauges(ctx); presenceErr != nil {
 		logger.WarnContext(ctx, "initial role presence gauge sync failed", slog.String("error", presenceErr.Error()))
 	}
@@ -762,6 +794,7 @@ func runServe(ctx context.Context, buildInfo sharedcfg.BuildInfo) error {
 		transport.WithGroupService(groupHandler),
 		transport.WithRoleGovernanceService(governanceHandler),
 		transport.WithEcoPolicyService(ecoPolicyHandler),
+		transport.WithGdprService(gdprHandler),
 	)
 	if err != nil {
 		return fmt.Errorf("create grpc server: %w", err)

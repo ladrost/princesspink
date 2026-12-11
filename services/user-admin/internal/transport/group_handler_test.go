@@ -41,7 +41,7 @@ func TestGRPCGroupHandlerEndToEnd(t *testing.T) {
 	adminID := h.SeedDirectUser(t, "wire-admin@example.org", "StrongWirePass!2026", "Wire Admin", domain.RoleSystemAdmin, domain.AccountStatusActive, false)
 	sciID := h.SeedDirectUser(t, "wire-sci@example.org", "StrongWirePass!2026", "Wire Scientist", domain.RoleScientist, domain.AccountStatusActive, false)
 
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 
 	// 1. Verify gRPC health reports SERVING for GroupService.

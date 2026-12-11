@@ -18,9 +18,7 @@ import (
 
 // userHandler adapts [*service.UserService] to the generated
 // [useradminv1.UserServiceServer] gRPC interface. Generic UpdateUserRole RPCs
-// are intentionally omitted (ADR-0010). GDPR Art. 16 email-change RPCs
-// (RequestEmailChange / ConfirmEmailChange) remain on the embedded
-// [useradminv1.UnimplementedUserServiceServer] until P1-23.
+// are intentionally omitted (ADR-0010).
 type userHandler struct {
 	useradminv1.UnimplementedUserServiceServer
 	svc *service.UserService
@@ -38,18 +36,9 @@ func NewUserHandler(svc *service.UserService) (useradminv1.UserServiceServer, er
 
 // GetUser implements [useradminv1.UserServiceServer].
 func (h *userHandler) GetUser(ctx context.Context, req *useradminv1.GetUserRequest) (*useradminv1.GetUserResponse, error) {
-	actor, err := requireActorFromRequest(ctx, req)
+	actor, targetID, err := parseActorWithOptionalTargetUser(ctx, req)
 	if err != nil {
 		return nil, err
-	}
-
-	var targetID *uuid.UserID
-	if rawTarget := strings.TrimSpace(req.GetTargetUserId().GetValue()); rawTarget != "" {
-		parsed, parseErr := uuid.ParseUserID(rawTarget)
-		if parseErr != nil {
-			return nil, ToGRPCError(fmt.Errorf("%w: invalid target_user_id", domain.ErrInvalidArgument))
-		}
-		targetID = &parsed
 	}
 
 	out, err := h.svc.GetUser(ctx, service.GetUserInput{
@@ -223,6 +212,56 @@ func (h *userHandler) RegenerateRecoveryCodes(ctx context.Context, req *useradmi
 
 	return &useradminv1.RegenerateRecoveryCodesResponse{
 		RecoveryCodes:  out.RecoveryCodes,
+		ServiceVersion: out.ServiceVersion,
+	}, nil
+}
+
+// RequestEmailChange implements [useradminv1.UserServiceServer].
+func (h *userHandler) RequestEmailChange(ctx context.Context, req *useradminv1.RequestEmailChangeRequest) (*useradminv1.RequestEmailChangeResponse, error) {
+	actor, err := requireActorFromRequest(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+
+	var totpCode *string
+	if req.TotpCode != nil {
+		totpCode = req.TotpCode
+	}
+
+	out, err := h.svc.RequestEmailChange(ctx, service.RequestEmailChangeInput{
+		Actor:           actor,
+		NewEmail:        req.GetNewEmail(),
+		CurrentPassword: req.GetCurrentPassword(),
+		TOTPCode:        totpCode,
+	})
+	if err != nil {
+		return nil, ToGRPCError(err)
+	}
+
+	return &useradminv1.RequestEmailChangeResponse{
+		Accepted:       out.PendingVerification,
+		ExpiresAt:      timestamppb.New(out.ExpiresAt.UTC()),
+		ServiceVersion: out.ServiceVersion,
+	}, nil
+}
+
+// ConfirmEmailChange implements [useradminv1.UserServiceServer].
+func (h *userHandler) ConfirmEmailChange(ctx context.Context, req *useradminv1.ConfirmEmailChangeRequest) (*useradminv1.ConfirmEmailChangeResponse, error) {
+	actor, err := requireActorFromRequest(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+
+	out, err := h.svc.ConfirmEmailChange(ctx, service.ConfirmEmailChangeInput{
+		Actor:       actor,
+		ChangeToken: req.GetChangeToken(),
+	})
+	if err != nil {
+		return nil, ToGRPCError(err)
+	}
+
+	return &useradminv1.ConfirmEmailChangeResponse{
+		User:           userProfileToProto(out.User),
 		ServiceVersion: out.ServiceVersion,
 	}, nil
 }

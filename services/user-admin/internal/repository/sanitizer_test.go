@@ -206,3 +206,147 @@ func TestDeriveKEKAndMapPGError(t *testing.T) {
 		}
 	}
 }
+
+func TestSanitizeAuditEntryRejectsPIIAcrossAllFields(t *testing.T) {
+	t.Parallel()
+
+	userID, err := uuid.NewUserID()
+	if err != nil {
+		t.Fatalf("NewUserID: %v", err)
+	}
+	corrID, err := uuid.NewCorrelationID()
+	if err != nil {
+		t.Fatalf("NewCorrelationID: %v", err)
+	}
+	consentID, err := uuid.NewV7()
+	if err != nil {
+		t.Fatalf("NewV7: %v", err)
+	}
+
+	validCases := []domain.AuditEntry{
+		{
+			ActorUserID:    &userID,
+			Action:         "USER_CONSENT_UPDATED",
+			TargetType:     "user_consent",
+			TargetID:       &consentID,
+			CorrelationID:  corrID,
+			ServiceVersion: "0.1.0",
+			NewState:       map[string]any{"purpose": "OPTIONAL_COMMUNITY_DISPLAY", "granted": false},
+			Metadata:       map[string]any{"policy_version": "2026.12-v1", "policy_sha384": strings.Repeat("a", 96), "source": "ACCOUNT_PRIVACY_UI"},
+		},
+		{
+			ActorUserID:    &userID,
+			Action:         "USER_EMAIL_RECTIFIED",
+			TargetType:     "user",
+			CorrelationID:  corrID,
+			ServiceVersion: "0.1.0",
+			Metadata:       map[string]any{"email_changed": true, "display_name_changed": false, "bidx_key_version": uint16(1)},
+		},
+		{
+			ActorUserID:    &userID,
+			Action:         "USER_GDPR_EXPORT_GENERATED",
+			TargetType:     "gdpr_request",
+			CorrelationID:  corrID,
+			ServiceVersion: "0.1.0",
+			NewState:       map[string]any{"request_type": "ACCESS_EXPORT", "status": "COMPLETED"},
+			Metadata:       map[string]any{"export_format": "JSON_V1", "export_sha384": strings.Repeat("b", 96), "export_size_bytes": 4096},
+		},
+	}
+	for _, entry := range validCases {
+		if err := repository.SanitizeAuditEntry(entry); err != nil {
+			t.Fatalf("SanitizeAuditEntry(%s) unexpected error: %v", entry.Action, err)
+		}
+	}
+
+	invalidCases := []struct {
+		name  string
+		entry domain.AuditEntry
+	}{
+		{
+			name: "email_in_action",
+			entry: domain.AuditEntry{
+				Action:        "USER_alice@example.org",
+				TargetType:    "user",
+				CorrelationID: corrID,
+			},
+		},
+		{
+			name: "free_text_in_target_type",
+			entry: domain.AuditEntry{
+				Action:        "USER_EMAIL_RECTIFIED",
+				TargetType:    "Alice Wonder",
+				CorrelationID: corrID,
+			},
+		},
+		{
+			name: "ip_in_service_version",
+			entry: domain.AuditEntry{
+				Action:         "USER_EMAIL_RECTIFIED",
+				TargetType:     "user",
+				CorrelationID:  corrID,
+				ServiceVersion: "198.51.100.1",
+			},
+		},
+		{
+			name: "free_text_statement_in_reason_code",
+			entry: domain.AuditEntry{
+				Action:        "USER_GDPR_EXPORT_GENERATED",
+				TargetType:    "gdpr_request",
+				CorrelationID: corrID,
+				Metadata:      map[string]any{"reason_code": "Please export my account data"},
+			},
+		},
+		{
+			name: "display_name_space_smuggled_in_grounds_code",
+			entry: domain.AuditEntry{
+				Action:        "USER_CONSENT_UPDATED",
+				TargetType:    "user_consent",
+				CorrelationID: corrID,
+				Metadata:      map[string]any{"grounds_code": "Clara Chronicler"},
+			},
+		},
+		{
+			name: "blind_index_key_blocked",
+			entry: domain.AuditEntry{
+				Action:        "USER_EMAIL_RECTIFIED",
+				TargetType:    "user",
+				CorrelationID: corrID,
+				Metadata:      map[string]any{"email_bidx": "deadbeef"},
+			},
+		},
+		{
+			name: "otpauth_key_blocked",
+			entry: domain.AuditEntry{
+				Action:        "MFA_TOTP_ENROLLMENT_STARTED",
+				TargetType:    "mfa_credential",
+				CorrelationID: corrID,
+				Metadata:      map[string]any{"otpauth_uri": "otpauth://totp/x"},
+			},
+		},
+		{
+			name: "nested_bcrypt_hash_blocked",
+			entry: domain.AuditEntry{
+				Action:        "USER_EMAIL_RECTIFIED",
+				TargetType:    "user",
+				CorrelationID: corrID,
+				OldState:      map[string]any{"reason_code": "$2b$12$syntheticbcryptfixturehash"},
+			},
+		},
+		{
+			name: "ipv6_prefix_in_new_state_blocked",
+			entry: domain.AuditEntry{
+				Action:        "USER_SESSION_STARTED",
+				TargetType:    "session",
+				CorrelationID: corrID,
+				NewState:      map[string]any{"source": "2001:db8::/48"},
+			},
+		},
+	}
+
+	for _, tc := range invalidCases {
+		err := repository.SanitizeAuditEntry(tc.entry)
+		if !errors.Is(err, domain.ErrAuditPIIDetected) {
+			t.Fatalf("case %s: SanitizeAuditEntry() error = %v, want ErrAuditPIIDetected", tc.name, err)
+		}
+	}
+}
