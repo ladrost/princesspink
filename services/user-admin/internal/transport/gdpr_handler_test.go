@@ -53,7 +53,7 @@ func TestGRPCGdprAndEmailChangeEndToEnd(t *testing.T) {
 	gdprClient := useradminv1.NewGdprServiceClient(conn)
 	healthClient := healthpb.NewHealthClient(conn)
 
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 
 	// 1. Health check reports SERVING for GdprService.

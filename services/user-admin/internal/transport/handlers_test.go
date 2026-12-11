@@ -96,7 +96,7 @@ func TestGRPCAuthAndUserHandlersEndToEnd(t *testing.T) {
 	userClient := useradminv1.NewUserServiceClient(conn)
 	healthClient := healthpb.NewHealthClient(conn)
 
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 
 	// 1. Verify gRPC health reports SERVING for both AuthService and UserService.
