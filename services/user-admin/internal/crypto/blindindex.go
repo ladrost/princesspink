@@ -183,6 +183,16 @@ func (b *BlindIndexer) ActiveVersion() (uint16, bool) {
 	return b.ring.ActiveVersion()
 }
 
+// Ring returns the underlying [sharedcrypto.BlindIndexRing] for sibling
+// engines such as [RecoveryCodeEngine] that share user-admin's blind-index key
+// ring with distinct domain separation scopes.
+func (b *BlindIndexer) Ring() *sharedcrypto.BlindIndexRing {
+	if b == nil {
+		return nil
+	}
+	return b.ring
+}
+
 // Zeroize wipes every in-memory blind-index master key during graceful shutdown.
 func (b *BlindIndexer) Zeroize() {
 	if b == nil || b.ring == nil {

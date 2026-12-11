@@ -242,6 +242,33 @@ type AuthPolicyConfig struct {
 
 	// GmPromotionTTL bounds how long a peer GM promotion request stays PENDING.
 	GmPromotionTTL time.Duration `env:"GM_PROMOTION_REQUEST_TTL" default:"168h"`
+
+	// EmailVerificationTTL controls how long a single-use email verification token stays valid.
+	EmailVerificationTTL time.Duration `env:"AUTH_EMAIL_VERIFICATION_TTL" default:"24h"`
+
+	// PasswordResetTTL controls how long a single-use password reset token stays valid.
+	PasswordResetTTL time.Duration `env:"AUTH_PASSWORD_RESET_TTL" default:"1h"`
+
+	// MFAChallengeTTL controls how long an interactive login MFA or WebAuthn challenge stays valid.
+	MFAChallengeTTL time.Duration `env:"AUTH_MFA_CHALLENGE_TTL" default:"5m"`
+
+	// PrewarmTTL controls the Eco Modus pre-warm lease emitted while a user enters MFA (ADR-0018).
+	PrewarmTTL time.Duration `env:"AUTH_ECO_PREWARM_TTL" default:"90s"`
+
+	// TOTPIssuer sets the RFC 6238 otpauth:// issuer name displayed in authenticator apps.
+	TOTPIssuer string `env:"AUTH_TOTP_ISSUER" default:"PrincessPink"`
+
+	// WebAuthnRPID configures the WebAuthn Relying Party identifier (effective domain).
+	WebAuthnRPID string `env:"AUTH_WEBAUTHN_RP_ID" default:"localhost"`
+
+	// WebAuthnRPName configures the human-readable WebAuthn Relying Party name.
+	WebAuthnRPName string `env:"AUTH_WEBAUTHN_RP_NAME" default:"PrincessPink"`
+
+	// WebAuthnAllowedOrigins configures the allowed browser origins for WebAuthn ceremonies.
+	WebAuthnAllowedOrigins []string `env:"AUTH_WEBAUTHN_ALLOWED_ORIGINS" default:"http://localhost:8080"`
+
+	// WebAuthnRequireUserVerification mandates authenticator user verification (UV) when true.
+	WebAuthnRequireUserVerification bool `env:"AUTH_WEBAUTHN_REQUIRE_UV" default:"false"`
 }
 
 // Validate checks environment-independent authentication and governance bounds.
@@ -261,6 +288,30 @@ func (c AuthPolicyConfig) Validate() error {
 	}
 	if c.GmPromotionTTL <= 0 {
 		errs = append(errs, fmt.Errorf("%w: GM_PROMOTION_REQUEST_TTL must be > 0 (got %s)", sharedcfg.ErrInvalidValue, c.GmPromotionTTL))
+	}
+	if c.EmailVerificationTTL < 5*time.Minute || c.EmailVerificationTTL > 7*24*time.Hour {
+		errs = append(errs, fmt.Errorf("%w: AUTH_EMAIL_VERIFICATION_TTL must be in [5m, 168h] (got %s)", sharedcfg.ErrInvalidValue, c.EmailVerificationTTL))
+	}
+	if c.PasswordResetTTL < 5*time.Minute || c.PasswordResetTTL > 24*time.Hour {
+		errs = append(errs, fmt.Errorf("%w: AUTH_PASSWORD_RESET_TTL must be in [5m, 24h] (got %s)", sharedcfg.ErrInvalidValue, c.PasswordResetTTL))
+	}
+	if c.MFAChallengeTTL < 30*time.Second || c.MFAChallengeTTL > 15*time.Minute {
+		errs = append(errs, fmt.Errorf("%w: AUTH_MFA_CHALLENGE_TTL must be in [30s, 15m] (got %s)", sharedcfg.ErrInvalidValue, c.MFAChallengeTTL))
+	}
+	if c.PrewarmTTL < 10*time.Second || c.PrewarmTTL > 5*time.Minute {
+		errs = append(errs, fmt.Errorf("%w: AUTH_ECO_PREWARM_TTL must be in [10s, 5m] (got %s)", sharedcfg.ErrInvalidValue, c.PrewarmTTL))
+	}
+	if strings.TrimSpace(c.TOTPIssuer) == "" {
+		errs = append(errs, fmt.Errorf("%w: AUTH_TOTP_ISSUER must not be empty", sharedcfg.ErrInvalidValue))
+	}
+	if strings.TrimSpace(c.WebAuthnRPID) == "" {
+		errs = append(errs, fmt.Errorf("%w: AUTH_WEBAUTHN_RP_ID must not be empty", sharedcfg.ErrInvalidValue))
+	}
+	if strings.TrimSpace(c.WebAuthnRPName) == "" {
+		errs = append(errs, fmt.Errorf("%w: AUTH_WEBAUTHN_RP_NAME must not be empty", sharedcfg.ErrInvalidValue))
+	}
+	if len(c.WebAuthnAllowedOrigins) == 0 {
+		errs = append(errs, fmt.Errorf("%w: AUTH_WEBAUTHN_ALLOWED_ORIGINS must contain at least one origin", sharedcfg.ErrInvalidValue))
 	}
 	return errors.Join(errs...)
 }

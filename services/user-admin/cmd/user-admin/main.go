@@ -27,9 +27,11 @@ import (
 	"time"
 
 	sharedcfg "github.com/ladrost/princesspink/libs/config"
+	sharedcrypto "github.com/ladrost/princesspink/libs/crypto"
 	"github.com/ladrost/princesspink/libs/logging"
 	"github.com/ladrost/princesspink/libs/telemetry"
 	svccfg "github.com/ladrost/princesspink/services/user-admin/internal/config"
+	uacrypto "github.com/ladrost/princesspink/services/user-admin/internal/crypto"
 	"github.com/ladrost/princesspink/services/user-admin/internal/outbox"
 	"github.com/ladrost/princesspink/services/user-admin/internal/repository"
 	"github.com/ladrost/princesspink/services/user-admin/internal/service"
@@ -199,6 +201,151 @@ func runServe(ctx context.Context, buildInfo sharedcfg.BuildInfo) error {
 		return fmt.Errorf("initialize service foundation: %w", err)
 	}
 
+	userRepo, err := repository.NewUserRepository(pool)
+	if err != nil {
+		return fmt.Errorf("create user repository: %w", err)
+	}
+	erasureKeyRepo, err := repository.NewUserErasureKeyRepository(pool)
+	if err != nil {
+		return fmt.Errorf("create user erasure key repository: %w", err)
+	}
+	consentRepo, err := repository.NewConsentRepository(pool)
+	if err != nil {
+		return fmt.Errorf("create consent repository: %w", err)
+	}
+	tokenRepo, err := repository.NewAuthTokenRepository(pool)
+	if err != nil {
+		return fmt.Errorf("create auth token repository: %w", err)
+	}
+	sessionRepo, err := repository.NewSessionRepository(pool)
+	if err != nil {
+		return fmt.Errorf("create session repository: %w", err)
+	}
+	mfaRepo, err := repository.NewMFARepository(pool)
+	if err != nil {
+		return fmt.Errorf("create mfa repository: %w", err)
+	}
+
+	blindIndexer, err := uacrypto.NewBlindIndexerFromConfig(cfg.Encryption, 1)
+	if err != nil {
+		return fmt.Errorf("initialize blind indexer: %w", err)
+	}
+	defer blindIndexer.Zeroize()
+
+	aeadAlg, err := sharedcrypto.ParseAlgorithm(string(cfg.Encryption.AEADAlgorithm))
+	if err != nil {
+		return fmt.Errorf("parse encryption AEAD algorithm: %w", err)
+	}
+	erasureKeyMgr, err := uacrypto.NewUserErasureKeyManager(kek, aeadAlg, erasureKeyRepo)
+	if err != nil {
+		return fmt.Errorf("initialize user erasure key manager: %w", err)
+	}
+
+	passwordHasher, err := uacrypto.NewPasswordHasher(cfg.Argon2, keyRing)
+	if err != nil {
+		return fmt.Errorf("initialize password hasher: %w", err)
+	}
+
+	jwtMgr, err := uacrypto.NewJWTManagerFromConfig(cfg.JWT)
+	if err != nil {
+		return fmt.Errorf("initialize jwt manager: %w", err)
+	}
+	defer jwtMgr.Zeroize()
+
+	totpEngine, err := uacrypto.NewTOTPEngine(cfg.AuthPolicy.TOTPIssuer, keyRing)
+	if err != nil {
+		return fmt.Errorf("initialize totp engine: %w", err)
+	}
+
+	webAuthnEngine, err := uacrypto.NewWebAuthnEngine(uacrypto.WebAuthnConfig{
+		RPID:                    cfg.AuthPolicy.WebAuthnRPID,
+		RPName:                  cfg.AuthPolicy.WebAuthnRPName,
+		AllowedOrigins:          cfg.AuthPolicy.WebAuthnAllowedOrigins,
+		RequireUserVerification: cfg.AuthPolicy.WebAuthnRequireUserVerification,
+		ChallengeTTL:            cfg.AuthPolicy.MFAChallengeTTL,
+	}, keyRing)
+	if err != nil {
+		return fmt.Errorf("initialize webauthn engine: %w", err)
+	}
+
+	recoveryEngine, err := uacrypto.NewRecoveryCodeEngine(blindIndexer.Ring(), passwordHasher)
+	if err != nil {
+		return fmt.Errorf("initialize recovery code engine: %w", err)
+	}
+
+	rolePresenceMetrics, err := telemetry.NewRolePresenceMetrics(rt.Meter("princesspink.useradmin"))
+	if err != nil {
+		return fmt.Errorf("initialize role presence metrics: %w", err)
+	}
+	presenceRecorder := service.NewTelemetryPresenceRecorder(rolePresenceMetrics, logger)
+	challengeStore := service.NewMemoryChallengeStore(service.DefaultMaxPendingChallenges)
+
+	authSvc, err := service.NewAuthService(service.AuthServiceDeps{
+		Config:            cfg,
+		ServiceVersion:    buildInfo.Version,
+		ReadDB:            pool,
+		Transactor:        foundation.Transactor(),
+		Users:             userRepo,
+		ErasureKeys:       erasureKeyRepo,
+		Consents:          consentRepo,
+		Tokens:            tokenRepo,
+		Sessions:          sessionRepo,
+		MFA:               mfaRepo,
+		Audit:             auditRecorder,
+		Outbox:            outboxStore,
+		Passwords:         passwordHasher,
+		BlindIndex:        blindIndexer,
+		ErasureKeyManager: erasureKeyMgr,
+		JWT:               jwtMgr,
+		TOTP:              totpEngine,
+		WebAuthn:          webAuthnEngine,
+		RecoveryCodes:     recoveryEngine,
+		Challenges:        challengeStore,
+		Presence:          presenceRecorder,
+		Logger:            logger,
+	})
+	if err != nil {
+		return fmt.Errorf("initialize auth service: %w", err)
+	}
+
+	userSvc, err := service.NewUserService(service.UserServiceDeps{
+		Config:            cfg,
+		ServiceVersion:    buildInfo.Version,
+		ReadDB:            pool,
+		Transactor:        foundation.Transactor(),
+		Users:             userRepo,
+		ErasureKeys:       erasureKeyRepo,
+		Sessions:          sessionRepo,
+		MFA:               mfaRepo,
+		Audit:             auditRecorder,
+		Outbox:            outboxStore,
+		Passwords:         passwordHasher,
+		ErasureKeyManager: erasureKeyMgr,
+		JWT:               jwtMgr,
+		TOTP:              totpEngine,
+		WebAuthn:          webAuthnEngine,
+		RecoveryCodes:     recoveryEngine,
+		Challenges:        challengeStore,
+		Presence:          presenceRecorder,
+		Logger:            logger,
+	})
+	if err != nil {
+		return fmt.Errorf("initialize user service: %w", err)
+	}
+
+	authHandler, err := transport.NewAuthHandler(authSvc)
+	if err != nil {
+		return fmt.Errorf("create auth gRPC handler: %w", err)
+	}
+	userHandler, err := transport.NewUserHandler(userSvc)
+	if err != nil {
+		return fmt.Errorf("create user gRPC handler: %w", err)
+	}
+
+	if presenceErr := authSvc.RefreshRolePresenceGauges(ctx); presenceErr != nil {
+		logger.WarnContext(ctx, "initial role presence gauge sync failed", slog.String("error", presenceErr.Error()))
+	}
+
 	if regErr := service.RegisterReadinessChecks(rt, service.ReadinessDependencies{
 		PostgresPing: func(checkCtx context.Context) error {
 			return pool.Ping(checkCtx)
@@ -224,7 +371,15 @@ func runServe(ctx context.Context, buildInfo sharedcfg.BuildInfo) error {
 		return fmt.Errorf("create internal admin server: %w", err)
 	}
 
-	grpcSrv, err := transport.NewGRPCServer(cfg, buildInfo, foundation, logger, rt)
+	grpcSrv, err := transport.NewGRPCServer(
+		cfg,
+		buildInfo,
+		foundation,
+		logger,
+		rt,
+		transport.WithAuthService(authHandler),
+		transport.WithUserService(userHandler),
+	)
 	if err != nil {
 		return fmt.Errorf("create grpc server: %w", err)
 	}

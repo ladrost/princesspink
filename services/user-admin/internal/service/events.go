@@ -1,0 +1,132 @@
+// SPDX-License-Identifier: BSD-3-Clause
+
+package service
+
+import (
+	"context"
+	"fmt"
+	"time"
+
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/anypb"
+	"google.golang.org/protobuf/types/known/timestamppb"
+
+	"github.com/ladrost/princesspink/libs/logging"
+	commonv1 "github.com/ladrost/princesspink/libs/proto/gen/go/princesspink/common/v1"
+	"github.com/ladrost/princesspink/libs/telemetry"
+	"github.com/ladrost/princesspink/libs/uuid"
+	"github.com/ladrost/princesspink/services/user-admin/internal/domain"
+	"github.com/ladrost/princesspink/services/user-admin/internal/repository"
+)
+
+const (
+	// ProducerServiceName identifies services/user-admin in EventEnvelope metadata.
+	ProducerServiceName = "user-admin"
+
+	// EventSchemaVersionV1 identifies the v1 Protobuf event contract schema.
+	EventSchemaVersionV1 = "v1"
+
+	// SubjectUserRegistered is the USERS_GOVERNANCE subject emitted on public SignUp.
+	SubjectUserRegistered = "user.registered"
+
+	// SubjectUserProfileRectified is the USERS_GOVERNANCE subject emitted on profile/email rectification.
+	SubjectUserProfileRectified = "user.profile.rectified"
+
+	// SubjectUserSessionPrewarming is the Eco Modus pre-warm subject emitted when a user enters MFA (ADR-0018).
+	SubjectUserSessionPrewarming = "user.session.prewarming"
+
+	// SubjectUserSessionStarted is the Eco Modus active-presence subject emitted on FULL session creation/extension (ADR-0018).
+	SubjectUserSessionStarted = "user.session.started"
+
+	// SubjectUserSessionEnded is the Eco Modus subject emitted when a FULL session terminates (ADR-0018).
+	SubjectUserSessionEnded = "user.session.ended"
+
+	// SubjectUserSessionRevoked is the security revocation subject consumed by edge gateways and WebSocket servers (ADR-0010, ADR-0022).
+	SubjectUserSessionRevoked = "user.session.revoked"
+)
+
+// enqueueDomainEvent wraps a strictly non-PII Protobuf payload inside
+// [commonv1.EventEnvelope], propagates W3C Trace Context and correlation
+// headers, and enqueues the encrypted event into user_admin.outbox_events
+// inside tx.
+func enqueueDomainEvent(
+	ctx context.Context,
+	outbox OutboxEnqueuer,
+	tx repository.DBTX,
+	subject string,
+	serviceVersion string,
+	correlationID uuid.CorrelationID,
+	occurredAt time.Time,
+	payload proto.Message,
+) error {
+	if outbox == nil {
+		return nil
+	}
+	if payload == nil {
+		return fmt.Errorf("%w: outbox event payload is nil", domain.ErrInvalidArgument)
+	}
+
+	eventID, err := uuid.NewV7()
+	if err != nil {
+		return fmt.Errorf("generate outbox event UUIDv7: %w", err)
+	}
+	if correlationID.IsNil() {
+		if ctxCorr, ok := logging.CorrelationIDFromContext(ctx); ok {
+			correlationID = ctxCorr
+		} else if genCorr, genErr := uuid.NewCorrelationID(); genErr == nil {
+			correlationID = genCorr
+		}
+	}
+	if occurredAt.IsZero() {
+		occurredAt = time.Now().UTC()
+	} else {
+		occurredAt = occurredAt.UTC()
+	}
+
+	packed, err := anypb.New(payload)
+	if err != nil {
+		return fmt.Errorf("pack %s event into Any: %w", subject, err)
+	}
+
+	// Capture W3C Trace Context headers from ctx for both EventEnvelope fields
+	// and outbox_events.headers JSONB propagation.
+	traceCarrier := telemetry.InjectNATSHeaders(ctx, nil)
+	traceparent := telemetry.NATSHeaderCarrier(traceCarrier).Get("traceparent")
+	tracestate := telemetry.NATSHeaderCarrier(traceCarrier).Get("tracestate")
+
+	envelope := &commonv1.EventEnvelope{
+		EventId:         &commonv1.Uuid{Value: eventID.String()},
+		Subject:         subject,
+		OccurredAt:      timestamppb.New(occurredAt),
+		CorrelationId:   &commonv1.Uuid{Value: correlationID.String()},
+		ProducerService: ProducerServiceName,
+		ServiceVersion:  serviceVersion,
+		SchemaVersion:   EventSchemaVersionV1,
+		Traceparent:     traceparent,
+		Tracestate:      tracestate,
+		Payload:         packed,
+	}
+	wireBytes, err := proto.Marshal(envelope)
+	if err != nil {
+		return fmt.Errorf("marshal EventEnvelope for %s: %w", subject, err)
+	}
+
+	headers := map[string]string{
+		logging.HeaderCorrelationID: correlationID.String(),
+	}
+	if traceparent != "" {
+		headers["traceparent"] = traceparent
+	}
+	if tracestate != "" {
+		headers["tracestate"] = tracestate
+	}
+
+	_, err = outbox.Enqueue(ctx, tx, domain.OutboxEvent{
+		ID:        eventID,
+		Subject:   subject,
+		Payload:   wireBytes,
+		Headers:   headers,
+		CreatedAt: occurredAt,
+	})
+	return err
+}

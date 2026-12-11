@@ -58,4 +58,13 @@ var (
 
 	// ErrInvalidTransition indicates an illegal domain state machine transition.
 	ErrInvalidTransition = errors.New("user-admin: invalid state transition")
+
+	// ErrAccountLocked indicates that an account is temporarily locked due to
+	// repeated consecutive failed login attempts (ADR-0010).
+	ErrAccountLocked = errors.New("user-admin: account temporarily locked")
+
+	// ErrTokenReuseDetected indicates that a previously rotated or revoked
+	// refresh token was re-presented, triggering immediate token-family
+	// revocation and high-severity security auditing (ADR-0010).
+	ErrTokenReuseDetected = errors.New("user-admin: refresh token reuse detected")
 )

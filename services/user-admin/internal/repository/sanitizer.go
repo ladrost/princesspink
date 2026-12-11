@@ -26,34 +26,50 @@ const (
 // permitted inside user_admin.audit_logs.{old_state_enc,new_state_enc,metadata_enc}
 // per ADR-0025 §3.1.2.
 var auditAllowedExactKeys = map[string]struct{}{
-	"action":               {},
-	"aead_alg":             {},
-	"bidx_key_version":     {},
-	"environment":          {},
-	"error_code":           {},
-	"export_format":        {},
-	"granted":              {},
-	"grounds_code":         {},
-	"key_status":           {},
-	"key_version":          {},
-	"legal_hold_basis":     {},
-	"member_role":          {},
-	"method":               {},
+	"action":                {},
+	"aead_alg":              {},
+	"bidx_key_version":      {},
+	"display_name_changed":  {},
+	"email_changed":         {},
+	"email_verified_at":     {},
+	"environment":           {},
+	"error_code":            {},
+	"export_format":         {},
+	"failed_login_attempts": {},
+	"granted":               {},
+	"grounds_code":          {},
+	"key_status":            {},
+	"key_version":           {},
+	"legal_hold_basis":      {},
+	"locked_until":          {},
+	"member_role":           {},
+	"method":                {},
+	"must_change_password":  {},
+	"password_changed":      {},
+	"prior_role":            {},
+	"profile":               {},
+	"purpose":               {},
+	"reason_code":           {},
+	"recipient_service":     {},
+	"request_type":          {},
+	"revoked_reason":        {},
+	"role":                  {},
+	"session_scope":         {},
+	"sim_start_date":        {},
+	"source":                {},
+	"status":                {},
+	"target_type":           {},
+	"token_family_id":       {},
+	"wrap_alg":              {},
+}
+
+// auditBooleanOnlyKeys enumerates explicitly allowed structural keys whose
+// values MUST be Go bool (never strings that could smuggle PII or secrets).
+var auditBooleanOnlyKeys = map[string]struct{}{
+	"display_name_changed": {},
+	"email_changed":        {},
 	"must_change_password": {},
-	"prior_role":           {},
-	"profile":              {},
-	"purpose":              {},
-	"reason_code":          {},
-	"recipient_service":    {},
-	"request_type":         {},
-	"revoked_reason":       {},
-	"role":                 {},
-	"session_scope":        {},
-	"sim_start_date":       {},
-	"source":               {},
-	"status":               {},
-	"target_type":          {},
-	"wrap_alg":             {},
+	"password_changed":     {},
 }
 
 // auditAllowedKeySuffixes enumerates safe structural key suffixes (UUIDv7
@@ -178,19 +194,17 @@ func isAllowedAuditKey(key string) bool {
 	if _, forbidden := auditForbiddenExactKeys[key]; forbidden {
 		return false
 	}
-	// Allow explicit boolean change indicators like "email_changed" or
-	// "display_name_changed" documented in ADR-0025 §3.1.2, while blocking
-	// every other key containing "email", "display_name", etc.
-	if key == "email_changed" || key == "display_name_changed" {
+	// Exact structural allow-list entries (such as "email_changed",
+	// "display_name_changed", "must_change_password", "password_changed",
+	// "email_verified_at", and "token_family_id") are audited structural
+	// indicators validated by value type in sanitizeAuditValue (ADR-0025 §3.1.2).
+	if _, allowed := auditAllowedExactKeys[key]; allowed {
 		return true
 	}
 	for _, sub := range auditForbiddenKeySubstrings {
 		if strings.Contains(key, sub) {
 			return false
 		}
-	}
-	if _, allowed := auditAllowedExactKeys[key]; allowed {
-		return true
 	}
 	for _, suffix := range auditAllowedKeySuffixes {
 		if strings.HasSuffix(key, suffix) {
@@ -203,6 +217,46 @@ func isAllowedAuditKey(key string) bool {
 func sanitizeAuditValue(key string, val any, depth int) (any, error) {
 	if val == nil {
 		return nil, nil
+	}
+	if _, boolOnly := auditBooleanOnlyKeys[key]; boolOnly {
+		b, ok := val.(bool)
+		if !ok {
+			return nil, fmt.Errorf("%w: key %q must be boolean, got %T", domain.ErrAuditPIIDetected, key, val)
+		}
+		return b, nil
+	}
+	if key == "email_verified_at" || key == "locked_until" {
+		if t, ok := val.(time.Time); ok {
+			return t.UTC().Format(time.RFC3339Nano), nil
+		}
+		if s, ok := val.(string); ok {
+			if _, parseErr := time.Parse(time.RFC3339Nano, strings.TrimSpace(s)); parseErr == nil {
+				return strings.TrimSpace(s), nil
+			}
+		}
+		return nil, fmt.Errorf("%w: key %q must be a UTC timestamp", domain.ErrAuditPIIDetected, key)
+	}
+	if key == "failed_login_attempts" {
+		switch v := val.(type) {
+		case int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64:
+			return v, nil
+		default:
+			return nil, fmt.Errorf("%w: key %q must be an integer, got %T", domain.ErrAuditPIIDetected, key, val)
+		}
+	}
+	if key == "token_family_id" {
+		switch v := val.(type) {
+		case uuid.UUID:
+			return v.String(), nil
+		case string:
+			parsed, parseErr := uuid.ParseNonNil(strings.TrimSpace(v))
+			if parseErr != nil {
+				return nil, fmt.Errorf("%w: key %q must be a valid UUID", domain.ErrAuditPIIDetected, key)
+			}
+			return parsed.String(), nil
+		default:
+			return nil, fmt.Errorf("%w: key %q must be a UUID, got %T", domain.ErrAuditPIIDetected, key, val)
+		}
 	}
 
 	switch v := val.(type) {
