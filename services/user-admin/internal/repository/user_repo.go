@@ -20,8 +20,11 @@ import (
 // structural attributes with encrypted PII and credential columns (ADR-0010,
 // ADR-0024, ADR-0025).
 type StoredUser struct {
-	// ID is the immutable RFC 9562 UUIDv7 user identifier.
-	ID uuid.UserID
+	// CreatedAt is the UTC creation timestamp.
+	CreatedAt time.Time
+
+	// UpdatedAt is the UTC last-modification timestamp.
+	UpdatedAt time.Time
 
 	// EmailEnc holds the ppenc1 AEAD ciphertext of the normalized email sealed
 	// under the user's per-user PII DEK.
@@ -31,12 +34,13 @@ type StoredUser struct {
 	// email (or 48 random bytes after GDPR Art. 17 erasure).
 	EmailBidx []byte
 
-	// BidxKeyVersion identifies the blind-index master key version used for EmailBidx.
-	BidxKeyVersion int16
-
 	// DisplayNameEnc holds the ppenc1 AEAD ciphertext of the display name sealed
 	// under the user's per-user PII DEK.
 	DisplayNameEnc []byte
+
+	// PasswordHashEnc holds the ppenc1 AEAD ciphertext (schema DEK) of the
+	// PHC-encoded Argon2id password hash.
+	PasswordHashEnc []byte
 
 	// Role is the user's mutually exclusive RBAC role.
 	Role domain.Role
@@ -47,30 +51,26 @@ type StoredUser struct {
 	// ErasedAt records when GDPR Art. 17 cryptographic erasure completed.
 	ErasedAt *time.Time
 
-	// PasswordHashEnc holds the ppenc1 AEAD ciphertext (schema DEK) of the
-	// PHC-encoded Argon2id password hash.
-	PasswordHashEnc []byte
+	// EmailVerifiedAt records when the user verified ownership of their email address.
+	EmailVerifiedAt *time.Time
+
+	// LockedUntil records the UTC expiry of an active progressive lockout.
+	LockedUntil *time.Time
+
+	// ID is the immutable RFC 9562 UUIDv7 user identifier.
+	ID uuid.UserID
+
+	// BidxKeyVersion identifies the blind-index master key version used for EmailBidx.
+	BidxKeyVersion int16
+
+	// FailedLoginAttempts tracks consecutive failed login attempts for progressive lockout.
+	FailedLoginAttempts int16
 
 	// MustChangePassword requires first-login password rotation before full access.
 	MustChangePassword bool
 
 	// MFAEnabled reports whether at least one verified MFA factor is active.
 	MFAEnabled bool
-
-	// EmailVerifiedAt records when the user verified ownership of their email address.
-	EmailVerifiedAt *time.Time
-
-	// FailedLoginAttempts tracks consecutive failed login attempts for progressive lockout.
-	FailedLoginAttempts int16
-
-	// LockedUntil records the UTC expiry of an active progressive lockout.
-	LockedUntil *time.Time
-
-	// CreatedAt is the UTC creation timestamp.
-	CreatedAt time.Time
-
-	// UpdatedAt is the UTC last-modification timestamp.
-	UpdatedAt time.Time
 }
 
 // UserAuthState captures strictly non-PII authentication state fields returned
@@ -83,20 +83,20 @@ type UserAuthState struct {
 	// Status is the user's account lifecycle status.
 	Status domain.AccountStatus
 
+	// EmailVerifiedAt records when email verification completed, if any.
+	EmailVerifiedAt *time.Time
+
+	// LockedUntil records the active lockout expiry timestamp, if any.
+	LockedUntil *time.Time
+
+	// FailedLoginAttempts records consecutive failed login attempts.
+	FailedLoginAttempts int16
+
 	// MustChangePassword indicates whether first-login password rotation is required.
 	MustChangePassword bool
 
 	// MFAEnabled reports whether verified MFA is enabled.
 	MFAEnabled bool
-
-	// EmailVerifiedAt records when email verification completed, if any.
-	EmailVerifiedAt *time.Time
-
-	// FailedLoginAttempts records consecutive failed login attempts.
-	FailedLoginAttempts int16
-
-	// LockedUntil records the active lockout expiry timestamp, if any.
-	LockedUntil *time.Time
 }
 
 // ToAuditMap serializes s into a strictly zero-PII structural map suitable for

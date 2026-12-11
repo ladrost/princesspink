@@ -211,14 +211,14 @@ type BootstrapSystemAdminInput struct {
 	// DisplayName is the initial SYSTEM_ADMIN display name.
 	DisplayName string
 
-	// ForcePasswordRotation mandates first-login BOOTSTRAP_ONBOARDING_ONLY password rotation (mandatory true in cloud).
-	ForcePasswordRotation bool
-
 	// Environment optionally specifies the expected deployment tier (defaults to configured environment).
 	Environment string
 
 	// CorrelationID links logs, audits, and outbox events.
 	CorrelationID uuid.CorrelationID
+
+	// ForcePasswordRotation mandates first-login BOOTSTRAP_ONBOARDING_ONLY password rotation (mandatory true in cloud).
+	ForcePasswordRotation bool
 
 	// IdempotentCLI causes re-runs on an already-sealed system to succeed without
 	// mutation (exit 0 for `user-admin bootstrap` Job), whereas false (gRPC)
@@ -1023,8 +1023,7 @@ func runBootstrapSystemAdmin(ctx context.Context, deps bootstrapCoreDeps, in Boo
 		if txErr == nil {
 			break
 		}
-		var sealedInTx alreadySealedInTxError
-		if errors.As(txErr, &sealedInTx) {
+		if sealedInTx, ok := errors.AsType[alreadySealedInTxError](txErr); ok {
 			return handleAlreadySealedBootstrap(ctx, deps, sealedInTx.state, targetEnv, corrID, in.IdempotentCLI)
 		}
 		if errors.Is(txErr, domain.ErrBootstrapAlreadySealed) || errors.Is(txErr, domain.ErrConflict) {

@@ -339,7 +339,7 @@ func (r *EcoPolicyRepository) sealTierOverrides(ctx context.Context, overrides [
 	}
 
 	sort.Strings(pointers)
-	baseAAD := crypto.ColumnAAD(SchemaName, ecoPoliciesTableName, ecoPoliciesOverridesCol, ecoPoliciesSingletonRowID)
+	baseAAD := crypto.ColumnAAD(schemaName, ecoPoliciesTableName, ecoPoliciesOverridesCol, ecoPoliciesSingletonRowID)
 	sealed, err := crypto.SealJSONDocument(ctx, r.keyRing, baseAAD, plainBytes, pointers...)
 	if err != nil {
 		return nil, fmt.Errorf("seal eco_mode_policies.tier_overrides tier-3 fields: %w", err)
@@ -370,7 +370,7 @@ func (r *EcoPolicyRepository) openTierOverrides(ctx context.Context, raw []byte)
 	docBytes := raw
 	if len(pointers) > 0 {
 		sort.Strings(pointers)
-		baseAAD := crypto.ColumnAAD(SchemaName, ecoPoliciesTableName, ecoPoliciesOverridesCol, ecoPoliciesSingletonRowID)
+		baseAAD := crypto.ColumnAAD(schemaName, ecoPoliciesTableName, ecoPoliciesOverridesCol, ecoPoliciesSingletonRowID)
 		opened, err := crypto.OpenJSONDocument(ctx, r.keyRing, baseAAD, raw, pointers...)
 		if err != nil {
 			return nil, fmt.Errorf("open eco_mode_policies.tier_overrides tier-3 fields: %w", err)

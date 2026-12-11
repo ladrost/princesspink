@@ -27,13 +27,6 @@ const tlsVersion13 = "1.3"
 // and CAFile must all reference valid PEM files. Plaintext mode (Enabled ==
 // false) is permitted strictly in [config.EnvironmentLocal].
 type TLSConfig struct {
-	// Enabled activates TLS transport encryption (mandatory true in cloud).
-	Enabled bool
-
-	// MTLSEnabled requires mutual X.509 peer certificate authentication
-	// (mandatory true in cloud).
-	MTLSEnabled bool
-
 	// MinVersion sets the minimum TLS protocol version ("1.2" or "1.3"; empty
 	// defaults to "1.3"; mandatory "1.3" in cloud).
 	MinVersion string
@@ -52,15 +45,22 @@ type TLSConfig struct {
 	// connections for SNI and certificate hostname verification.
 	ServerName string
 
-	// InsecureSkipVerify disables TLS server certificate verification when true
-	// (strictly forbidden in dev, staging, and prod).
-	InsecureSkipVerify bool
-
 	// RequirePQ enforces Post-Quantum Hybrid TLS 1.3 key exchange
 	// (SecP384r1MLKEM1024, X25519MLKEM768, SecP256r1MLKEM768, optional
 	// MLKEM1024). Nil defaults to true; setting false fails fast with
 	// [ErrInsecureCloudConfig] in dev, staging, and prod (ADR-0024).
 	RequirePQ *bool
+
+	// Enabled activates TLS transport encryption (mandatory true in cloud).
+	Enabled bool
+
+	// MTLSEnabled requires mutual X.509 peer certificate authentication
+	// (mandatory true in cloud).
+	MTLSEnabled bool
+
+	// InsecureSkipVerify disables TLS server certificate verification when true
+	// (strictly forbidden in dev, staging, and prod).
+	InsecureSkipVerify bool
 
 	// AllowPureMLKEM1024 optionally appends pure FIPS 203 [tls.MLKEM1024] to
 	// CurvePreferences for internal AKS mTLS links (ADR-0024).

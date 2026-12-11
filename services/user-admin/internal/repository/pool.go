@@ -21,8 +21,8 @@ import (
 )
 
 const (
-	// SchemaName is the isolated PostgreSQL 19+ schema owned exclusively by user-admin.
-	SchemaName = "user_admin"
+	// Isolated PostgreSQL 19+ schema owned exclusively by user-admin.
+	schemaName = "user_admin"
 )
 
 // DBTX abstracts query execution across [*pgxpool.Pool] and [pgx.Tx] so
@@ -88,7 +88,7 @@ func NewPool(
 		poolCfg.ConnConfig.RuntimeParams = make(map[string]string, 2)
 	}
 	if _, hasSearchPath := poolCfg.ConnConfig.RuntimeParams["search_path"]; !hasSearchPath {
-		poolCfg.ConnConfig.RuntimeParams["search_path"] = SchemaName
+		poolCfg.ConnConfig.RuntimeParams["search_path"] = schemaName
 	}
 	if appName := strings.TrimSpace(pgCfg.ApplicationName); appName != "" {
 		poolCfg.ConnConfig.RuntimeParams["application_name"] = appName

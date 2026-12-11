@@ -66,7 +66,7 @@ func (s *OutboxStore) Enqueue(ctx context.Context, db DBTX, event domain.OutboxE
 		}
 	}
 
-	aad := crypto.ColumnAAD(SchemaName, outboxTableName, outboxPayloadCol, eventID.String())
+	aad := crypto.ColumnAAD(schemaName, outboxTableName, outboxPayloadCol, eventID.String())
 	payloadEnc, err := s.keyRing.Seal(ctx, aad, event.Payload)
 	if err != nil {
 		return uuid.Nil, fmt.Errorf("seal outbox payload_enc: %w", err)
@@ -163,7 +163,7 @@ func (s *OutboxStore) RelayBatch(
 
 		publishedIDs := make([]uuid.UUID, 0, len(claimed))
 		for _, row := range claimed {
-			aad := crypto.ColumnAAD(SchemaName, outboxTableName, outboxPayloadCol, row.id.String())
+			aad := crypto.ColumnAAD(schemaName, outboxTableName, outboxPayloadCol, row.id.String())
 			payload, openErr := s.keyRing.Open(txCtx, aad, row.payloadEnc)
 			if openErr != nil {
 				publishErr = fmt.Errorf("decrypt outbox event %s payload_enc: %w", row.id, openErr)

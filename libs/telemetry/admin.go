@@ -391,11 +391,44 @@ type AdminConfig struct {
 	// Host is the network interface address to bind (default "0.0.0.0").
 	Host string
 
+	// Environment is the deployment tier governing cloud mTLS enforcement.
+	Environment config.Environment
+
+	// TLSMinVersion sets the minimum TLS version ("1.2" or "1.3"; mandatory "1.3" in cloud).
+	TLSMinVersion string
+
+	// TLSCertFile is the PEM server certificate path for HTTPS/mTLS.
+	TLSCertFile string
+
+	// TLSKeyFile is the PEM server private key path matching TLSCertFile.
+	TLSKeyFile string
+
+	// TLSCAFile is the PEM CA bundle path used to verify mTLS scrape/probe clients.
+	TLSCAFile string
+
+	// TLSRequirePQ enforces Post-Quantum Hybrid TLS 1.3 key exchange
+	// (SecP384r1MLKEM1024, X25519MLKEM768, SecP256r1MLKEM768, optional
+	// MLKEM1024). Nil defaults to true; setting false fails fast with
+	// [ErrInsecureCloudConfig] in dev, staging, and prod (ADR-0024).
+	TLSRequirePQ *bool
+
 	// Port is the internal TCP port (default 9090).
 	Port int
 
-	// Environment is the deployment tier governing cloud mTLS enforcement.
-	Environment config.Environment
+	// ReadTimeout bounds total HTTP request read duration (default 15s).
+	ReadTimeout time.Duration
+
+	// ReadHeaderTimeout bounds HTTP header read duration (default 5s).
+	ReadHeaderTimeout time.Duration
+
+	// WriteTimeout bounds HTTP response write duration (default 30s).
+	WriteTimeout time.Duration
+
+	// IdleTimeout bounds keep-alive idle connection duration (default 60s).
+	IdleTimeout time.Duration
+
+	// ShutdownTimeout bounds graceful admin server shutdown (default 5s).
+	ShutdownTimeout time.Duration
 
 	// MetricsEnabled controls whether /metrics is mounted when a metrics handler
 	// is supplied.
@@ -412,45 +445,12 @@ type AdminConfig struct {
 	// server (mandatory true in cloud).
 	MTLSEnabled bool
 
-	// TLSMinVersion sets the minimum TLS version ("1.2" or "1.3"; mandatory "1.3" in cloud).
-	TLSMinVersion string
-
-	// TLSCertFile is the PEM server certificate path for HTTPS/mTLS.
-	TLSCertFile string
-
-	// TLSKeyFile is the PEM server private key path matching TLSCertFile.
-	TLSKeyFile string
-
-	// TLSCAFile is the PEM CA bundle path used to verify mTLS scrape/probe clients.
-	TLSCAFile string
-
 	// TLSInsecureSkipVerify is forbidden in cloud environments.
 	TLSInsecureSkipVerify bool
-
-	// TLSRequirePQ enforces Post-Quantum Hybrid TLS 1.3 key exchange
-	// (SecP384r1MLKEM1024, X25519MLKEM768, SecP256r1MLKEM768, optional
-	// MLKEM1024). Nil defaults to true; setting false fails fast with
-	// [ErrInsecureCloudConfig] in dev, staging, and prod (ADR-0024).
-	TLSRequirePQ *bool
 
 	// TLSAllowPureMLKEM1024 optionally appends pure FIPS 203 [tls.MLKEM1024]
 	// alongside hybrid post-quantum key exchanges for internal AKS mTLS scrapes.
 	TLSAllowPureMLKEM1024 bool
-
-	// ReadTimeout bounds total HTTP request read duration (default 15s).
-	ReadTimeout time.Duration
-
-	// ReadHeaderTimeout bounds HTTP header read duration (default 5s).
-	ReadHeaderTimeout time.Duration
-
-	// WriteTimeout bounds HTTP response write duration (default 30s).
-	WriteTimeout time.Duration
-
-	// IdleTimeout bounds keep-alive idle connection duration (default 60s).
-	IdleTimeout time.Duration
-
-	// ShutdownTimeout bounds graceful admin server shutdown (default 5s).
-	ShutdownTimeout time.Duration
 }
 
 // Validate checks [AdminConfig] port bounds, timeouts, and TLS / cloud mTLS

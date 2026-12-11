@@ -68,8 +68,11 @@ func isSupportedTLSCurve(id tls.CurveID) bool {
 // assemble hardened [*tls.Config] instances across PrincessPink libraries and
 // microservices (ADR-0006, ADR-0012, ADR-0024).
 type TLSFileOptions struct {
-	// MTLSEnabled requires mutual X.509 peer certificate authentication.
-	MTLSEnabled bool
+	// CurvePreferences optionally overrides the explicit TLS 1.3 key exchange
+	// list. When empty, [PostQuantumCurvePreferences] is used (plus classical
+	// fallback curves strictly when RequirePQ is explicitly false in local
+	// mode). When PQ is required, every entry must satisfy [IsPostQuantumCurve].
+	CurvePreferences []tls.CurveID
 
 	// MinVersion sets the minimum TLS protocol version ("1.2", "1.3", or empty
 	// which defaults to "1.3"; mandatory "1.3" in cloud environments and
@@ -91,10 +94,6 @@ type TLSFileOptions struct {
 	// server certificate hostname verification on client connections.
 	ServerName string
 
-	// InsecureSkipVerify disables server certificate verification on client
-	// connections (strictly forbidden in dev, staging, and prod).
-	InsecureSkipVerify bool
-
 	// RequirePQ enforces Post-Quantum Hybrid TLS 1.3 key exchange
 	// (TLS_PQ_REQUIRED). Nil defaults to true so all services automatically
 	// inherit post-quantum transport security; setting false fails fast with
@@ -102,15 +101,16 @@ type TLSFileOptions struct {
 	// fallback curves strictly in local mode (ADR-0024).
 	RequirePQ *bool
 
+	// MTLSEnabled requires mutual X.509 peer certificate authentication.
+	MTLSEnabled bool
+
+	// InsecureSkipVerify disables server certificate verification on client
+	// connections (strictly forbidden in dev, staging, and prod).
+	InsecureSkipVerify bool
+
 	// AllowPureMLKEM1024 appends pure FIPS 203 [tls.MLKEM1024] after the hybrid
 	// post-quantum key exchange groups for internal AKS mTLS links (ADR-0024).
 	AllowPureMLKEM1024 bool
-
-	// CurvePreferences optionally overrides the explicit TLS 1.3 key exchange
-	// list. When empty, [PostQuantumCurvePreferences] is used (plus classical
-	// fallback curves strictly when RequirePQ is explicitly false in local
-	// mode). When PQ is required, every entry must satisfy [IsPostQuantumCurve].
-	CurvePreferences []tls.CurveID
 }
 
 // ParseTLSMinVersion converts a configured minimum TLS protocol version string

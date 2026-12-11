@@ -72,8 +72,8 @@ func WithPageSize(pageSize int) Option {
 }
 
 type openConfig struct {
-	walMode     bool
 	busyTimeout time.Duration
+	walMode     bool
 	readOnly    bool
 }
 

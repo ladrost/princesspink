@@ -13,14 +13,14 @@ import (
 const tlsVersion13 = "1.3"
 
 type tlsSettings struct {
-	enabled            bool
-	mtlsEnabled        bool
 	minVersion         string
 	certFile           string
 	keyFile            string
 	caFile             string
-	insecureSkipVerify bool
 	requirePQ          *bool
+	enabled            bool
+	mtlsEnabled        bool
+	insecureSkipVerify bool
 	allowPureMLKEM1024 bool
 }
 

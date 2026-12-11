@@ -877,7 +877,7 @@ func (r *GovernanceRepository) LiftActiveUserBan(
 }
 
 func (r *GovernanceRepository) sealColumnText(ctx context.Context, table, column, rowID, plaintext string) ([]byte, error) {
-	aad := crypto.ColumnAAD(SchemaName, table, column, rowID)
+	aad := crypto.ColumnAAD(schemaName, table, column, rowID)
 	sealed, err := r.keyRing.Seal(ctx, aad, []byte(plaintext))
 	if err != nil {
 		return nil, fmt.Errorf("seal %s.%s: %w", table, column, err)
@@ -889,7 +889,7 @@ func (r *GovernanceRepository) openColumnText(ctx context.Context, table, column
 	if len(ciphertext) == 0 {
 		return "", nil
 	}
-	aad := crypto.ColumnAAD(SchemaName, table, column, rowID)
+	aad := crypto.ColumnAAD(schemaName, table, column, rowID)
 	plain, err := r.keyRing.Open(ctx, aad, ciphertext)
 	if err != nil {
 		return "", fmt.Errorf("open %s.%s: %w", table, column, err)

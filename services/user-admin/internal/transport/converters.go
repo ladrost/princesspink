@@ -18,9 +18,9 @@ import (
 	"github.com/ladrost/princesspink/services/user-admin/internal/service"
 )
 
-// SessionScopeToProto maps a domain [domain.SessionScope] to its wire
+// sessionScopeToProto maps a domain [domain.SessionScope] to its wire
 // [useradminv1.SessionScope] enum.
-func SessionScopeToProto(scope domain.SessionScope) useradminv1.SessionScope {
+func sessionScopeToProto(scope domain.SessionScope) useradminv1.SessionScope {
 	switch scope {
 	case domain.SessionScopeFull:
 		return useradminv1.SessionScope_SESSION_SCOPE_FULL
@@ -33,9 +33,9 @@ func SessionScopeToProto(scope domain.SessionScope) useradminv1.SessionScope {
 	}
 }
 
-// MFAMethodToProto maps a domain [domain.MFAMethod] to its wire
+// mfaMethodToProto maps a domain [domain.MFAMethod] to its wire
 // [useradminv1.MfaMethod] enum.
-func MFAMethodToProto(method domain.MFAMethod) useradminv1.MfaMethod {
+func mfaMethodToProto(method domain.MFAMethod) useradminv1.MfaMethod {
 	switch method {
 	case domain.MFAMethodTOTP:
 		return useradminv1.MfaMethod_MFA_METHOD_TOTP
@@ -46,9 +46,9 @@ func MFAMethodToProto(method domain.MFAMethod) useradminv1.MfaMethod {
 	}
 }
 
-// MFAMethodFromProto maps a wire [useradminv1.MfaMethod] enum into a domain
+// mfaMethodFromProto maps a wire [useradminv1.MfaMethod] enum into a domain
 // [domain.MFAMethod].
-func MFAMethodFromProto(method useradminv1.MfaMethod) (domain.MFAMethod, error) {
+func mfaMethodFromProto(method useradminv1.MfaMethod) (domain.MFAMethod, error) {
 	switch method {
 	case useradminv1.MfaMethod_MFA_METHOD_TOTP:
 		return domain.MFAMethodTOTP, nil
@@ -59,9 +59,9 @@ func MFAMethodFromProto(method useradminv1.MfaMethod) (domain.MFAMethod, error) 
 	}
 }
 
-// ConsentPurposeFromProto converts a wire [useradminv1.ConsentPurpose] enum to
+// consentPurposeFromProto converts a wire [useradminv1.ConsentPurpose] enum to
 // a domain [domain.ConsentPurpose].
-func ConsentPurposeFromProto(purpose useradminv1.ConsentPurpose) (domain.ConsentPurpose, error) {
+func consentPurposeFromProto(purpose useradminv1.ConsentPurpose) (domain.ConsentPurpose, error) {
 	switch purpose {
 	case useradminv1.ConsentPurpose_CONSENT_PURPOSE_PRIVACY_NOTICE_ACKNOWLEDGED:
 		return domain.ConsentPurposePrivacyNoticeAcknowledged, nil
@@ -76,8 +76,8 @@ func ConsentPurposeFromProto(purpose useradminv1.ConsentPurpose) (domain.Consent
 	}
 }
 
-// RoleFromProto converts a wire [commonv1.Role] enum to a domain [domain.Role].
-func RoleFromProto(role commonv1.Role) domain.Role {
+// roleFromProto converts a wire [commonv1.Role] enum to a domain [domain.Role].
+func roleFromProto(role commonv1.Role) domain.Role {
 	switch role {
 	case commonv1.Role_ROLE_PLAYER:
 		return domain.RolePlayer
@@ -92,9 +92,9 @@ func RoleFromProto(role commonv1.Role) domain.Role {
 	}
 }
 
-// UserProfileToProto serializes a sanitized [domain.User] into its wire
+// userProfileToProto serializes a sanitized [domain.User] into its wire
 // [useradminv1.UserProfile] message (never carrying password hashes or MFA secrets).
-func UserProfileToProto(u domain.User) *useradminv1.UserProfile {
+func userProfileToProto(u domain.User) *useradminv1.UserProfile {
 	out := &useradminv1.UserProfile{
 		UserId:             &commonv1.Uuid{Value: u.ID.String()},
 		Email:              u.Email,
@@ -112,22 +112,22 @@ func UserProfileToProto(u domain.User) *useradminv1.UserProfile {
 	return out
 }
 
-// AuthTokensToProto serializes [service.AuthTokens] into its wire
+// authTokensToProto serializes [service.AuthTokens] into its wire
 // [useradminv1.AuthTokens] representation.
-func AuthTokensToProto(t service.AuthTokens) *useradminv1.AuthTokens {
+func authTokensToProto(t service.AuthTokens) *useradminv1.AuthTokens {
 	return &useradminv1.AuthTokens{
 		AccessToken:           t.AccessToken,
 		AccessTokenExpiresAt:  timestamppb.New(t.AccessTokenExpiresAt.UTC()),
 		RefreshToken:          t.RefreshToken,
 		RefreshTokenExpiresAt: timestamppb.New(t.RefreshTokenExpiresAt.UTC()),
 		SessionId:             &commonv1.Uuid{Value: t.SessionID.String()},
-		SessionScope:          SessionScopeToProto(t.Scope),
+		SessionScope:          sessionScopeToProto(t.Scope),
 	}
 }
 
-// ActorFromProto parses and validates a required [commonv1.ActorContext] into a
+// actorFromProto parses and validates a required [commonv1.ActorContext] into a
 // [service.Actor], inheriting correlation_id from gRPC metadata when omitted.
-func ActorFromProto(ctx context.Context, pb *commonv1.ActorContext) (service.Actor, error) {
+func actorFromProto(ctx context.Context, pb *commonv1.ActorContext) (service.Actor, error) {
 	if pb == nil {
 		return service.Actor{}, fmt.Errorf("%w: actor context is required", domain.ErrUnauthenticated)
 	}
@@ -145,14 +145,14 @@ func ActorFromProto(ctx context.Context, pb *commonv1.ActorContext) (service.Act
 		sessionID = parsedSess
 	}
 
-	corrID, err := OptionalCorrelationIDFromProto(ctx, pb.GetCorrelationId())
+	corrID, err := optionalCorrelationIDFromProto(ctx, pb.GetCorrelationId())
 	if err != nil {
 		return service.Actor{}, err
 	}
 
 	actor := service.Actor{
 		UserID:        uid,
-		Role:          RoleFromProto(pb.GetRole()),
+		Role:          roleFromProto(pb.GetRole()),
 		SessionID:     sessionID,
 		MFAVerified:   pb.GetMfaVerified(),
 		CorrelationID: corrID,
@@ -164,9 +164,9 @@ func ActorFromProto(ctx context.Context, pb *commonv1.ActorContext) (service.Act
 	return actor, nil
 }
 
-// OptionalCorrelationIDFromProto parses an optional Protobuf correlation UUIDv7,
+// optionalCorrelationIDFromProto parses an optional Protobuf correlation UUIDv7,
 // falling back to incoming gRPC metadata via [grpcutil.CorrelationIDFromContext].
-func OptionalCorrelationIDFromProto(ctx context.Context, pb *commonv1.Uuid) (uuid.CorrelationID, error) {
+func optionalCorrelationIDFromProto(ctx context.Context, pb *commonv1.Uuid) (uuid.CorrelationID, error) {
 	if raw := strings.TrimSpace(pb.GetValue()); raw != "" {
 		parsed, err := uuid.ParseCorrelationID(raw)
 		if err != nil {
@@ -196,7 +196,7 @@ func requireActorFromRequest[T interface {
 	if req == zero {
 		return service.Actor{}, ToGRPCError(fmt.Errorf("%w: request must not be nil", domain.ErrInvalidArgument))
 	}
-	actor, err := ActorFromProto(ctx, req.GetActor())
+	actor, err := actorFromProto(ctx, req.GetActor())
 	if err != nil {
 		return service.Actor{}, ToGRPCError(err)
 	}
@@ -211,7 +211,7 @@ func requireCorrelationFromRequest[T interface {
 	if req == zero {
 		return uuid.CorrelationID{}, ToGRPCError(fmt.Errorf("%w: request must not be nil", domain.ErrInvalidArgument))
 	}
-	corrID, err := OptionalCorrelationIDFromProto(ctx, req.GetCorrelationId())
+	corrID, err := optionalCorrelationIDFromProto(ctx, req.GetCorrelationId())
 	if err != nil {
 		return uuid.CorrelationID{}, ToGRPCError(err)
 	}
@@ -230,15 +230,15 @@ func parseOptionalActorAndCorrelation[T interface {
 	if req.GetActor() == nil {
 		return nil, corrID, nil
 	}
-	actor, err := ActorFromProto(ctx, req.GetActor())
+	actor, err := actorFromProto(ctx, req.GetActor())
 	if err != nil {
 		return nil, uuid.CorrelationID{}, ToGRPCError(err)
 	}
 	return &actor, corrID, nil
 }
 
-// GroupStatusToProto converts a [domain.GroupStatus] to its Protobuf enum.
-func GroupStatusToProto(s domain.GroupStatus) useradminv1.GroupStatus {
+// groupStatusToProto converts a [domain.GroupStatus] to its Protobuf enum.
+func groupStatusToProto(s domain.GroupStatus) useradminv1.GroupStatus {
 	switch s {
 	case domain.GroupStatusLobby:
 		return useradminv1.GroupStatus_GROUP_STATUS_LOBBY
@@ -253,9 +253,9 @@ func GroupStatusToProto(s domain.GroupStatus) useradminv1.GroupStatus {
 	}
 }
 
-// GroupStatusFromProto converts a Protobuf [useradminv1.GroupStatus] to a
+// groupStatusFromProto converts a Protobuf [useradminv1.GroupStatus] to a
 // [domain.GroupStatus].
-func GroupStatusFromProto(s useradminv1.GroupStatus) (domain.GroupStatus, error) {
+func groupStatusFromProto(s useradminv1.GroupStatus) (domain.GroupStatus, error) {
 	switch s {
 	case useradminv1.GroupStatus_GROUP_STATUS_LOBBY:
 		return domain.GroupStatusLobby, nil
@@ -272,8 +272,8 @@ func GroupStatusFromProto(s useradminv1.GroupStatus) (domain.GroupStatus, error)
 	}
 }
 
-// GroupMemberRoleToProto converts a [domain.GroupMemberRole] to its Protobuf enum.
-func GroupMemberRoleToProto(r domain.GroupMemberRole) useradminv1.GroupMemberRole {
+// groupMemberRoleToProto converts a [domain.GroupMemberRole] to its Protobuf enum.
+func groupMemberRoleToProto(r domain.GroupMemberRole) useradminv1.GroupMemberRole {
 	switch r {
 	case domain.GroupMemberRolePlayer:
 		return useradminv1.GroupMemberRole_GROUP_MEMBER_ROLE_PLAYER
@@ -284,8 +284,8 @@ func GroupMemberRoleToProto(r domain.GroupMemberRole) useradminv1.GroupMemberRol
 	}
 }
 
-// InvitationStatusToProto converts a [domain.InvitationStatus] to its Protobuf enum.
-func InvitationStatusToProto(s domain.InvitationStatus) useradminv1.InvitationStatus {
+// invitationStatusToProto converts a [domain.InvitationStatus] to its Protobuf enum.
+func invitationStatusToProto(s domain.InvitationStatus) useradminv1.InvitationStatus {
 	switch s {
 	case domain.InvitationStatusPending:
 		return useradminv1.InvitationStatus_INVITATION_STATUS_PENDING
@@ -302,8 +302,8 @@ func InvitationStatusToProto(s domain.InvitationStatus) useradminv1.InvitationSt
 	}
 }
 
-// SimDateToProto converts an optional [domain.SimDate] to [commonv1.SimDate].
-func SimDateToProto(d *domain.SimDate) *commonv1.SimDate {
+// simDateToProto converts an optional [domain.SimDate] to [commonv1.SimDate].
+func simDateToProto(d *domain.SimDate) *commonv1.SimDate {
 	if d == nil {
 		return nil
 	}
@@ -314,8 +314,8 @@ func SimDateToProto(d *domain.SimDate) *commonv1.SimDate {
 	}
 }
 
-// SimDateFromProto converts and validates a [commonv1.SimDate] into [domain.SimDate].
-func SimDateFromProto(pb *commonv1.SimDate) (*domain.SimDate, error) {
+// simDateFromProto converts and validates a [commonv1.SimDate] into [domain.SimDate].
+func simDateFromProto(pb *commonv1.SimDate) (*domain.SimDate, error) {
 	if pb == nil {
 		return nil, nil
 	}
@@ -330,8 +330,8 @@ func SimDateFromProto(pb *commonv1.SimDate) (*domain.SimDate, error) {
 	return &d, nil
 }
 
-// GroupToProto converts a [domain.Group] into its Protobuf representation.
-func GroupToProto(g domain.Group) (*useradminv1.Group, error) {
+// groupToProto converts a [domain.Group] into its Protobuf representation.
+func groupToProto(g domain.Group) (*useradminv1.Group, error) {
 	cfgMap, err := g.SimulationConfig.ToMap()
 	if err != nil {
 		return nil, err
@@ -344,21 +344,21 @@ func GroupToProto(g domain.Group) (*useradminv1.Group, error) {
 		GroupId:          &commonv1.Uuid{Value: g.ID.String()},
 		Name:             g.Name,
 		GameMasterId:     &commonv1.Uuid{Value: g.GameMasterID.String()},
-		Status:           GroupStatusToProto(g.Status),
-		SimStartDate:     SimDateToProto(g.SimStartDate),
+		Status:           groupStatusToProto(g.Status),
+		SimStartDate:     simDateToProto(g.SimStartDate),
 		SimulationConfig: cfgStruct,
 		CreatedAt:        timestamppb.New(g.CreatedAt.UTC()),
 		UpdatedAt:        timestamppb.New(g.UpdatedAt.UTC()),
 	}, nil
 }
 
-// GroupMemberToProto converts a [domain.GroupMembership] into its Protobuf representation.
-func GroupMemberToProto(m domain.GroupMembership) *useradminv1.GroupMember {
+// groupMemberToProto converts a [domain.GroupMembership] into its Protobuf representation.
+func groupMemberToProto(m domain.GroupMembership) *useradminv1.GroupMember {
 	out := &useradminv1.GroupMember{
 		MembershipId: &commonv1.Uuid{Value: m.ID.String()},
 		GroupId:      &commonv1.Uuid{Value: m.GroupID.String()},
 		UserId:       &commonv1.Uuid{Value: m.UserID.String()},
-		MemberRole:   GroupMemberRoleToProto(m.MemberRole),
+		MemberRole:   groupMemberRoleToProto(m.MemberRole),
 		JoinedAt:     timestamppb.New(m.JoinedAt.UTC()),
 	}
 	if m.SelectedCharacterID != nil {
@@ -373,13 +373,13 @@ func GroupMemberToProto(m domain.GroupMembership) *useradminv1.GroupMember {
 	return out
 }
 
-// GroupInvitationToProto converts a [domain.GroupInvitation] into its Protobuf representation.
-func GroupInvitationToProto(inv domain.GroupInvitation) *useradminv1.GroupInvitation {
+// groupInvitationToProto converts a [domain.GroupInvitation] into its Protobuf representation.
+func groupInvitationToProto(inv domain.GroupInvitation) *useradminv1.GroupInvitation {
 	out := &useradminv1.GroupInvitation{
 		InvitationId:    &commonv1.Uuid{Value: inv.ID.String()},
 		GroupId:         &commonv1.Uuid{Value: inv.GroupID.String()},
 		InvitedByUserId: &commonv1.Uuid{Value: inv.InvitedByUserID.String()},
-		Status:          InvitationStatusToProto(inv.Status),
+		Status:          invitationStatusToProto(inv.Status),
 		ExpiresAt:       timestamppb.New(inv.ExpiresAt.UTC()),
 		CreatedAt:       timestamppb.New(inv.CreatedAt.UTC()),
 	}
@@ -389,8 +389,8 @@ func GroupInvitationToProto(inv domain.GroupInvitation) *useradminv1.GroupInvita
 	return out
 }
 
-// GmPromotionStatusToProto converts a [domain.GmPromotionStatus] to its Protobuf enum.
-func GmPromotionStatusToProto(s domain.GmPromotionStatus) useradminv1.GmPromotionStatus {
+// gmPromotionStatusToProto converts a [domain.GmPromotionStatus] to its Protobuf enum.
+func gmPromotionStatusToProto(s domain.GmPromotionStatus) useradminv1.GmPromotionStatus {
 	switch s {
 	case domain.GmPromotionStatusPending:
 		return useradminv1.GmPromotionStatus_GM_PROMOTION_STATUS_PENDING
@@ -407,9 +407,9 @@ func GmPromotionStatusToProto(s domain.GmPromotionStatus) useradminv1.GmPromotio
 	}
 }
 
-// GmPromotionStatusFromProto converts a Protobuf [useradminv1.GmPromotionStatus]
+// gmPromotionStatusFromProto converts a Protobuf [useradminv1.GmPromotionStatus]
 // into a [domain.GmPromotionStatus].
-func GmPromotionStatusFromProto(s useradminv1.GmPromotionStatus) (domain.GmPromotionStatus, error) {
+func gmPromotionStatusFromProto(s useradminv1.GmPromotionStatus) (domain.GmPromotionStatus, error) {
 	switch s {
 	case useradminv1.GmPromotionStatus_GM_PROMOTION_STATUS_PENDING:
 		return domain.GmPromotionStatusPending, nil
@@ -428,14 +428,14 @@ func GmPromotionStatusFromProto(s useradminv1.GmPromotionStatus) (domain.GmPromo
 	}
 }
 
-// GmPromotionRequestToProto serializes a [domain.GmPromotionRequest] into its
+// gmPromotionRequestToProto serializes a [domain.GmPromotionRequest] into its
 // wire [useradminv1.GmPromotionRequestRecord] message.
-func GmPromotionRequestToProto(req domain.GmPromotionRequest) *useradminv1.GmPromotionRequestRecord {
+func gmPromotionRequestToProto(req domain.GmPromotionRequest) *useradminv1.GmPromotionRequestRecord {
 	out := &useradminv1.GmPromotionRequestRecord{
 		RequestId:       &commonv1.Uuid{Value: req.ID.String()},
 		RequesterUserId: &commonv1.Uuid{Value: req.RequesterUserID.String()},
 		TargetGmUserId:  &commonv1.Uuid{Value: req.TargetGMUserID.String()},
-		Status:          GmPromotionStatusToProto(req.Status),
+		Status:          gmPromotionStatusToProto(req.Status),
 		RequestNote:     req.RequestNote,
 		DecisionReason:  req.DecisionReason,
 		ExpiresAt:       timestamppb.New(req.ExpiresAt.UTC()),
@@ -447,9 +447,9 @@ func GmPromotionRequestToProto(req domain.GmPromotionRequest) *useradminv1.GmPro
 	return out
 }
 
-// UserBanToProto serializes a [domain.UserBan] into its wire
+// userBanToProto serializes a [domain.UserBan] into its wire
 // [useradminv1.UserBanRecord] message.
-func UserBanToProto(ban domain.UserBan) *useradminv1.UserBanRecord {
+func userBanToProto(ban domain.UserBan) *useradminv1.UserBanRecord {
 	out := &useradminv1.UserBanRecord{
 		BanId:           &commonv1.Uuid{Value: ban.ID.String()},
 		UserId:          &commonv1.Uuid{Value: ban.UserID.String()},
@@ -468,8 +468,8 @@ func UserBanToProto(ban domain.UserBan) *useradminv1.UserBanRecord {
 	return out
 }
 
-// EcoModeProfileFromProto converts a [commonv1.EcoModeProfile] to [domain.EcoModeProfile].
-func EcoModeProfileFromProto(p commonv1.EcoModeProfile) (domain.EcoModeProfile, error) {
+// ecoModeProfileFromProto converts a [commonv1.EcoModeProfile] to [domain.EcoModeProfile].
+func ecoModeProfileFromProto(p commonv1.EcoModeProfile) (domain.EcoModeProfile, error) {
 	switch p {
 	case commonv1.EcoModeProfile_ECO_MODE_PROFILE_OFF:
 		return domain.EcoModeProfileOff, nil
@@ -484,8 +484,8 @@ func EcoModeProfileFromProto(p commonv1.EcoModeProfile) (domain.EcoModeProfile, 
 	}
 }
 
-// EcoTierFromProto converts a [commonv1.EcoTier] to [domain.EcoTier].
-func EcoTierFromProto(t commonv1.EcoTier) (domain.EcoTier, error) {
+// ecoTierFromProto converts a [commonv1.EcoTier] to [domain.EcoTier].
+func ecoTierFromProto(t commonv1.EcoTier) (domain.EcoTier, error) {
 	switch t {
 	case commonv1.EcoTier_ECO_TIER_CORE:
 		return domain.EcoTierCore, nil
@@ -506,13 +506,13 @@ func EcoTierFromProto(t commonv1.EcoTier) (domain.EcoTier, error) {
 	}
 }
 
-// EcoTierOverrideFromProto converts a wire [useradminv1.EcoTierOverride] into
+// ecoTierOverrideFromProto converts a wire [useradminv1.EcoTierOverride] into
 // a domain [domain.EcoTierOverride].
-func EcoTierOverrideFromProto(pb *useradminv1.EcoTierOverride) (domain.EcoTierOverride, error) {
+func ecoTierOverrideFromProto(pb *useradminv1.EcoTierOverride) (domain.EcoTierOverride, error) {
 	if pb == nil {
 		return domain.EcoTierOverride{}, fmt.Errorf("%w: eco tier override must not be nil", domain.ErrInvalidArgument)
 	}
-	tier, err := EcoTierFromProto(pb.GetTier())
+	tier, err := ecoTierFromProto(pb.GetTier())
 	if err != nil {
 		return domain.EcoTierOverride{}, err
 	}
@@ -544,15 +544,15 @@ func EcoTierOverrideFromProto(pb *useradminv1.EcoTierOverride) (domain.EcoTierOv
 	return out, nil
 }
 
-// EcoModePolicyToProto serializes a [domain.EcoModePolicy] into its wire
+// ecoModePolicyToProto serializes a [domain.EcoModePolicy] into its wire
 // [useradminv1.EcoModePolicy] message.
-func EcoModePolicyToProto(p domain.EcoModePolicy) *useradminv1.EcoModePolicy {
+func ecoModePolicyToProto(p domain.EcoModePolicy) *useradminv1.EcoModePolicy {
 	return service.EcoModePolicyToProto(p)
 }
 
-// RolePresenceCountToProto serializes a [domain.RolePresenceCount] into its
+// rolePresenceCountToProto serializes a [domain.RolePresenceCount] into its
 // wire [useradminv1.RolePresenceCount] message.
-func RolePresenceCountToProto(c domain.RolePresenceCount) *useradminv1.RolePresenceCount {
+func rolePresenceCountToProto(c domain.RolePresenceCount) *useradminv1.RolePresenceCount {
 	return &useradminv1.RolePresenceCount{
 		Role:                   RoleToProto(c.Role),
 		ActiveSessionCount:     c.ActiveSessionCount,

@@ -16,28 +16,28 @@ import (
 	"github.com/ladrost/princesspink/services/user-admin/internal/service"
 )
 
-// UserHandler adapts [*service.UserService] to the generated
+// userHandler adapts [*service.UserService] to the generated
 // [useradminv1.UserServiceServer] gRPC interface. Generic UpdateUserRole RPCs
 // are intentionally omitted (ADR-0010). GDPR Art. 16 email-change RPCs
 // (RequestEmailChange / ConfirmEmailChange) remain on the embedded
 // [useradminv1.UnimplementedUserServiceServer] until P1-23.
-type UserHandler struct {
+type userHandler struct {
 	useradminv1.UnimplementedUserServiceServer
 	svc *service.UserService
 }
 
-var _ useradminv1.UserServiceServer = (*UserHandler)(nil)
+var _ useradminv1.UserServiceServer = (*userHandler)(nil)
 
-// NewUserHandler constructs a [UserHandler] delegating to svc.
-func NewUserHandler(svc *service.UserService) (*UserHandler, error) {
+// NewUserHandler constructs a [useradminv1.UserServiceServer] delegating to svc.
+func NewUserHandler(svc *service.UserService) (useradminv1.UserServiceServer, error) {
 	if svc == nil {
 		return nil, fmt.Errorf("%w: UserService must not be nil", domain.ErrInvalidArgument)
 	}
-	return &UserHandler{svc: svc}, nil
+	return &userHandler{svc: svc}, nil
 }
 
 // GetUser implements [useradminv1.UserServiceServer].
-func (h *UserHandler) GetUser(ctx context.Context, req *useradminv1.GetUserRequest) (*useradminv1.GetUserResponse, error) {
+func (h *userHandler) GetUser(ctx context.Context, req *useradminv1.GetUserRequest) (*useradminv1.GetUserResponse, error) {
 	actor, err := requireActorFromRequest(ctx, req)
 	if err != nil {
 		return nil, err
@@ -61,13 +61,13 @@ func (h *UserHandler) GetUser(ctx context.Context, req *useradminv1.GetUserReque
 	}
 
 	return &useradminv1.GetUserResponse{
-		User:           UserProfileToProto(out.User),
+		User:           userProfileToProto(out.User),
 		ServiceVersion: out.ServiceVersion,
 	}, nil
 }
 
 // UpdateProfile implements [useradminv1.UserServiceServer].
-func (h *UserHandler) UpdateProfile(ctx context.Context, req *useradminv1.UpdateProfileRequest) (*useradminv1.UpdateProfileResponse, error) {
+func (h *userHandler) UpdateProfile(ctx context.Context, req *useradminv1.UpdateProfileRequest) (*useradminv1.UpdateProfileResponse, error) {
 	actor, err := requireActorFromRequest(ctx, req)
 	if err != nil {
 		return nil, err
@@ -82,13 +82,13 @@ func (h *UserHandler) UpdateProfile(ctx context.Context, req *useradminv1.Update
 	}
 
 	return &useradminv1.UpdateProfileResponse{
-		User:           UserProfileToProto(out.User),
+		User:           userProfileToProto(out.User),
 		ServiceVersion: out.ServiceVersion,
 	}, nil
 }
 
 // EnrollTotp implements [useradminv1.UserServiceServer].
-func (h *UserHandler) EnrollTotp(ctx context.Context, req *useradminv1.EnrollTotpRequest) (*useradminv1.EnrollTotpResponse, error) {
+func (h *userHandler) EnrollTotp(ctx context.Context, req *useradminv1.EnrollTotpRequest) (*useradminv1.EnrollTotpResponse, error) {
 	actor, err := requireActorFromRequest(ctx, req)
 	if err != nil {
 		return nil, err
@@ -109,7 +109,7 @@ func (h *UserHandler) EnrollTotp(ctx context.Context, req *useradminv1.EnrollTot
 }
 
 // ConfirmTotp implements [useradminv1.UserServiceServer].
-func (h *UserHandler) ConfirmTotp(ctx context.Context, req *useradminv1.ConfirmTotpRequest) (*useradminv1.ConfirmTotpResponse, error) {
+func (h *userHandler) ConfirmTotp(ctx context.Context, req *useradminv1.ConfirmTotpRequest) (*useradminv1.ConfirmTotpResponse, error) {
 	actor, err := requireActorFromRequest(ctx, req)
 	if err != nil {
 		return nil, err
@@ -133,13 +133,13 @@ func (h *UserHandler) ConfirmTotp(ctx context.Context, req *useradminv1.ConfirmT
 		ServiceVersion: out.ServiceVersion,
 	}
 	if out.UpgradedTokens != nil {
-		resp.UpgradedTokens = AuthTokensToProto(*out.UpgradedTokens)
+		resp.UpgradedTokens = authTokensToProto(*out.UpgradedTokens)
 	}
 	return resp, nil
 }
 
 // BeginWebAuthnRegistration implements [useradminv1.UserServiceServer].
-func (h *UserHandler) BeginWebAuthnRegistration(ctx context.Context, req *useradminv1.BeginWebAuthnRegistrationRequest) (*useradminv1.BeginWebAuthnRegistrationResponse, error) {
+func (h *userHandler) BeginWebAuthnRegistration(ctx context.Context, req *useradminv1.BeginWebAuthnRegistrationRequest) (*useradminv1.BeginWebAuthnRegistrationResponse, error) {
 	actor, err := requireActorFromRequest(ctx, req)
 	if err != nil {
 		return nil, err
@@ -160,7 +160,7 @@ func (h *UserHandler) BeginWebAuthnRegistration(ctx context.Context, req *userad
 }
 
 // RegisterWebAuthnCredential implements [useradminv1.UserServiceServer].
-func (h *UserHandler) RegisterWebAuthnCredential(ctx context.Context, req *useradminv1.RegisterWebAuthnCredentialRequest) (*useradminv1.RegisterWebAuthnCredentialResponse, error) {
+func (h *userHandler) RegisterWebAuthnCredential(ctx context.Context, req *useradminv1.RegisterWebAuthnCredentialRequest) (*useradminv1.RegisterWebAuthnCredentialResponse, error) {
 	actor, err := requireActorFromRequest(ctx, req)
 	if err != nil {
 		return nil, err
@@ -180,13 +180,13 @@ func (h *UserHandler) RegisterWebAuthnCredential(ctx context.Context, req *usera
 		ServiceVersion: out.ServiceVersion,
 	}
 	if out.UpgradedTokens != nil {
-		resp.UpgradedTokens = AuthTokensToProto(*out.UpgradedTokens)
+		resp.UpgradedTokens = authTokensToProto(*out.UpgradedTokens)
 	}
 	return resp, nil
 }
 
 // DisableMfa implements [useradminv1.UserServiceServer].
-func (h *UserHandler) DisableMfa(ctx context.Context, req *useradminv1.DisableMfaRequest) (*useradminv1.DisableMfaResponse, error) {
+func (h *userHandler) DisableMfa(ctx context.Context, req *useradminv1.DisableMfaRequest) (*useradminv1.DisableMfaResponse, error) {
 	actor, err := requireActorFromRequest(ctx, req)
 	if err != nil {
 		return nil, err
@@ -207,7 +207,7 @@ func (h *UserHandler) DisableMfa(ctx context.Context, req *useradminv1.DisableMf
 }
 
 // RegenerateRecoveryCodes implements [useradminv1.UserServiceServer].
-func (h *UserHandler) RegenerateRecoveryCodes(ctx context.Context, req *useradminv1.RegenerateRecoveryCodesRequest) (*useradminv1.RegenerateRecoveryCodesResponse, error) {
+func (h *userHandler) RegenerateRecoveryCodes(ctx context.Context, req *useradminv1.RegenerateRecoveryCodesRequest) (*useradminv1.RegenerateRecoveryCodesResponse, error) {
 	actor, err := requireActorFromRequest(ctx, req)
 	if err != nil {
 		return nil, err

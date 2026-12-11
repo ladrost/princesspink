@@ -28,21 +28,21 @@ import (
 )
 
 const (
-	// JWTAlgEdDSA is the JOSE algorithm identifier for transitional Ed25519
+	// JOSE algorithm identifier for transitional Ed25519
 	// signing keys co-published alongside primary FIPS 204 ML-DSA-65 keys
 	// (ADR-0010, ADR-0024).
-	JWTAlgEdDSA = "EdDSA"
+	jwtAlgEdDSA = "EdDSA"
 
 	// JWKKeyTypeAKP is the IETF JOSE Algorithm Key Pair key type for FIPS 204
 	// ML-DSA-65 / ML-DSA-87 public keys.
 	JWKKeyTypeAKP = "AKP"
 
-	// JWKKeyTypeOKP is the RFC 8037 Octet Key Pair key type for Ed25519 public
+	// RFC 8037 Octet Key Pair key type for Ed25519 public
 	// keys.
-	JWKKeyTypeOKP = "OKP"
+	jwkKeyTypeOKP = "OKP"
 
-	// JWKCurveEd25519 is the RFC 8037 curve name for Ed25519 OKP keys.
-	JWKCurveEd25519 = "Ed25519"
+	// RFC 8037 curve name for Ed25519 OKP keys.
+	jwkCurveEd25519 = "Ed25519"
 
 	// JWKUseSig is the RFC 7517 public key use identifier for signature keys.
 	JWKUseSig = "sig"
@@ -232,9 +232,9 @@ type JWK struct {
 	ExpiresAt *time.Time `json:"-"`
 }
 
-// PublicKeyBytes decodes and returns the raw public key bytes from Pub (AKP)
+// publicKeyBytes decodes and returns the raw public key bytes from Pub (AKP)
 // or X (OKP).
-func (k JWK) PublicKeyBytes() ([]byte, error) {
+func (k JWK) publicKeyBytes() ([]byte, error) {
 	encoded := k.X
 	if k.Kty == JWKKeyTypeAKP && k.Pub != "" {
 		encoded = k.Pub
@@ -249,13 +249,13 @@ func (k JWK) PublicKeyBytes() ([]byte, error) {
 	return raw, nil
 }
 
-// ToProto converts k to its authoritative Protobuf
+// toProto converts k to its authoritative Protobuf
 // [useradminv1.JsonWebKey] wire representation returned by GetJwks.
 //
 // Because [useradminv1.JsonWebKey] carries public key bytes in field X for both
 // classical and post-quantum keys without breaking v1 wire compatibility, AKP
 // keys populate X from Pub.
-func (k JWK) ToProto() *useradminv1.JsonWebKey {
+func (k JWK) toProto() *useradminv1.JsonWebKey {
 	xField := k.X
 	if k.Kty == JWKKeyTypeAKP && k.Pub != "" {
 		xField = k.Pub
@@ -274,9 +274,9 @@ func (k JWK) ToProto() *useradminv1.JsonWebKey {
 	return pb
 }
 
-// JWKFromProto reconstructs a domain [JWK] from a Protobuf
+// jwkFromProto reconstructs a domain [JWK] from a Protobuf
 // [useradminv1.JsonWebKey] message returned by AuthService.GetJwks.
-func JWKFromProto(pb *useradminv1.JsonWebKey) (JWK, error) {
+func jwkFromProto(pb *useradminv1.JsonWebKey) (JWK, error) {
 	if pb == nil {
 		return JWK{}, fmt.Errorf("%w: proto json web key is nil", domain.ErrInvalidArgument)
 	}
@@ -460,7 +460,7 @@ func NewJWTManagerFromConfig(cfg svccfg.JWTConfig, opts ...JWTOption) (*JWTManag
 	allOpts := make([]JWTOption, 0, len(opts)+1)
 	allOpts = append(allOpts, opts...)
 	if rawEdPEM := strings.TrimSpace(cfg.TransitionalEd25519Key.Expose()); rawEdPEM != "" && len(parsedOpts.transitionalPriv) == 0 {
-		edPriv, edErr := ParseEd25519PrivateKeyPEM([]byte(rawEdPEM))
+		edPriv, edErr := parseEd25519PrivateKeyPEM([]byte(rawEdPEM))
 		if edErr != nil {
 			return nil, fmt.Errorf("parse transitional ed25519 key PEM: %w", edErr)
 		}
@@ -471,7 +471,7 @@ func NewJWTManagerFromConfig(cfg svccfg.JWTConfig, opts ...JWTOption) (*JWTManag
 		}
 		edKid := parsedOpts.transitionalKid
 		if edKid == "" {
-			edKid = deriveKeyID(JWTAlgEdDSA, edPub)
+			edKid = deriveKeyID(jwtAlgEdDSA, edPub)
 		}
 		allOpts = append(allOpts, WithTransitionalEd25519(edKid, edPriv))
 	}
@@ -551,7 +551,7 @@ func NewJWTManager(
 		}
 		edKid := cfgOpts.transitionalKid
 		if edKid == "" {
-			edKid = deriveKeyID(JWTAlgEdDSA, edPub)
+			edKid = deriveKeyID(jwtAlgEdDSA, edPub)
 		}
 		if _, dup := mgr.verifiers[edKid]; dup {
 			sharedcrypto.ZeroBytes(cfgOpts.transitionalPriv)
@@ -563,9 +563,9 @@ func NewJWTManager(
 		copy(pubCopy, edPub)
 		mgr.verifiers[edKid] = &jwtVerificationEntry{
 			kid:        edKid,
-			alg:        JWTAlgEdDSA,
-			kty:        JWKKeyTypeOKP,
-			crv:        JWKCurveEd25519,
+			alg:        jwtAlgEdDSA,
+			kty:        jwkKeyTypeOKP,
+			crv:        jwkCurveEd25519,
 			ed25519Pub: pubCopy,
 		}
 	}
@@ -631,13 +631,13 @@ func (m *JWTManager) SignTransitionalEdDSAToken(input AccessTokenInput) (SignedA
 	m.mu.RUnlock()
 	defer sharedcrypto.ZeroBytes(privCopy)
 
-	claims, payloadBytes, expTime, err := buildAccessTokenClaims(input, issuer, audience, now, ttl, kid, JWTAlgEdDSA)
+	claims, payloadBytes, expTime, err := buildAccessTokenClaims(input, issuer, audience, now, ttl, kid, jwtAlgEdDSA)
 	if err != nil {
 		return SignedAccessToken{}, err
 	}
 
 	hdrBytes, err := json.Marshal(jwtHeader{
-		Alg: JWTAlgEdDSA,
+		Alg: jwtAlgEdDSA,
 		Kid: kid,
 		Typ: jwtTypeHeader,
 	})
@@ -809,7 +809,7 @@ func (m *JWTManager) GetProtoJWKS() []*useradminv1.JsonWebKey {
 	keys := m.GetJWKS()
 	out := make([]*useradminv1.JsonWebKey, 0, len(keys))
 	for _, k := range keys {
-		out = append(out, k.ToProto())
+		out = append(out, k.toProto())
 	}
 	return out
 }
@@ -904,7 +904,7 @@ func VerifyAccessTokenWithProtoJWKS(
 ) (AccessTokenClaims, error) {
 	entries := make(map[string]*jwtVerificationEntry, len(jwks))
 	for _, pb := range jwks {
-		jwk, err := JWKFromProto(pb)
+		jwk, err := jwkFromProto(pb)
 		if err != nil {
 			return AccessTokenClaims{}, err
 		}
@@ -920,9 +920,9 @@ func VerifyAccessTokenWithProtoJWKS(
 	})
 }
 
-// ParseEd25519PrivateKeyPEM parses a PKCS#8 "PRIVATE KEY" PEM block containing
+// parseEd25519PrivateKeyPEM parses a PKCS#8 "PRIVATE KEY" PEM block containing
 // a transitional Ed25519 private signing key.
-func ParseEd25519PrivateKeyPEM(pemBytes []byte) (ed25519.PrivateKey, error) {
+func parseEd25519PrivateKeyPEM(pemBytes []byte) (ed25519.PrivateKey, error) {
 	block, _ := pem.Decode(pemBytes)
 	if block == nil || block.Type != "PRIVATE KEY" {
 		return nil, fmt.Errorf("%w: expected PKCS#8 PRIVATE KEY PEM block", sharedcrypto.ErrInvalidKey)
@@ -1069,7 +1069,7 @@ func verifyCompactAccessJWT(
 		if verifyErr := entry.mldsaVerifier.Verify(signingInput, sigBytes, ""); verifyErr != nil {
 			return AccessTokenClaims{}, fmt.Errorf("%w: %w", ErrInvalidToken, verifyErr)
 		}
-	case JWTAlgEdDSA:
+	case jwtAlgEdDSA:
 		if len(sigBytes) != ed25519.SignatureSize || !ed25519.Verify(entry.ed25519Pub, signingInput, sigBytes) {
 			return AccessTokenClaims{}, fmt.Errorf("%w: %w", ErrInvalidToken, sharedcrypto.ErrInvalidSignature)
 		}
@@ -1162,7 +1162,7 @@ func parseVerificationEntryFromJWK(jwk JWK) (*jwtVerificationEntry, error) {
 	if jwk.Use != "" && jwk.Use != JWKUseSig {
 		return nil, fmt.Errorf("%w: unsupported jwk use %q", domain.ErrInvalidArgument, jwk.Use)
 	}
-	pubBytes, err := jwk.PublicKeyBytes()
+	pubBytes, err := jwk.publicKeyBytes()
 	if err != nil {
 		return nil, err
 	}
@@ -1193,9 +1193,9 @@ func parseVerificationEntryFromJWK(jwk JWK) (*jwtVerificationEntry, error) {
 			mldsaVerifier: verifier,
 			expiresAt:     expCopy,
 		}, nil
-	case JWTAlgEdDSA:
-		if jwk.Kty != JWKKeyTypeOKP || jwk.Crv != JWKCurveEd25519 {
-			return nil, fmt.Errorf("%w: EdDSA jwk requires kty=%q crv=%q", ErrAlgorithmMismatch, JWKKeyTypeOKP, JWKCurveEd25519)
+	case jwtAlgEdDSA:
+		if jwk.Kty != jwkKeyTypeOKP || jwk.Crv != jwkCurveEd25519 {
+			return nil, fmt.Errorf("%w: EdDSA jwk requires kty=%q crv=%q", ErrAlgorithmMismatch, jwkKeyTypeOKP, jwkCurveEd25519)
 		}
 		if len(pubBytes) != ed25519.PublicKeySize {
 			return nil, fmt.Errorf("%w: ed25519 public key length %d invalid", sharedcrypto.ErrInvalidKey, len(pubBytes))
@@ -1204,9 +1204,9 @@ func parseVerificationEntryFromJWK(jwk JWK) (*jwtVerificationEntry, error) {
 		copy(pubCopy, pubBytes)
 		return &jwtVerificationEntry{
 			kid:        kid,
-			alg:        JWTAlgEdDSA,
-			kty:        JWKKeyTypeOKP,
-			crv:        JWKCurveEd25519,
+			alg:        jwtAlgEdDSA,
+			kty:        jwkKeyTypeOKP,
+			crv:        jwkCurveEd25519,
 			ed25519Pub: pubCopy,
 			expiresAt:  expCopy,
 		}, nil
@@ -1218,7 +1218,7 @@ func parseVerificationEntryFromJWK(jwk JWK) (*jwtVerificationEntry, error) {
 func isSupportedJWTAlg(alg string) bool {
 	return alg == string(sharedcrypto.SigAlgMLDSA65) ||
 		alg == string(sharedcrypto.SigAlgMLDSA87) ||
-		alg == JWTAlgEdDSA
+		alg == jwtAlgEdDSA
 }
 
 func deriveKeyID(alg string, pubKeyBytes []byte) string {

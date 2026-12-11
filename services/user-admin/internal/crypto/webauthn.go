@@ -36,9 +36,9 @@ const (
 	// exceeding W3C WebAuthn's 16-byte minimum.
 	WebAuthnChallengeBytes = 32
 
-	// DefaultWebAuthnChallengeTTL bounds server-issued registration and
+	// Bounds server-issued registration and
 	// assertion challenges when unspecified.
-	DefaultWebAuthnChallengeTTL = 5 * time.Minute
+	defaultWebAuthnChallengeTTL = 5 * time.Minute
 
 	// COSE signature algorithm identifiers (RFC 9053 / IANA COSE Algorithms).
 	coseAlgES256 int64 = -7
@@ -91,7 +91,7 @@ type WebAuthnConfig struct {
 	RequireUserVerification bool
 
 	// ChallengeTTL bounds registration and assertion challenge validity
-	// (defaults to [DefaultWebAuthnChallengeTTL] = 5m).
+	// (defaults to [defaultWebAuthnChallengeTTL] = 5m).
 	ChallengeTTL time.Duration
 }
 
@@ -252,7 +252,7 @@ func NewWebAuthnEngine(
 	cleanedCfg.RPID = strings.TrimSpace(cfg.RPID)
 	cleanedCfg.RPName = strings.TrimSpace(cfg.RPName)
 	if cleanedCfg.ChallengeTTL == 0 {
-		cleanedCfg.ChallengeTTL = DefaultWebAuthnChallengeTTL
+		cleanedCfg.ChallengeTTL = defaultWebAuthnChallengeTTL
 	}
 
 	origins := make([]string, 0, len(cfg.AllowedOrigins))
@@ -276,10 +276,10 @@ func NewWebAuthnEngine(
 	return eng, nil
 }
 
-// WebAuthnPublicKeyAAD builds the canonical ppenc1 AAD binding
+// webAuthnPublicKeyAAD builds the canonical ppenc1 AAD binding
 // user_admin.mfa_credentials.public_key_enc permanently to credentialRowID,
 // userID, and rawCredentialID (ADR-0024).
-func WebAuthnPublicKeyAAD(userID uuid.UserID, credentialRowID uuid.UUID, rawCredentialID []byte) (sharedcrypto.AAD, error) {
+func webAuthnPublicKeyAAD(userID uuid.UserID, credentialRowID uuid.UUID, rawCredentialID []byte) (sharedcrypto.AAD, error) {
 	if userID.IsNil() {
 		return sharedcrypto.AAD{}, fmt.Errorf("%w: user_id must not be nil", domain.ErrInvalidArgument)
 	}
@@ -291,7 +291,7 @@ func WebAuthnPublicKeyAAD(userID uuid.UserID, credentialRowID uuid.UUID, rawCred
 	}
 	encodedCredID := base64.RawURLEncoding.EncodeToString(rawCredentialID)
 	return sharedcrypto.ScopedColumnAAD(
-		SchemaName,
+		schemaName,
 		mfaCredentialsTableName,
 		webAuthnPublicKeyColumnName,
 		credentialRowID.String(),
@@ -469,7 +469,7 @@ func (e *WebAuthnEngine) FinishRegistration(
 		return StoredWebAuthnCredential{}, err
 	}
 
-	sealedPubKey, err := e.SealPublicKey(ctx, userID, credentialRowID, parsedAuth.credentialID, parsedAuth.cosePublicKeyBytes)
+	sealedPubKey, err := e.sealPublicKey(ctx, userID, credentialRowID, parsedAuth.credentialID, parsedAuth.cosePublicKeyBytes)
 	if err != nil {
 		return StoredWebAuthnCredential{}, err
 	}
@@ -635,10 +635,10 @@ func (e *WebAuthnEngine) VerifyAssertion(
 	return parsedAuth.signCount, nil
 }
 
-// SealPublicKey validates rawCOSEPublicKey and encrypts it into a row-, user-,
+// sealPublicKey validates rawCOSEPublicKey and encrypts it into a row-, user-,
 // and credential-bound ppenc1 AEAD ciphertext for
 // user_admin.mfa_credentials.public_key_enc.
-func (e *WebAuthnEngine) SealPublicKey(
+func (e *WebAuthnEngine) sealPublicKey(
 	ctx context.Context,
 	userID uuid.UserID,
 	credentialRowID uuid.UUID,
@@ -651,7 +651,7 @@ func (e *WebAuthnEngine) SealPublicKey(
 	if _, err := parseCOSEPublicKey(rawCOSEPublicKey); err != nil {
 		return nil, err
 	}
-	aad, err := WebAuthnPublicKeyAAD(userID, credentialRowID, rawCredentialID)
+	aad, err := webAuthnPublicKeyAAD(userID, credentialRowID, rawCredentialID)
 	if err != nil {
 		return nil, err
 	}
@@ -678,7 +678,7 @@ func (e *WebAuthnEngine) OpenPublicKey(
 	if len(publicKeyEnc) == 0 {
 		return nil, fmt.Errorf("%w: encrypted WebAuthn public key is empty", domain.ErrInvalidArgument)
 	}
-	aad, err := WebAuthnPublicKeyAAD(userID, credentialRowID, rawCredentialID)
+	aad, err := webAuthnPublicKeyAAD(userID, credentialRowID, rawCredentialID)
 	if err != nil {
 		return nil, err
 	}

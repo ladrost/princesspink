@@ -15,26 +15,26 @@ import (
 )
 
 const (
-	// MinEmailLength is the shortest syntactically valid normalized email address ("a@b.c").
-	MinEmailLength = 5
+	// Shortest syntactically valid normalized email address ("a@b.c").
+	minEmailLength = 5
 
-	// MaxEmailLength enforces RFC 5321 maximum normalized email address length.
-	MaxEmailLength = 254
+	// Enforces RFC 5321 maximum normalized email address length.
+	maxEmailLength = 254
 
-	// MaxEmailLocalPartLength enforces RFC 5321 maximum local-part length.
-	MaxEmailLocalPartLength = 64
+	// Enforces RFC 5321 maximum local-part length.
+	maxEmailLocalPartLength = 64
 
-	// MinPasswordLength is the minimum accepted password length in Unicode runes
+	// Minimum accepted password length in Unicode runes
 	// aligned with docs/api/openapi/edge-auth-groups-v1.yaml and ADR-0010.
-	MinPasswordLength = 12
+	minPasswordLength = 12
 
-	// MinBootstrapCloudPasswordLength is the minimum high-entropy initial
+	// Minimum high-entropy initial
 	// SYSTEM_ADMIN bootstrap password length required in cloud environments
 	// (dev, staging, prod; ADR-0017).
-	MinBootstrapCloudPasswordLength = 20
+	minBootstrapCloudPasswordLength = 20
 
-	// MaxPasswordLength bounds password byte length aligned with OpenAPI schemas.
-	MaxPasswordLength = 128
+	// Bounds password byte length aligned with OpenAPI schemas.
+	maxPasswordLength = 128
 
 	// MinPromotionNoteLength is the minimum rune length for peer GM promotion
 	// request notes aligned with docs/api/openapi/edge-auth-groups-v1.yaml.
@@ -51,20 +51,20 @@ const (
 	// rationales, ban reasons, and Eco Modus policy justifications.
 	MaxGovernanceRationaleLength = 500
 
-	// MinDisplayNameLength is the minimum rune length for user display names.
-	MinDisplayNameLength = 2
+	// Minimum rune length for user display names.
+	minDisplayNameLength = 2
 
-	// MaxDisplayNameLength is the maximum rune length for user display names.
-	MaxDisplayNameLength = 64
+	// Maximum rune length for user display names.
+	maxDisplayNameLength = 64
 
-	// MaxPolicyVersionLength bounds Privacy Policy revision identifiers.
-	MaxPolicyVersionLength = 64
+	// Bounds Privacy Policy revision identifiers.
+	maxPolicyVersionLength = 64
 
-	// PolicySHA384HexLength is the exact hex-encoded byte length of a SHA-384 digest (48 bytes = 96 hex chars).
-	PolicySHA384HexLength = 96
+	// Exact hex-encoded byte length of a SHA-384 digest (48 bytes = 96 hex chars).
+	policySHA384HexLength = 96
 
-	// MaxIPPrefixLength bounds serialized client IP/CIDR prefix strings.
-	MaxIPPrefixLength = 64
+	// Bounds serialized client IP/CIDR prefix strings.
+	maxIPPrefixLength = 64
 )
 
 // disallowedDisplayNameTokens enumerates prohibited violence, gore, weapon,
@@ -161,8 +161,8 @@ func NormalizeAndValidateEmail(raw string) (string, error) {
 		return "", fmt.Errorf("%w: email must be valid UTF-8", ErrInvalidArgument)
 	}
 	normalized := sharedcrypto.NormalizeValue(raw, sharedcrypto.NormalizeEmail)
-	if len(normalized) < MinEmailLength || len(normalized) > MaxEmailLength {
-		return "", fmt.Errorf("%w: email length must be in [%d, %d]", ErrInvalidArgument, MinEmailLength, MaxEmailLength)
+	if len(normalized) < minEmailLength || len(normalized) > maxEmailLength {
+		return "", fmt.Errorf("%w: email length must be in [%d, %d]", ErrInvalidArgument, minEmailLength, maxEmailLength)
 	}
 	for _, r := range normalized {
 		if unicode.IsControl(r) || unicode.IsSpace(r) {
@@ -176,7 +176,7 @@ func NormalizeAndValidateEmail(raw string) (string, error) {
 	}
 
 	local, host, ok := strings.Cut(normalized, "@")
-	if !ok || local == "" || len(local) > MaxEmailLocalPartLength || host == "" {
+	if !ok || local == "" || len(local) > maxEmailLocalPartLength || host == "" {
 		return "", fmt.Errorf("%w: invalid email local or domain part", ErrInvalidArgument)
 	}
 	if !strings.Contains(host, ".") || strings.HasPrefix(host, ".") || strings.HasSuffix(host, ".") || strings.Contains(host, "..") {
@@ -200,11 +200,11 @@ func ValidatePassword(password string) error {
 	if strings.ContainsRune(password, 0) {
 		return fmt.Errorf("%w: password must not contain NUL bytes", ErrInvalidArgument)
 	}
-	if len(password) > MaxPasswordLength {
-		return fmt.Errorf("%w: password length must not exceed %d bytes", ErrInvalidArgument, MaxPasswordLength)
+	if len(password) > maxPasswordLength {
+		return fmt.Errorf("%w: password length must not exceed %d bytes", ErrInvalidArgument, maxPasswordLength)
 	}
-	if utf8.RuneCountInString(password) < MinPasswordLength {
-		return fmt.Errorf("%w: password must be at least %d characters", ErrInvalidArgument, MinPasswordLength)
+	if utf8.RuneCountInString(password) < minPasswordLength {
+		return fmt.Errorf("%w: password must be at least %d characters", ErrInvalidArgument, minPasswordLength)
 	}
 	if strings.TrimSpace(password) == "" {
 		return fmt.Errorf("%w: password must not be purely whitespace", ErrInvalidArgument)
@@ -219,8 +219,8 @@ func ValidateBootstrapPassword(password string, isCloud bool) error {
 	if err := ValidatePassword(password); err != nil {
 		return err
 	}
-	if isCloud && utf8.RuneCountInString(password) < MinBootstrapCloudPasswordLength {
-		return fmt.Errorf("%w: cloud bootstrap password must be at least %d characters", ErrInvalidArgument, MinBootstrapCloudPasswordLength)
+	if isCloud && utf8.RuneCountInString(password) < minBootstrapCloudPasswordLength {
+		return fmt.Errorf("%w: cloud bootstrap password must be at least %d characters", ErrInvalidArgument, minBootstrapCloudPasswordLength)
 	}
 	return nil
 }
@@ -250,8 +250,8 @@ func ValidateDisplayName(raw string) (string, error) {
 	}
 	trimmed := strings.TrimSpace(raw)
 	runeCount := utf8.RuneCountInString(trimmed)
-	if runeCount < MinDisplayNameLength || runeCount > MaxDisplayNameLength {
-		return "", fmt.Errorf("%w: display_name length must be in [%d, %d] characters", ErrInvalidArgument, MinDisplayNameLength, MaxDisplayNameLength)
+	if runeCount < minDisplayNameLength || runeCount > maxDisplayNameLength {
+		return "", fmt.Errorf("%w: display_name length must be in [%d, %d] characters", ErrInvalidArgument, minDisplayNameLength, maxDisplayNameLength)
 	}
 	for _, r := range trimmed {
 		if unicode.IsControl(r) {
@@ -275,8 +275,8 @@ func ValidateDisplayName(raw string) (string, error) {
 // Art. 7/13/14 proof-of-consent records (ADR-0025).
 func ValidatePolicyVersionAndDigest(version, sha384Hex string) (cleanVersion, cleanDigest string, err error) {
 	cleanVersion = strings.TrimSpace(version)
-	if cleanVersion == "" || len(cleanVersion) > MaxPolicyVersionLength {
-		return "", "", fmt.Errorf("%w: privacy_policy_version must be 1..%d characters", ErrInvalidArgument, MaxPolicyVersionLength)
+	if cleanVersion == "" || len(cleanVersion) > maxPolicyVersionLength {
+		return "", "", fmt.Errorf("%w: privacy_policy_version must be 1..%d characters", ErrInvalidArgument, maxPolicyVersionLength)
 	}
 	for _, r := range cleanVersion {
 		if unicode.IsControl(r) || unicode.IsSpace(r) {
@@ -285,7 +285,7 @@ func ValidatePolicyVersionAndDigest(version, sha384Hex string) (cleanVersion, cl
 	}
 
 	cleanDigest = strings.ToLower(strings.TrimSpace(sha384Hex))
-	if len(cleanDigest) != PolicySHA384HexLength {
+	if len(cleanDigest) != policySHA384HexLength {
 		return "", "", fmt.Errorf("%w: privacy_policy_content_sha384 must be a 96-character hex SHA-384 digest", ErrInvalidArgument)
 	}
 	if _, decErr := hex.DecodeString(cleanDigest); decErr != nil {
@@ -303,8 +303,8 @@ func NormalizeAndValidateIPPrefix(raw string) (string, error) {
 	if trimmed == "" {
 		return "", nil
 	}
-	if len(trimmed) > MaxIPPrefixLength {
-		return "", fmt.Errorf("%w: ip_prefix exceeds %d bytes", ErrInvalidArgument, MaxIPPrefixLength)
+	if len(trimmed) > maxIPPrefixLength {
+		return "", fmt.Errorf("%w: ip_prefix exceeds %d bytes", ErrInvalidArgument, maxIPPrefixLength)
 	}
 	for _, r := range trimmed {
 		if unicode.IsControl(r) || unicode.IsSpace(r) {

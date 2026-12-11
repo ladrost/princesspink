@@ -15,7 +15,6 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 	healthpb "google.golang.org/grpc/health/grpc_health_v1"
 	"google.golang.org/grpc/status"
-	"google.golang.org/protobuf/proto"
 
 	sharedcfg "github.com/ladrost/princesspink/libs/config"
 	commonv1 "github.com/ladrost/princesspink/libs/proto/gen/go/princesspink/common/v1"
@@ -116,9 +115,9 @@ func TestGRPCAuthAndUserHandlersEndToEnd(t *testing.T) {
 		Password:                   "StrongWirePass!2026",
 		DisplayName:                "Tampered Attempt",
 		RegistrationRole:           useradminv1.RegistrationRole(99),
-		PrivacyPolicyVersion:       proto.String("2026.12-v1"),
-		PrivacyPolicyContentSha384: proto.String(policyDigest),
-		AgeThresholdAttested:       proto.Bool(true),
+		PrivacyPolicyVersion:       new("2026.12-v1"),
+		PrivacyPolicyContentSha384: new(policyDigest),
+		AgeThresholdAttested:       new(true),
 	})
 	if st, ok := status.FromError(err); !ok || st.Code() != codes.PermissionDenied {
 		t.Fatalf("tampered RegistrationRole gRPC status = %v, want PermissionDenied", err)
@@ -133,9 +132,9 @@ func TestGRPCAuthAndUserHandlersEndToEnd(t *testing.T) {
 		Password:                   "StrongWirePass!2026",
 		DisplayName:                "Wire Chronicler",
 		RegistrationRole:           useradminv1.RegistrationRole_REGISTRATION_ROLE_PLAYER,
-		PrivacyPolicyVersion:       proto.String("2026.12-v1"),
-		PrivacyPolicyContentSha384: proto.String(policyDigest),
-		AgeThresholdAttested:       proto.Bool(true),
+		PrivacyPolicyVersion:       new("2026.12-v1"),
+		PrivacyPolicyContentSha384: new(policyDigest),
+		AgeThresholdAttested:       new(true),
 	})
 	if err != nil {
 		t.Fatalf("gRPC Register(PLAYER) error: %v", err)

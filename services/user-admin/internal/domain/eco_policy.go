@@ -12,25 +12,25 @@ import (
 )
 
 const (
-	// MinEcoIdleCooldown is the shortest permitted per-tier idle cooldown override
+	// Shortest permitted per-tier idle cooldown override
 	// before scaling an unused on-demand tier to zero (ADR-0018).
-	MinEcoIdleCooldown = time.Minute
+	minEcoIdleCooldown = time.Minute
 
-	// MaxEcoIdleCooldown is the longest permitted per-tier idle cooldown override.
-	MaxEcoIdleCooldown = 24 * time.Hour
+	// Longest permitted per-tier idle cooldown override.
+	maxEcoIdleCooldown = 24 * time.Hour
 
-	// MinEcoLogoutCooldown is the shortest permitted post-logout hysteresis window.
-	MinEcoLogoutCooldown = 30 * time.Second
+	// Shortest permitted post-logout hysteresis window.
+	minEcoLogoutCooldown = 30 * time.Second
 
-	// MaxEcoLogoutCooldown is the longest permitted post-logout hysteresis window.
-	MaxEcoLogoutCooldown = time.Hour
+	// Longest permitted post-logout hysteresis window.
+	maxEcoLogoutCooldown = time.Hour
 
-	// MinEcoPinDuration is the shortest permitted manual wake-pin TTL (ADR-0018).
-	MinEcoPinDuration = 15 * time.Minute
+	// Shortest permitted manual wake-pin TTL (ADR-0018).
+	minEcoPinDuration = 15 * time.Minute
 
-	// MaxEcoPinDuration is the longest permitted manual wake-pin auto-expiry TTL
+	// Longest permitted manual wake-pin auto-expiry TTL
 	// so pinned tiers always return to Eco Modus automatically (ADR-0018).
-	MaxEcoPinDuration = 24 * time.Hour
+	maxEcoPinDuration = 24 * time.Hour
 )
 
 // EcoModeProfile enumerates the operational Eco Modus scaling profiles persisted
@@ -242,12 +242,12 @@ func ValidateEcoPinExpiry(pinUntil, now time.Time) error {
 		return fmt.Errorf("%w: pin_awake_until is required", ErrInvalidArgument)
 	}
 	dur := pinUntil.UTC().Sub(now.UTC())
-	if dur < MinEcoPinDuration || dur > MaxEcoPinDuration {
+	if dur < minEcoPinDuration || dur > maxEcoPinDuration {
 		return fmt.Errorf(
 			"%w: pin_awake_until must be between %s and %s from now (got %s)",
 			ErrInvalidArgument,
-			MinEcoPinDuration,
-			MaxEcoPinDuration,
+			minEcoPinDuration,
+			maxEcoPinDuration,
 			dur.Round(time.Second),
 		)
 	}
@@ -274,13 +274,13 @@ func ValidateEcoTierOverrides(overrides []EcoTierOverride, now time.Time) ([]Eco
 
 		ov := raw.Clone()
 		if ov.IdleCooldown != nil {
-			if *ov.IdleCooldown < MinEcoIdleCooldown || *ov.IdleCooldown > MaxEcoIdleCooldown {
-				return nil, fmt.Errorf("%w: idle_cooldown for %s must be in [%s, %s] (got %s)", ErrInvalidArgument, ov.Tier, MinEcoIdleCooldown, MaxEcoIdleCooldown, *ov.IdleCooldown)
+			if *ov.IdleCooldown < minEcoIdleCooldown || *ov.IdleCooldown > maxEcoIdleCooldown {
+				return nil, fmt.Errorf("%w: idle_cooldown for %s must be in [%s, %s] (got %s)", ErrInvalidArgument, ov.Tier, minEcoIdleCooldown, maxEcoIdleCooldown, *ov.IdleCooldown)
 			}
 		}
 		if ov.LogoutCooldown != nil {
-			if *ov.LogoutCooldown < MinEcoLogoutCooldown || *ov.LogoutCooldown > MaxEcoLogoutCooldown {
-				return nil, fmt.Errorf("%w: logout_cooldown for %s must be in [%s, %s] (got %s)", ErrInvalidArgument, ov.Tier, MinEcoLogoutCooldown, MaxEcoLogoutCooldown, *ov.LogoutCooldown)
+			if *ov.LogoutCooldown < minEcoLogoutCooldown || *ov.LogoutCooldown > maxEcoLogoutCooldown {
+				return nil, fmt.Errorf("%w: logout_cooldown for %s must be in [%s, %s] (got %s)", ErrInvalidArgument, ov.Tier, minEcoLogoutCooldown, maxEcoLogoutCooldown, *ov.LogoutCooldown)
 			}
 		}
 		if ov.PinAwakeUntil != nil {

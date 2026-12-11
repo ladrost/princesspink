@@ -13,38 +13,38 @@ import (
 	"github.com/ladrost/princesspink/services/user-admin/internal/service"
 )
 
-// EcoPolicyHandler adapts [*service.EcoPolicyService] to the generated
+// ecoPolicyHandler adapts [*service.EcoPolicyService] to the generated
 // [useradminv1.EcoPolicyServiceServer] gRPC interface (ADR-0005, ADR-0018).
-type EcoPolicyHandler struct {
+type ecoPolicyHandler struct {
 	useradminv1.UnimplementedEcoPolicyServiceServer
 	svc *service.EcoPolicyService
 }
 
-var _ useradminv1.EcoPolicyServiceServer = (*EcoPolicyHandler)(nil)
+var _ useradminv1.EcoPolicyServiceServer = (*ecoPolicyHandler)(nil)
 
-// NewEcoPolicyHandler constructs an [EcoPolicyHandler] delegating to svc.
-func NewEcoPolicyHandler(svc *service.EcoPolicyService) (*EcoPolicyHandler, error) {
+// NewEcoPolicyHandler constructs a [useradminv1.EcoPolicyServiceServer] delegating to svc.
+func NewEcoPolicyHandler(svc *service.EcoPolicyService) (useradminv1.EcoPolicyServiceServer, error) {
 	if svc == nil {
 		return nil, fmt.Errorf("%w: EcoPolicyService must not be nil", domain.ErrInvalidArgument)
 	}
-	return &EcoPolicyHandler{svc: svc}, nil
+	return &ecoPolicyHandler{svc: svc}, nil
 }
 
 // GetEcoModePolicy implements [useradminv1.EcoPolicyServiceServer].
-func (h *EcoPolicyHandler) GetEcoModePolicy(ctx context.Context, req *useradminv1.GetEcoModePolicyRequest) (*useradminv1.GetEcoModePolicyResponse, error) {
+func (h *ecoPolicyHandler) GetEcoModePolicy(ctx context.Context, req *useradminv1.GetEcoModePolicyRequest) (*useradminv1.GetEcoModePolicyResponse, error) {
 	if req == nil {
 		return nil, ToGRPCError(fmt.Errorf("%w: request must not be nil", domain.ErrInvalidArgument))
 	}
 
 	var actorPtr *service.Actor
 	if pbActor := req.GetActor(); pbActor != nil {
-		parsed, err := ActorFromProto(ctx, pbActor)
+		parsed, err := actorFromProto(ctx, pbActor)
 		if err != nil {
 			return nil, ToGRPCError(err)
 		}
 		actorPtr = &parsed
 	}
-	corrID, err := OptionalCorrelationIDFromProto(ctx, nil)
+	corrID, err := optionalCorrelationIDFromProto(ctx, nil)
 	if err != nil {
 		return nil, ToGRPCError(err)
 	}
@@ -57,18 +57,18 @@ func (h *EcoPolicyHandler) GetEcoModePolicy(ctx context.Context, req *useradminv
 		return nil, ToGRPCError(err)
 	}
 	return &useradminv1.GetEcoModePolicyResponse{
-		Policy:         EcoModePolicyToProto(out.Policy),
+		Policy:         ecoModePolicyToProto(out.Policy),
 		ServiceVersion: out.ServiceVersion,
 	}, nil
 }
 
 // UpdateEcoModePolicy implements [useradminv1.EcoPolicyServiceServer].
-func (h *EcoPolicyHandler) UpdateEcoModePolicy(ctx context.Context, req *useradminv1.UpdateEcoModePolicyRequest) (*useradminv1.UpdateEcoModePolicyResponse, error) {
+func (h *ecoPolicyHandler) UpdateEcoModePolicy(ctx context.Context, req *useradminv1.UpdateEcoModePolicyRequest) (*useradminv1.UpdateEcoModePolicyResponse, error) {
 	actor, err := requireActorFromRequest(ctx, req)
 	if err != nil {
 		return nil, err
 	}
-	profile, err := EcoModeProfileFromProto(req.GetProfile())
+	profile, err := ecoModeProfileFromProto(req.GetProfile())
 	if err != nil {
 		return nil, ToGRPCError(err)
 	}
@@ -76,7 +76,7 @@ func (h *EcoPolicyHandler) UpdateEcoModePolicy(ctx context.Context, req *useradm
 	rawOverrides := req.GetTierOverrides()
 	overrides := make([]domain.EcoTierOverride, 0, len(rawOverrides))
 	for _, pbOv := range rawOverrides {
-		ov, convErr := EcoTierOverrideFromProto(pbOv)
+		ov, convErr := ecoTierOverrideFromProto(pbOv)
 		if convErr != nil {
 			return nil, ToGRPCError(convErr)
 		}
@@ -93,18 +93,18 @@ func (h *EcoPolicyHandler) UpdateEcoModePolicy(ctx context.Context, req *useradm
 		return nil, ToGRPCError(err)
 	}
 	return &useradminv1.UpdateEcoModePolicyResponse{
-		Policy:         EcoModePolicyToProto(out.Policy),
+		Policy:         ecoModePolicyToProto(out.Policy),
 		ServiceVersion: out.ServiceVersion,
 	}, nil
 }
 
 // PinTierAwake implements [useradminv1.EcoPolicyServiceServer].
-func (h *EcoPolicyHandler) PinTierAwake(ctx context.Context, req *useradminv1.PinTierAwakeRequest) (*useradminv1.PinTierAwakeResponse, error) {
+func (h *ecoPolicyHandler) PinTierAwake(ctx context.Context, req *useradminv1.PinTierAwakeRequest) (*useradminv1.PinTierAwakeResponse, error) {
 	actor, err := requireActorFromRequest(ctx, req)
 	if err != nil {
 		return nil, err
 	}
-	tier, err := EcoTierFromProto(req.GetTier())
+	tier, err := ecoTierFromProto(req.GetTier())
 	if err != nil {
 		return nil, ToGRPCError(err)
 	}
@@ -126,18 +126,18 @@ func (h *EcoPolicyHandler) PinTierAwake(ctx context.Context, req *useradminv1.Pi
 		return nil, ToGRPCError(err)
 	}
 	return &useradminv1.PinTierAwakeResponse{
-		Policy:         EcoModePolicyToProto(out.Policy),
+		Policy:         ecoModePolicyToProto(out.Policy),
 		ServiceVersion: out.ServiceVersion,
 	}, nil
 }
 
 // UnpinTier implements [useradminv1.EcoPolicyServiceServer].
-func (h *EcoPolicyHandler) UnpinTier(ctx context.Context, req *useradminv1.UnpinTierRequest) (*useradminv1.UnpinTierResponse, error) {
+func (h *ecoPolicyHandler) UnpinTier(ctx context.Context, req *useradminv1.UnpinTierRequest) (*useradminv1.UnpinTierResponse, error) {
 	actor, err := requireActorFromRequest(ctx, req)
 	if err != nil {
 		return nil, err
 	}
-	tier, err := EcoTierFromProto(req.GetTier())
+	tier, err := ecoTierFromProto(req.GetTier())
 	if err != nil {
 		return nil, ToGRPCError(err)
 	}
@@ -151,13 +151,13 @@ func (h *EcoPolicyHandler) UnpinTier(ctx context.Context, req *useradminv1.Unpin
 		return nil, ToGRPCError(err)
 	}
 	return &useradminv1.UnpinTierResponse{
-		Policy:         EcoModePolicyToProto(out.Policy),
+		Policy:         ecoModePolicyToProto(out.Policy),
 		ServiceVersion: out.ServiceVersion,
 	}, nil
 }
 
 // GetActiveRolePresence implements [useradminv1.EcoPolicyServiceServer].
-func (h *EcoPolicyHandler) GetActiveRolePresence(ctx context.Context, req *useradminv1.GetActiveRolePresenceRequest) (*useradminv1.GetActiveRolePresenceResponse, error) {
+func (h *ecoPolicyHandler) GetActiveRolePresence(ctx context.Context, req *useradminv1.GetActiveRolePresenceRequest) (*useradminv1.GetActiveRolePresenceResponse, error) {
 	corrID, err := requireCorrelationFromRequest(ctx, req)
 	if err != nil {
 		return nil, err
@@ -172,7 +172,7 @@ func (h *EcoPolicyHandler) GetActiveRolePresence(ctx context.Context, req *usera
 
 	pbCounts := make([]*useradminv1.RolePresenceCount, 0, len(out.RoleCounts))
 	for _, rc := range out.RoleCounts {
-		pbCounts = append(pbCounts, RolePresenceCountToProto(rc))
+		pbCounts = append(pbCounts, rolePresenceCountToProto(rc))
 	}
 	return &useradminv1.GetActiveRolePresenceResponse{
 		RoleCounts:       pbCounts,

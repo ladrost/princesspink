@@ -208,8 +208,7 @@ func validateSchemaIdent(s string) error {
 	if s == "" {
 		return fmt.Errorf("schema must not be empty: %w", ErrInvalidAAD)
 	}
-	if strings.HasPrefix(s, "sqlite.") {
-		kind := strings.TrimPrefix(s, "sqlite.")
+	if kind, ok := strings.CutPrefix(s, "sqlite."); ok {
 		return validateSimpleIdent("artifact_kind", kind)
 	}
 	return validateSimpleIdent("schema", s)

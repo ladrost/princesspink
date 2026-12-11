@@ -57,8 +57,8 @@ type MemoryStore struct {
 	resetSentCount  int
 }
 
-// NewMemoryStore allocates an empty [MemoryStore].
-func NewMemoryStore() *MemoryStore {
+// newMemoryStore allocates an empty [MemoryStore].
+func newMemoryStore() *MemoryStore {
 	return &MemoryStore{
 		users:        make(map[uuid.UserID]repository.StoredUser),
 		erasureKeys:  make(map[uuid.UserID]uacrypto.UserErasureKeyRecord),
@@ -888,7 +888,7 @@ func NewHarness(t *testing.T, kid string, mutateCfg func(*svccfg.Config)) *Harne
 	}
 	baseNow := time.Date(2026, 12, 11, 10, 0, 0, 0, time.UTC)
 	h := &Harness{
-		Store: NewMemoryStore(),
+		Store: newMemoryStore(),
 		now:   baseNow,
 	}
 	nowFn := h.Now
@@ -1071,7 +1071,7 @@ func NewHarness(t *testing.T, kid string, mutateCfg func(*svccfg.Config)) *Harne
 		t.Fatalf("NewUserService: %v", err)
 	}
 
-	charVerifier := NewFakeCharacterVerifier()
+	charVerifier := newFakeCharacterVerifier()
 	groupSvc, err := service.NewGroupService(service.GroupServiceDeps{
 		Config:            cfg,
 		ServiceVersion:    "0.1.0-test",

@@ -4,6 +4,8 @@ package uuid_test
 
 import (
 	"bytes"
+	"database/sql"
+	"encoding"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -653,18 +655,23 @@ func TestNullUUIDRoundTrips(t *testing.T) {
 		t.Fatalf("NullUUID.UnmarshalText(nil uuid) err = %v, want ErrNilUUID", err)
 	}
 
-	// Nil pointer destination guards on NullUUID.
-	var nilNullPtr *uuid.NullUUID
-	if err = nilNullPtr.Scan(sampleV7Lower); !errors.Is(err, uuid.ErrInvalidUUID) {
+	// Nil pointer destination guards on NullUUID exercised via standard interfaces.
+	var (
+		nilScanner   sql.Scanner              = (*uuid.NullUUID)(nil)
+		nilPGScanner pgtype.UUIDScanner       = (*uuid.NullUUID)(nil)
+		nilTextUnm   encoding.TextUnmarshaler = (*uuid.NullUUID)(nil)
+		nilJSONUnm   json.Unmarshaler         = (*uuid.NullUUID)(nil)
+	)
+	if err = nilScanner.Scan(sampleV7Lower); !errors.Is(err, uuid.ErrInvalidUUID) {
 		t.Fatalf("nil NullUUID.Scan err = %v, want ErrInvalidUUID", err)
 	}
-	if err = nilNullPtr.ScanUUID(orig.PgUUID()); !errors.Is(err, uuid.ErrInvalidUUID) {
+	if err = nilPGScanner.ScanUUID(orig.PgUUID()); !errors.Is(err, uuid.ErrInvalidUUID) {
 		t.Fatalf("nil NullUUID.ScanUUID err = %v, want ErrInvalidUUID", err)
 	}
-	if err = nilNullPtr.UnmarshalText([]byte(sampleV7Lower)); !errors.Is(err, uuid.ErrInvalidUUID) {
+	if err = nilTextUnm.UnmarshalText([]byte(sampleV7Lower)); !errors.Is(err, uuid.ErrInvalidUUID) {
 		t.Fatalf("nil NullUUID.UnmarshalText err = %v, want ErrInvalidUUID", err)
 	}
-	if err = nilNullPtr.UnmarshalJSON([]byte(`"` + sampleV7Lower + `"`)); !errors.Is(err, uuid.ErrInvalidUUID) {
+	if err = nilJSONUnm.UnmarshalJSON([]byte(`"` + sampleV7Lower + `"`)); !errors.Is(err, uuid.ErrInvalidUUID) {
 		t.Fatalf("nil NullUUID.UnmarshalJSON err = %v, want ErrInvalidUUID", err)
 	}
 
