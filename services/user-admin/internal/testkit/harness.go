@@ -42,6 +42,9 @@ type MemoryStore struct {
 	audits       []domain.AuditEntry
 	outbox       []domain.OutboxEvent
 	gauges       map[domain.Role]int64
+	groups       map[uuid.GroupID]domain.Group
+	memberships  map[uuid.UUID]domain.GroupMembership
+	invitations  map[uuid.UUID]storedGroupInvitation
 
 	lastVerifyToken string
 	lastResetToken  string
@@ -61,6 +64,9 @@ func NewMemoryStore() *MemoryStore {
 		mfaCreds:     make(map[uuid.UUID]repository.StoredMFACredential),
 		recovery:     make(map[uuid.UserID][]uacrypto.RecoveryCodeRecord),
 		gauges:       make(map[domain.Role]int64),
+		groups:       make(map[uuid.GroupID]domain.Group),
+		memberships:  make(map[uuid.UUID]domain.GroupMembership),
+		invitations:  make(map[uuid.UUID]storedGroupInvitation),
 	}
 }
 
@@ -767,6 +773,13 @@ func (m *MemoryStore) OutboxSubjects() []string {
 	return out
 }
 
+// Audits returns a snapshot of recorded zero-PII audit entries.
+func (m *MemoryStore) Audits() []domain.AuditEntry {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return append([]domain.AuditEntry(nil), m.audits...)
+}
+
 // HasAuditAction reports whether an audit entry with action was recorded.
 func (m *MemoryStore) HasAuditAction(action string) bool {
 	m.mu.Lock()
@@ -825,6 +838,12 @@ type Harness struct {
 
 	// UserService is the wired user profile and MFA use-case service.
 	UserService *service.UserService
+
+	// GroupService is the wired campaign Group lifecycle and membership service.
+	GroupService *service.GroupService
+
+	// CharacterVerifier is the configurable test double backing GroupService.
+	CharacterVerifier *FakeCharacterVerifier
 
 	// JWTManager verifies minted ML-DSA-65 access tokens in tests.
 	JWTManager *uacrypto.JWTManager
@@ -888,6 +907,7 @@ func NewHarness(t *testing.T, kid string, mutateCfg func(*svccfg.Config)) *Harne
 			MFAStepUpMaxAge:                 5 * time.Minute,
 			SessionPresenceGrace:            2 * time.Minute,
 			GmPromotionTTL:                  168 * time.Hour,
+			GroupInvitationTTL:              168 * time.Hour,
 			EmailVerificationTTL:            24 * time.Hour,
 			PasswordResetTTL:                time.Hour,
 			MFAChallengeTTL:                 5 * time.Minute,
@@ -1032,9 +1052,28 @@ func NewHarness(t *testing.T, kid string, mutateCfg func(*svccfg.Config)) *Harne
 		t.Fatalf("NewUserService: %v", err)
 	}
 
+	charVerifier := NewFakeCharacterVerifier()
+	groupSvc, err := service.NewGroupService(service.GroupServiceDeps{
+		Config:            cfg,
+		ServiceVersion:    "0.1.0-test",
+		Transactor:        h.Store,
+		Users:             h.Store,
+		Sessions:          h.Store,
+		Groups:            h.Store,
+		Audit:             h.Store,
+		Outbox:            h.Store,
+		CharacterVerifier: charVerifier,
+		Now:               nowFn,
+	})
+	if err != nil {
+		t.Fatalf("NewGroupService: %v", err)
+	}
+
 	h.Foundation = foundation
 	h.AuthService = authSvc
 	h.UserService = userSvc
+	h.GroupService = groupSvc
+	h.CharacterVerifier = charVerifier
 	h.JWTManager = jwtMgr
 	h.TOTPEngine = totpEngine
 	h.passwordHasher = pwHasher

@@ -225,6 +225,10 @@ func runServe(ctx context.Context, buildInfo sharedcfg.BuildInfo) error {
 	if err != nil {
 		return fmt.Errorf("create mfa repository: %w", err)
 	}
+	groupRepo, err := repository.NewGroupRepository(pool, keyRing)
+	if err != nil {
+		return fmt.Errorf("init group repository: %w", err)
+	}
 
 	blindIndexer, err := uacrypto.NewBlindIndexerFromConfig(cfg.Encryption, 1)
 	if err != nil {
@@ -342,6 +346,28 @@ func runServe(ctx context.Context, buildInfo sharedcfg.BuildInfo) error {
 		return fmt.Errorf("create user gRPC handler: %w", err)
 	}
 
+	charVerifier := service.NewPhase1CharacterOwnershipVerifierStub(logger)
+	groupSvc, err := service.NewGroupService(service.GroupServiceDeps{
+		Config:            cfg,
+		ServiceVersion:    buildInfo.Version,
+		ReadDB:            pool,
+		Transactor:        foundation.Transactor(),
+		Users:             userRepo,
+		Sessions:          sessionRepo,
+		Groups:            groupRepo,
+		Audit:             auditRecorder,
+		Outbox:            outboxStore,
+		CharacterVerifier: charVerifier,
+		Logger:            logger,
+	})
+	if err != nil {
+		return fmt.Errorf("initialize group service: %w", err)
+	}
+	groupHandler, err := transport.NewGroupHandler(groupSvc)
+	if err != nil {
+		return fmt.Errorf("create group gRPC handler: %w", err)
+	}
+
 	if presenceErr := authSvc.RefreshRolePresenceGauges(ctx); presenceErr != nil {
 		logger.WarnContext(ctx, "initial role presence gauge sync failed", slog.String("error", presenceErr.Error()))
 	}
@@ -379,6 +405,7 @@ func runServe(ctx context.Context, buildInfo sharedcfg.BuildInfo) error {
 		rt,
 		transport.WithAuthService(authHandler),
 		transport.WithUserService(userHandler),
+		transport.WithGroupService(groupHandler),
 	)
 	if err != nil {
 		return fmt.Errorf("create grpc server: %w", err)

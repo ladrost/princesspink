@@ -25,25 +25,8 @@ import (
 	"github.com/ladrost/princesspink/services/user-admin/internal/transport"
 )
 
-func TestGRPCAuthAndUserHandlersEndToEnd(t *testing.T) {
-	t.Parallel()
-
-	// Structural invariant (ADR-0010): UserService MUST NOT expose any generic UpdateUserRole RPC.
-	for _, m := range useradminv1.UserService_ServiceDesc.Methods {
-		if strings.Contains(strings.ToLower(m.MethodName), "role") {
-			t.Fatalf("unexpected generic role-mutation RPC found on UserService: %s", m.MethodName)
-		}
-	}
-
-	h := testkit.NewHarness(t, "transport-kid-1", nil)
-	authH, err := transport.NewAuthHandler(h.AuthService)
-	if err != nil {
-		t.Fatalf("NewAuthHandler: %v", err)
-	}
-	userH, err := transport.NewUserHandler(h.UserService)
-	if err != nil {
-		t.Fatalf("NewUserHandler: %v", err)
-	}
+func startLoopbackTestGRPCConn(t *testing.T, h *testkit.Harness, opts ...transport.GRPCServerOption) *grpc.ClientConn {
+	t.Helper()
 
 	srv, err := transport.NewGRPCServer(
 		h.Config,
@@ -51,8 +34,7 @@ func TestGRPCAuthAndUserHandlersEndToEnd(t *testing.T) {
 		h.Foundation,
 		nil,
 		nil,
-		transport.WithAuthService(authH),
-		transport.WithUserService(userH),
+		opts...,
 	)
 	if err != nil {
 		t.Fatalf("NewGRPCServer: %v", err)
@@ -86,6 +68,30 @@ func TestGRPCAuthAndUserHandlersEndToEnd(t *testing.T) {
 			t.Errorf("conn.Close: %v", closeErr)
 		}
 	})
+	return conn
+}
+
+func TestGRPCAuthAndUserHandlersEndToEnd(t *testing.T) {
+	t.Parallel()
+
+	// Structural invariant (ADR-0010): UserService MUST NOT expose any generic UpdateUserRole RPC.
+	for _, m := range useradminv1.UserService_ServiceDesc.Methods {
+		if strings.Contains(strings.ToLower(m.MethodName), "role") {
+			t.Fatalf("unexpected generic role-mutation RPC found on UserService: %s", m.MethodName)
+		}
+	}
+
+	h := testkit.NewHarness(t, "transport-kid-1", nil)
+	authH, err := transport.NewAuthHandler(h.AuthService)
+	if err != nil {
+		t.Fatalf("NewAuthHandler: %v", err)
+	}
+	userH, err := transport.NewUserHandler(h.UserService)
+	if err != nil {
+		t.Fatalf("NewUserHandler: %v", err)
+	}
+
+	conn := startLoopbackTestGRPCConn(t, h, transport.WithAuthService(authH), transport.WithUserService(userH))
 
 	authClient := useradminv1.NewAuthServiceClient(conn)
 	userClient := useradminv1.NewUserServiceClient(conn)

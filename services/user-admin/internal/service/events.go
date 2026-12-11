@@ -43,6 +43,30 @@ const (
 
 	// SubjectUserSessionRevoked is the security revocation subject consumed by edge gateways and WebSocket servers (ADR-0010, ADR-0022).
 	SubjectUserSessionRevoked = "user.session.revoked"
+
+	// SubjectGroupCreated is emitted when a GAME_MASTER creates a campaign Group in LOBBY.
+	SubjectGroupCreated = "group.created"
+
+	// SubjectGroupStarted is emitted when a GAME_MASTER starts a Group (consumed by sim-clock).
+	SubjectGroupStarted = "group.started"
+
+	// SubjectGroupArchived is emitted when a Group transitions permanently into ARCHIVED.
+	SubjectGroupArchived = "group.archived"
+
+	// SubjectGroupConfigUpdated is emitted when a managing GAME_MASTER updates Group config.
+	SubjectGroupConfigUpdated = "group.config.updated"
+
+	// SubjectGroupMemberJoined is emitted when a PLAYER accepts a Group invitation.
+	SubjectGroupMemberJoined = "group.member.joined"
+
+	// SubjectGroupMemberRemoved is emitted when a member leaves or is removed from a Group.
+	SubjectGroupMemberRemoved = "group.member.removed"
+
+	// SubjectGroupCharacterSelected is emitted when a Player selects or receives a Group PC seat.
+	SubjectGroupCharacterSelected = "group.character.selected"
+
+	// SubjectGroupNPCActivated is emitted when a managing GM activates an unowned NPC in a Group.
+	SubjectGroupNPCActivated = "group.npc.activated"
 )
 
 // enqueueDomainEvent wraps a strictly non-PII Protobuf payload inside
@@ -55,6 +79,38 @@ func enqueueDomainEvent(
 	tx repository.DBTX,
 	subject string,
 	serviceVersion string,
+	correlationID uuid.CorrelationID,
+	occurredAt time.Time,
+	payload proto.Message,
+) error {
+	return enqueueScopedDomainEvent(ctx, outbox, tx, subject, serviceVersion, nil, correlationID, occurredAt, payload)
+}
+
+// enqueueGroupDomainEvent wraps a Group-scoped strictly non-PII Protobuf
+// payload inside [commonv1.EventEnvelope] with GroupId populated and enqueues
+// the encrypted event into user_admin.outbox_events inside tx.
+func enqueueGroupDomainEvent(
+	ctx context.Context,
+	outbox OutboxEnqueuer,
+	tx repository.DBTX,
+	subject string,
+	serviceVersion string,
+	groupID uuid.GroupID,
+	correlationID uuid.CorrelationID,
+	occurredAt time.Time,
+	payload proto.Message,
+) error {
+	gid := groupID
+	return enqueueScopedDomainEvent(ctx, outbox, tx, subject, serviceVersion, &gid, correlationID, occurredAt, payload)
+}
+
+func enqueueScopedDomainEvent(
+	ctx context.Context,
+	outbox OutboxEnqueuer,
+	tx repository.DBTX,
+	subject string,
+	serviceVersion string,
+	groupID *uuid.GroupID,
 	correlationID uuid.CorrelationID,
 	occurredAt time.Time,
 	payload proto.Message,
@@ -105,6 +161,9 @@ func enqueueDomainEvent(
 		Traceparent:     traceparent,
 		Tracestate:      tracestate,
 		Payload:         packed,
+	}
+	if groupID != nil && !groupID.IsNil() {
+		envelope.GroupId = &commonv1.Uuid{Value: groupID.String()}
 	}
 	wireBytes, err := proto.Marshal(envelope)
 	if err != nil {
