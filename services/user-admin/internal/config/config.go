@@ -243,6 +243,9 @@ type AuthPolicyConfig struct {
 	// GmPromotionTTL bounds how long a peer GM promotion request stays PENDING.
 	GmPromotionTTL time.Duration `env:"GM_PROMOTION_REQUEST_TTL" default:"168h"`
 
+	// GroupInvitationTTL bounds how long a GM-issued Group invitation token stays PENDING.
+	GroupInvitationTTL time.Duration `env:"GROUP_INVITATION_TTL" default:"168h"`
+
 	// EmailVerificationTTL controls how long a single-use email verification token stays valid.
 	EmailVerificationTTL time.Duration `env:"AUTH_EMAIL_VERIFICATION_TTL" default:"24h"`
 
@@ -288,6 +291,9 @@ func (c AuthPolicyConfig) Validate() error {
 	}
 	if c.GmPromotionTTL <= 0 {
 		errs = append(errs, fmt.Errorf("%w: GM_PROMOTION_REQUEST_TTL must be > 0 (got %s)", sharedcfg.ErrInvalidValue, c.GmPromotionTTL))
+	}
+	if c.GroupInvitationTTL < time.Hour || c.GroupInvitationTTL > 30*24*time.Hour {
+		errs = append(errs, fmt.Errorf("%w: GROUP_INVITATION_TTL must be in [1h, 720h] (got %s)", sharedcfg.ErrInvalidValue, c.GroupInvitationTTL))
 	}
 	if c.EmailVerificationTTL < 5*time.Minute || c.EmailVerificationTTL > 7*24*time.Hour {
 		errs = append(errs, fmt.Errorf("%w: AUTH_EMAIL_VERIFICATION_TTL must be in [5m, 168h] (got %s)", sharedcfg.ErrInvalidValue, c.EmailVerificationTTL))

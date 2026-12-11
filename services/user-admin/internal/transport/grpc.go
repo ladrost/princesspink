@@ -20,8 +20,9 @@ import (
 type GRPCServerOption func(*grpcServerOptions)
 
 type grpcServerOptions struct {
-	authService useradminv1.AuthServiceServer
-	userService useradminv1.UserServiceServer
+	authService  useradminv1.AuthServiceServer
+	userService  useradminv1.UserServiceServer
+	groupService useradminv1.GroupServiceServer
 }
 
 // WithAuthService registers a [useradminv1.AuthServiceServer] handler and marks
@@ -37,6 +38,14 @@ func WithAuthService(h useradminv1.AuthServiceServer) GRPCServerOption {
 func WithUserService(h useradminv1.UserServiceServer) GRPCServerOption {
 	return func(o *grpcServerOptions) {
 		o.userService = h
+	}
+}
+
+// WithGroupService registers a [useradminv1.GroupServiceServer] handler and marks
+// princesspink.useradmin.v1.GroupService SERVING on grpc.health.v1.Health.
+func WithGroupService(h useradminv1.GroupServiceServer) GRPCServerOption {
+	return func(o *grpcServerOptions) {
+		o.groupService = h
 	}
 }
 
@@ -98,6 +107,8 @@ func NewGRPCServer(
 	if handlerOpts.userService != nil {
 		srv.RegisterService(&useradminv1.UserService_ServiceDesc, handlerOpts.userService)
 	}
-
+	if handlerOpts.groupService != nil {
+		srv.RegisterService(&useradminv1.GroupService_ServiceDesc, handlerOpts.groupService)
+	}
 	return srv, nil
 }

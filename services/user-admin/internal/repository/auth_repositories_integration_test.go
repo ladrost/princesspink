@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	sharedcfg "github.com/ladrost/princesspink/libs/config"
 	sharedcrypto "github.com/ladrost/princesspink/libs/crypto"
 	"github.com/ladrost/princesspink/libs/uuid"
@@ -22,23 +24,36 @@ import (
 	"github.com/ladrost/princesspink/services/user-admin/internal/service"
 )
 
-func TestAuthAndUserRepositoriesPostgres19Integration(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
-	defer cancel()
+type pg19IntegrationEnv struct {
+	appPool        *pgxpool.Pool
+	keyRing        *sharedcrypto.KeyRing
+	auditStore     *repository.AuditRecorder
+	outboxStore    *repository.OutboxStore
+	userRepo       *repository.UserRepository
+	erasureKeyRepo *repository.UserErasureKeyRepository
+	sessionRepo    *repository.SessionRepository
+	bidx           *uacrypto.BlindIndexer
+	erasureKeyMgr  *uacrypto.UserErasureKeyManager
+	pwHasher       *uacrypto.PasswordHasher
+	argonCfg       svccfg.Argon2Config
+}
+
+func startPG19IntegrationEnv(ctx context.Context, t *testing.T) *pg19IntegrationEnv {
+	t.Helper()
 
 	superSecret := randomHexToken(t, 16)
 	migratorSecret := randomHexToken(t, 16)
 	appSecret := randomHexToken(t, 16)
 
 	pgHost, pgPort, stopPG := startPostgres19(ctx, t, superSecret)
-	defer stopPG()
+	t.Cleanup(stopPG)
 
 	superPool := connectPoolForRole(ctx, t, pgHost, pgPort, "postgres", superSecret)
-	defer superPool.Close()
+	t.Cleanup(superPool.Close)
 	provisionLeastPrivilegeRoles(ctx, t, superPool, migratorSecret, appSecret)
 
 	migratorPool := connectPoolForRole(ctx, t, pgHost, pgPort, "user_admin_migrator", migratorSecret)
-	defer migratorPool.Close()
+	t.Cleanup(migratorPool.Close)
 
 	encCfg := sharedcfg.EncryptionConfig{
 		KEK:           sharedcfg.NewSecret(integrationHexKEK),
@@ -46,7 +61,6 @@ func TestAuthAndUserRepositoriesPostgres19Integration(t *testing.T) {
 		AEADAlgorithm: sharedcfg.AEADAlgorithmAES256GCM,
 		TLSRequirePQ:  true,
 	}
-
 	if _, err := repository.Migrate(ctx, migratorPool, encCfg, nil); err != nil {
 		t.Fatalf("Migrate: %v", err)
 	}
@@ -56,13 +70,13 @@ func TestAuthAndUserRepositoriesPostgres19Integration(t *testing.T) {
 	}
 
 	appPool := connectPoolForRole(ctx, t, pgHost, pgPort, "user_admin_app", appSecret)
-	defer appPool.Close()
+	t.Cleanup(appPool.Close)
 
 	keyRing, err := repository.LoadKeyRing(ctx, appPool, kek)
 	if err != nil {
 		t.Fatalf("LoadKeyRing: %v", err)
 	}
-	defer keyRing.Zeroize()
+	t.Cleanup(keyRing.Zeroize)
 
 	auditStore, err := repository.NewAuditRecorder(keyRing, "0.1.0-pg19-test")
 	if err != nil {
@@ -80,34 +94,20 @@ func TestAuthAndUserRepositoriesPostgres19Integration(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewUserErasureKeyRepository: %v", err)
 	}
-	consentRepo, err := repository.NewConsentRepository(appPool)
-	if err != nil {
-		t.Fatalf("NewConsentRepository: %v", err)
-	}
-	tokenRepo, err := repository.NewAuthTokenRepository(appPool)
-	if err != nil {
-		t.Fatalf("NewAuthTokenRepository: %v", err)
-	}
 	sessionRepo, err := repository.NewSessionRepository(appPool)
 	if err != nil {
 		t.Fatalf("NewSessionRepository: %v", err)
 	}
-	mfaRepo, err := repository.NewMFARepository(appPool)
-	if err != nil {
-		t.Fatalf("NewMFARepository: %v", err)
-	}
-
 	bidx, err := uacrypto.NewBlindIndexerFromConfig(encCfg, 1)
 	if err != nil {
 		t.Fatalf("NewBlindIndexerFromConfig: %v", err)
 	}
-	defer bidx.Zeroize()
+	t.Cleanup(bidx.Zeroize)
 
 	erasureKeyMgr, err := uacrypto.NewUserErasureKeyManager(kek, sharedcrypto.AlgAES256GCM, erasureKeyRepo)
 	if err != nil {
 		t.Fatalf("NewUserErasureKeyManager: %v", err)
 	}
-
 	argonCfg := svccfg.Argon2Config{
 		MemoryKiB:     65536,
 		Time:          3,
@@ -119,6 +119,51 @@ func TestAuthAndUserRepositoriesPostgres19Integration(t *testing.T) {
 	pwHasher, err := uacrypto.NewPasswordHasher(argonCfg, keyRing)
 	if err != nil {
 		t.Fatalf("NewPasswordHasher: %v", err)
+	}
+
+	return &pg19IntegrationEnv{
+		appPool:        appPool,
+		keyRing:        keyRing,
+		auditStore:     auditStore,
+		outboxStore:    outboxStore,
+		userRepo:       userRepo,
+		erasureKeyRepo: erasureKeyRepo,
+		sessionRepo:    sessionRepo,
+		bidx:           bidx,
+		erasureKeyMgr:  erasureKeyMgr,
+		pwHasher:       pwHasher,
+		argonCfg:       argonCfg,
+	}
+}
+
+func TestAuthAndUserRepositoriesPostgres19Integration(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+
+	env := startPG19IntegrationEnv(ctx, t)
+	appPool := env.appPool
+	keyRing := env.keyRing
+	auditStore := env.auditStore
+	outboxStore := env.outboxStore
+	userRepo := env.userRepo
+	erasureKeyRepo := env.erasureKeyRepo
+	sessionRepo := env.sessionRepo
+	bidx := env.bidx
+	erasureKeyMgr := env.erasureKeyMgr
+	argonCfg := env.argonCfg
+	pwHasher := env.pwHasher
+
+	consentRepo, err := repository.NewConsentRepository(appPool)
+	if err != nil {
+		t.Fatalf("NewConsentRepository: %v", err)
+	}
+	tokenRepo, err := repository.NewAuthTokenRepository(appPool)
+	if err != nil {
+		t.Fatalf("NewAuthTokenRepository: %v", err)
+	}
+	mfaRepo, err := repository.NewMFARepository(appPool)
+	if err != nil {
+		t.Fatalf("NewMFARepository: %v", err)
 	}
 	signer, err := sharedcrypto.GenerateMLDSASigner(sharedcrypto.SigAlgMLDSA65, "pg19-test-kid")
 	if err != nil {

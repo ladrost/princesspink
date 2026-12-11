@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 
+	"google.golang.org/protobuf/types/known/structpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	commonv1 "github.com/ladrost/princesspink/libs/proto/gen/go/princesspink/common/v1"
@@ -234,4 +235,156 @@ func parseOptionalActorAndCorrelation[T interface {
 		return nil, uuid.CorrelationID{}, ToGRPCError(err)
 	}
 	return &actor, corrID, nil
+}
+
+// GroupStatusToProto converts a [domain.GroupStatus] to its Protobuf enum.
+func GroupStatusToProto(s domain.GroupStatus) useradminv1.GroupStatus {
+	switch s {
+	case domain.GroupStatusLobby:
+		return useradminv1.GroupStatus_GROUP_STATUS_LOBBY
+	case domain.GroupStatusActive:
+		return useradminv1.GroupStatus_GROUP_STATUS_ACTIVE
+	case domain.GroupStatusPausedNoGM:
+		return useradminv1.GroupStatus_GROUP_STATUS_PAUSED_NO_GM
+	case domain.GroupStatusArchived:
+		return useradminv1.GroupStatus_GROUP_STATUS_ARCHIVED
+	default:
+		return useradminv1.GroupStatus_GROUP_STATUS_UNSPECIFIED
+	}
+}
+
+// GroupStatusFromProto converts a Protobuf [useradminv1.GroupStatus] to a
+// [domain.GroupStatus].
+func GroupStatusFromProto(s useradminv1.GroupStatus) (domain.GroupStatus, error) {
+	switch s {
+	case useradminv1.GroupStatus_GROUP_STATUS_LOBBY:
+		return domain.GroupStatusLobby, nil
+	case useradminv1.GroupStatus_GROUP_STATUS_ACTIVE:
+		return domain.GroupStatusActive, nil
+	case useradminv1.GroupStatus_GROUP_STATUS_PAUSED_NO_GM:
+		return domain.GroupStatusPausedNoGM, nil
+	case useradminv1.GroupStatus_GROUP_STATUS_ARCHIVED:
+		return domain.GroupStatusArchived, nil
+	case useradminv1.GroupStatus_GROUP_STATUS_UNSPECIFIED:
+		return "", fmt.Errorf("%w: group status must be specified", domain.ErrInvalidArgument)
+	default:
+		return "", fmt.Errorf("%w: unrecognized group status %v", domain.ErrInvalidArgument, s)
+	}
+}
+
+// GroupMemberRoleToProto converts a [domain.GroupMemberRole] to its Protobuf enum.
+func GroupMemberRoleToProto(r domain.GroupMemberRole) useradminv1.GroupMemberRole {
+	switch r {
+	case domain.GroupMemberRolePlayer:
+		return useradminv1.GroupMemberRole_GROUP_MEMBER_ROLE_PLAYER
+	case domain.GroupMemberRoleGameMaster:
+		return useradminv1.GroupMemberRole_GROUP_MEMBER_ROLE_GAME_MASTER
+	default:
+		return useradminv1.GroupMemberRole_GROUP_MEMBER_ROLE_UNSPECIFIED
+	}
+}
+
+// InvitationStatusToProto converts a [domain.InvitationStatus] to its Protobuf enum.
+func InvitationStatusToProto(s domain.InvitationStatus) useradminv1.InvitationStatus {
+	switch s {
+	case domain.InvitationStatusPending:
+		return useradminv1.InvitationStatus_INVITATION_STATUS_PENDING
+	case domain.InvitationStatusAccepted:
+		return useradminv1.InvitationStatus_INVITATION_STATUS_ACCEPTED
+	case domain.InvitationStatusDeclined:
+		return useradminv1.InvitationStatus_INVITATION_STATUS_DECLINED
+	case domain.InvitationStatusExpired:
+		return useradminv1.InvitationStatus_INVITATION_STATUS_EXPIRED
+	case domain.InvitationStatusRevoked:
+		return useradminv1.InvitationStatus_INVITATION_STATUS_REVOKED
+	default:
+		return useradminv1.InvitationStatus_INVITATION_STATUS_UNSPECIFIED
+	}
+}
+
+// SimDateToProto converts an optional [domain.SimDate] to [commonv1.SimDate].
+func SimDateToProto(d *domain.SimDate) *commonv1.SimDate {
+	if d == nil {
+		return nil
+	}
+	return &commonv1.SimDate{
+		Year:  int32(d.Year),  //nolint:gosec // Domain SimDate.Validate guarantees Year in [1, 9999].
+		Month: int32(d.Month), //nolint:gosec // Domain SimDate.Validate guarantees Month in [1, 12].
+		Day:   int32(d.Day),   //nolint:gosec // Domain SimDate.Validate guarantees Day in [1, 31].
+	}
+}
+
+// SimDateFromProto converts and validates a [commonv1.SimDate] into [domain.SimDate].
+func SimDateFromProto(pb *commonv1.SimDate) (*domain.SimDate, error) {
+	if pb == nil {
+		return nil, nil
+	}
+	d := domain.SimDate{
+		Year:  int(pb.GetYear()),
+		Month: int(pb.GetMonth()),
+		Day:   int(pb.GetDay()),
+	}
+	if err := d.Validate(); err != nil {
+		return nil, err
+	}
+	return &d, nil
+}
+
+// GroupToProto converts a [domain.Group] into its Protobuf representation.
+func GroupToProto(g domain.Group) (*useradminv1.Group, error) {
+	cfgMap, err := g.SimulationConfig.ToMap()
+	if err != nil {
+		return nil, err
+	}
+	cfgStruct, err := structpb.NewStruct(cfgMap)
+	if err != nil {
+		return nil, fmt.Errorf("encode simulation_config struct: %w", err)
+	}
+	return &useradminv1.Group{
+		GroupId:          &commonv1.Uuid{Value: g.ID.String()},
+		Name:             g.Name,
+		GameMasterId:     &commonv1.Uuid{Value: g.GameMasterID.String()},
+		Status:           GroupStatusToProto(g.Status),
+		SimStartDate:     SimDateToProto(g.SimStartDate),
+		SimulationConfig: cfgStruct,
+		CreatedAt:        timestamppb.New(g.CreatedAt.UTC()),
+		UpdatedAt:        timestamppb.New(g.UpdatedAt.UTC()),
+	}, nil
+}
+
+// GroupMemberToProto converts a [domain.GroupMembership] into its Protobuf representation.
+func GroupMemberToProto(m domain.GroupMembership) *useradminv1.GroupMember {
+	out := &useradminv1.GroupMember{
+		MembershipId: &commonv1.Uuid{Value: m.ID.String()},
+		GroupId:      &commonv1.Uuid{Value: m.GroupID.String()},
+		UserId:       &commonv1.Uuid{Value: m.UserID.String()},
+		MemberRole:   GroupMemberRoleToProto(m.MemberRole),
+		JoinedAt:     timestamppb.New(m.JoinedAt.UTC()),
+	}
+	if m.SelectedCharacterID != nil {
+		out.SelectedCharacterId = &commonv1.Uuid{Value: m.SelectedCharacterID.String()}
+	}
+	if m.SelectionLockedAt != nil {
+		out.SelectionLockedAt = timestamppb.New(m.SelectionLockedAt.UTC())
+	}
+	if m.RemovedAt != nil {
+		out.RemovedAt = timestamppb.New(m.RemovedAt.UTC())
+	}
+	return out
+}
+
+// GroupInvitationToProto converts a [domain.GroupInvitation] into its Protobuf representation.
+func GroupInvitationToProto(inv domain.GroupInvitation) *useradminv1.GroupInvitation {
+	out := &useradminv1.GroupInvitation{
+		InvitationId:    &commonv1.Uuid{Value: inv.ID.String()},
+		GroupId:         &commonv1.Uuid{Value: inv.GroupID.String()},
+		InvitedByUserId: &commonv1.Uuid{Value: inv.InvitedByUserID.String()},
+		Status:          InvitationStatusToProto(inv.Status),
+		ExpiresAt:       timestamppb.New(inv.ExpiresAt.UTC()),
+		CreatedAt:       timestamppb.New(inv.CreatedAt.UTC()),
+	}
+	if inv.InviteeUserID != nil {
+		out.InviteeUserId = &commonv1.Uuid{Value: inv.InviteeUserID.String()}
+	}
+	return out
 }

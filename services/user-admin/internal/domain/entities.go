@@ -326,8 +326,11 @@ type Group struct {
 	// Status is the Group lifecycle state (LOBBY, ACTIVE, PAUSED_NO_GM, ARCHIVED).
 	Status GroupStatus
 
-	// SimStartDate is the mandatory simulated start date (00:00 h) once ACTIVE.
-	SimStartDate *time.Time
+	// SimStartDate is the mandatory simulated start date (dd/MM/YYYY, 00:00 h) once ACTIVE.
+	SimStartDate *SimDate
+
+	// SimulationConfig carries the validated versioned JSONB campaign rules.
+	SimulationConfig SimulationConfig
 
 	// CreatedAt is the UTC creation timestamp.
 	CreatedAt time.Time
