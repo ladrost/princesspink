@@ -26,6 +26,9 @@ const (
 	// EventSchemaVersionV1 identifies the v1 Protobuf event contract schema.
 	EventSchemaVersionV1 = "v1"
 
+	// SubjectSystemBootstrapCompleted is emitted once when initial SYSTEM_ADMIN bootstrap seals user_admin.system_state (ADR-0017).
+	SubjectSystemBootstrapCompleted = "system.bootstrap.completed"
+
 	// SubjectUserRegistered is the USERS_GOVERNANCE subject emitted on public SignUp.
 	SubjectUserRegistered = "user.registered"
 
@@ -44,11 +47,50 @@ const (
 	// SubjectUserSessionRevoked is the security revocation subject consumed by edge gateways and WebSocket servers (ADR-0010, ADR-0022).
 	SubjectUserSessionRevoked = "user.session.revoked"
 
+	// SubjectUserRoleUpdated is emitted whenever a user transitions between PLAYER and GAME_MASTER (ADR-0010).
+	SubjectUserRoleUpdated = "user.role.updated"
+
+	// SubjectUserGmPromotionRequested is emitted when an active PLAYER submits a peer GM promotion request (ADR-0010).
+	SubjectUserGmPromotionRequested = "user.gm_promotion.requested"
+
+	// SubjectUserGmPromotionApproved is emitted when the addressed GAME_MASTER approves a peer GM promotion request (ADR-0010).
+	SubjectUserGmPromotionApproved = "user.gm_promotion.approved"
+
+	// SubjectUserGmPromotionRejected is emitted when the addressed GAME_MASTER rejects a peer GM promotion request (ADR-0010).
+	SubjectUserGmPromotionRejected = "user.gm_promotion.rejected"
+
+	// SubjectUserGmPromotionCanceled is emitted when a pending peer GM promotion request is canceled (ADR-0010).
+	SubjectUserGmPromotionCanceled = "user.gm_promotion.cancelled"
+
+	// SubjectUserGmPromotionExpired is emitted when a pending peer GM promotion request passes its review deadline (ADR-0010).
+	SubjectUserGmPromotionExpired = "user.gm_promotion.expired"
+
+	// SubjectUserGmInitialNominated is emitted when SYSTEM_ADMIN nominates the first GAME_MASTER at active_gm_count == 0 (ADR-0010, ADR-0017).
+	SubjectUserGmInitialNominated = "user.gm.initial_nominated"
+
+	// SubjectUserGmRoleRevoked is emitted when SYSTEM_ADMIN removes the GAME_MASTER role from a user (ADR-0010, ADR-0019).
+	SubjectUserGmRoleRevoked = "user.gm_role.revoked"
+
+	// SubjectUserBanned is emitted when SYSTEM_ADMIN bans a PLAYER, GAME_MASTER, or SCIENTIST account (ADR-0010).
+	SubjectUserBanned = "user.banned"
+
+	// SubjectUserUnbanned is emitted when SYSTEM_ADMIN lifts an active user ban (ADR-0010).
+	SubjectUserUnbanned = "user.unbanned"
+
+	// SubjectEcoConfigUpdated is emitted whenever SYSTEM_ADMIN updates Eco Modus profile, cooldowns, or tier pins (ADR-0018).
+	SubjectEcoConfigUpdated = "eco.config.updated"
+
 	// SubjectGroupCreated is emitted when a GAME_MASTER creates a campaign Group in LOBBY.
 	SubjectGroupCreated = "group.created"
 
 	// SubjectGroupStarted is emitted when a GAME_MASTER starts a Group (consumed by sim-clock).
 	SubjectGroupStarted = "group.started"
+
+	// SubjectGroupPausedNoGM is emitted when an ACTIVE Group pauses into PAUSED_NO_GM after its managing GM is revoked or banned (ADR-0010).
+	SubjectGroupPausedNoGM = "group.paused_no_gm"
+
+	// SubjectGroupGMReassigned is emitted when SYSTEM_ADMIN reassigns a PAUSED_NO_GM Group to another active GAME_MASTER (ADR-0010).
+	SubjectGroupGMReassigned = "group.gm_reassigned"
 
 	// SubjectGroupArchived is emitted when a Group transitions permanently into ARCHIVED.
 	SubjectGroupArchived = "group.archived"

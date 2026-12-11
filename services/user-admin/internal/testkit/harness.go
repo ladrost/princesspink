@@ -29,7 +29,8 @@ import (
 // presence, and notification interfaces. Every audit record passes through
 // [repository.SanitizeAuditMap] so tests fail immediately on any PII leak.
 type MemoryStore struct {
-	mu sync.Mutex
+	txMu sync.Mutex
+	mu   sync.Mutex
 
 	users        map[uuid.UserID]repository.StoredUser
 	erasureKeys  map[uuid.UserID]uacrypto.UserErasureKeyRecord
@@ -45,6 +46,10 @@ type MemoryStore struct {
 	groups       map[uuid.GroupID]domain.Group
 	memberships  map[uuid.UUID]domain.GroupMembership
 	invitations  map[uuid.UUID]storedGroupInvitation
+	systemState  *domain.SystemState
+	promotions   map[uuid.UUID]repository.StoredGmPromotionRequest
+	bans         map[uuid.UUID]domain.UserBan
+	ecoPolicy    *domain.EcoModePolicy
 
 	lastVerifyToken string
 	lastResetToken  string
@@ -67,11 +72,16 @@ func NewMemoryStore() *MemoryStore {
 		groups:       make(map[uuid.GroupID]domain.Group),
 		memberships:  make(map[uuid.UUID]domain.GroupMembership),
 		invitations:  make(map[uuid.UUID]storedGroupInvitation),
+		promotions:   make(map[uuid.UUID]repository.StoredGmPromotionRequest),
+		bans:         make(map[uuid.UUID]domain.UserBan),
 	}
 }
 
-// WithTx executes fn directly against the in-memory store.
+// WithTx executes fn serialized under a transaction mutex so concurrent
+// SERIALIZABLE bootstrap and FOR UPDATE nomination race tests execute atomically.
 func (m *MemoryStore) WithTx(ctx context.Context, _ pgx.TxIsoLevel, fn func(ctx context.Context, tx pgx.Tx) error) error {
+	m.txMu.Lock()
+	defer m.txMu.Unlock()
 	return fn(ctx, nil)
 }
 
@@ -842,6 +852,15 @@ type Harness struct {
 	// GroupService is the wired campaign Group lifecycle and membership service.
 	GroupService *service.GroupService
 
+	// RoleGovernanceService is the wired bootstrap, break-glass, and RBAC governance service.
+	RoleGovernanceService *service.RoleGovernanceService
+
+	// EcoPolicyService is the wired Eco Modus policy and presence reconciliation service.
+	EcoPolicyService *service.EcoPolicyService
+
+	// Challenges exposes the transient MFA/WebAuthn challenge store for prewarming tests.
+	Challenges *service.MemoryChallengeStore
+
 	// CharacterVerifier is the configurable test double backing GroupService.
 	CharacterVerifier *FakeCharacterVerifier
 
@@ -1069,10 +1088,55 @@ func NewHarness(t *testing.T, kid string, mutateCfg func(*svccfg.Config)) *Harne
 		t.Fatalf("NewGroupService: %v", err)
 	}
 
+	govSvc, err := service.NewRoleGovernanceService(service.RoleGovernanceServiceDeps{
+		Config:            cfg,
+		ServiceVersion:    "0.1.0-test",
+		Transactor:        h.Store,
+		Users:             h.Store,
+		ErasureKeys:       h.Store,
+		Governance:        h.Store,
+		EcoPolicies:       h.Store,
+		Groups:            h.Store,
+		Sessions:          h.Store,
+		MFA:               h.Store,
+		Tokens:            h.Store,
+		Audit:             h.Store,
+		Outbox:            h.Store,
+		Passwords:         pwHasher,
+		BlindIndex:        bidx,
+		ErasureKeyManager: erasureMgr,
+		CharacterVerifier: charVerifier,
+		Presence:          h.Store,
+		Now:               nowFn,
+	})
+	if err != nil {
+		t.Fatalf("NewRoleGovernanceService: %v", err)
+	}
+
+	ecoSvc, err := service.NewEcoPolicyService(service.EcoPolicyServiceDeps{
+		Config:         cfg,
+		ServiceVersion: "0.1.0-test",
+		Transactor:     h.Store,
+		Users:          h.Store,
+		Sessions:       h.Store,
+		Groups:         h.Store,
+		EcoPolicies:    h.Store,
+		Prewarming:     challenges,
+		Audit:          h.Store,
+		Outbox:         h.Store,
+		Now:            nowFn,
+	})
+	if err != nil {
+		t.Fatalf("NewEcoPolicyService: %v", err)
+	}
+
 	h.Foundation = foundation
 	h.AuthService = authSvc
 	h.UserService = userSvc
 	h.GroupService = groupSvc
+	h.RoleGovernanceService = govSvc
+	h.EcoPolicyService = ecoSvc
+	h.Challenges = challenges
 	h.CharacterVerifier = charVerifier
 	h.JWTManager = jwtMgr
 	h.TOTPEngine = totpEngine

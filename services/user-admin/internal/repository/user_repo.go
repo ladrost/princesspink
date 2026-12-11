@@ -207,7 +207,7 @@ func (r *UserRepository) CreateUser(ctx context.Context, db DBTX, user StoredUse
 		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
 			return fmt.Errorf("%w: account already exists", domain.ErrConflict)
 		}
-		return fmt.Errorf("insert user_admin.users: %w", err)
+		return fmt.Errorf("insert user_admin.users: %w", MapPGError(err))
 	}
 	return nil
 }
@@ -500,6 +500,172 @@ func (r *UserRepository) SetMFAEnabled(
 	return scanUserAuthTransition(db.QueryRow(ctx, updateSQL, userID.String(), enabled, now.UTC()))
 }
 
+// CountActiveUsersByRole returns the live count of ACTIVE accounts holding role
+// in user_admin.users (using idx_users_active_game_masters for active_gm_count == 0
+// enforcement in NominateInitialGameMaster; ADR-0010).
+func (r *UserRepository) CountActiveUsersByRole(ctx context.Context, db DBTX, role domain.Role) (int64, error) {
+	if db == nil {
+		db = r.pool
+	}
+	if !role.IsValid() {
+		return 0, fmt.Errorf("%w: invalid role %q", domain.ErrInvalidArgument, role)
+	}
+	const countSQL = `
+		SELECT COUNT(*)
+		FROM user_admin.users
+		WHERE role = $1
+		  AND status = 'ACTIVE'
+	`
+	var count int64
+	if err := db.QueryRow(ctx, countSQL, string(role)).Scan(&count); err != nil {
+		return 0, fmt.Errorf("count active users by role %s: %w", role, MapPGError(err))
+	}
+	return count, nil
+}
+
+// UpdateUserRole atomically transitions an ACTIVE user from expectedRole to
+// newRole using PostgreSQL 19 RETURNING OLD, NEW. Transitions into or out of
+// SYSTEM_ADMIN are blocked by both domain validation and PostgreSQL trigger
+// trg_users_seal_system_admin_role (ADR-0010).
+func (r *UserRepository) UpdateUserRole(
+	ctx context.Context,
+	db DBTX,
+	userID uuid.UserID,
+	expectedRole domain.Role,
+	newRole domain.Role,
+	now time.Time,
+) (UserAuthTransition, error) {
+	if db == nil {
+		db = r.pool
+	}
+	if userID.IsNil() || !expectedRole.IsValid() || !newRole.IsValid() {
+		return UserAuthTransition{}, fmt.Errorf("%w: invalid user role transition parameters", domain.ErrInvalidArgument)
+	}
+	if err := domain.ValidateRoleTransition(expectedRole, newRole); err != nil {
+		return UserAuthTransition{}, err
+	}
+
+	const updateSQL = `
+		UPDATE user_admin.users
+		SET role = $3,
+		    updated_at = $4
+		WHERE id = $1
+		  AND role = $2
+		  AND status = 'ACTIVE'
+		RETURNING
+			OLD.role, OLD.status, OLD.must_change_password, OLD.mfa_enabled,
+			OLD.email_verified_at, OLD.failed_login_attempts, OLD.locked_until,
+			NEW.role, NEW.status, NEW.must_change_password, NEW.mfa_enabled,
+			NEW.email_verified_at, NEW.failed_login_attempts, NEW.locked_until
+	`
+	return scanUserAuthTransition(db.QueryRow(ctx, updateSQL, userID.String(), string(expectedRole), string(newRole), now.UTC()))
+}
+
+// BanUserAccount atomically transitions a non-SYSTEM_ADMIN, non-DELETED,
+// non-BANNED account to BANNED (stripping GAME_MASTER -> PLAYER when stripGMRole
+// is true) and captures PostgreSQL 19 RETURNING OLD, NEW snapshots (ADR-0010).
+func (r *UserRepository) BanUserAccount(
+	ctx context.Context,
+	db DBTX,
+	userID uuid.UserID,
+	stripGMRole bool,
+	now time.Time,
+) (UserAuthTransition, error) {
+	if db == nil {
+		db = r.pool
+	}
+	if userID.IsNil() {
+		return UserAuthTransition{}, fmt.Errorf("%w: user_id must not be nil", domain.ErrInvalidArgument)
+	}
+
+	const updateSQL = `
+		UPDATE user_admin.users
+		SET status = 'BANNED',
+		    role = CASE WHEN $2::boolean AND role = 'GAME_MASTER' THEN 'PLAYER' ELSE role END,
+		    updated_at = $3
+		WHERE id = $1
+		  AND role <> 'SYSTEM_ADMIN'
+		  AND status NOT IN ('BANNED', 'DELETED')
+		RETURNING
+			OLD.role, OLD.status, OLD.must_change_password, OLD.mfa_enabled,
+			OLD.email_verified_at, OLD.failed_login_attempts, OLD.locked_until,
+			NEW.role, NEW.status, NEW.must_change_password, NEW.mfa_enabled,
+			NEW.email_verified_at, NEW.failed_login_attempts, NEW.locked_until
+	`
+	return scanUserAuthTransition(db.QueryRow(ctx, updateSQL, userID.String(), stripGMRole, now.UTC()))
+}
+
+// UnbanUserAccount atomically reinstates a BANNED account to ACTIVE (clearing
+// failed-login counters without automatically restoring any previously stripped
+// GAME_MASTER role) and captures PostgreSQL 19 RETURNING OLD, NEW snapshots
+// (ADR-0010).
+func (r *UserRepository) UnbanUserAccount(
+	ctx context.Context,
+	db DBTX,
+	userID uuid.UserID,
+	now time.Time,
+) (UserAuthTransition, error) {
+	if db == nil {
+		db = r.pool
+	}
+	if userID.IsNil() {
+		return UserAuthTransition{}, fmt.Errorf("%w: user_id must not be nil", domain.ErrInvalidArgument)
+	}
+
+	const updateSQL = `
+		UPDATE user_admin.users
+		SET status = 'ACTIVE',
+		    failed_login_attempts = 0,
+		    locked_until = NULL,
+		    updated_at = $2
+		WHERE id = $1
+		  AND status = 'BANNED'
+		RETURNING
+			OLD.role, OLD.status, OLD.must_change_password, OLD.mfa_enabled,
+			OLD.email_verified_at, OLD.failed_login_attempts, OLD.locked_until,
+			NEW.role, NEW.status, NEW.must_change_password, NEW.mfa_enabled,
+			NEW.email_verified_at, NEW.failed_login_attempts, NEW.locked_until
+	`
+	return scanUserAuthTransition(db.QueryRow(ctx, updateSQL, userID.String(), now.UTC()))
+}
+
+// ResetAdminMFAForBreakGlass atomically resets mfa_enabled = false, sets
+// must_change_password = true, and clears any temporary lockout on a
+// SYSTEM_ADMIN account during audited break-glass recovery (ADR-0017,
+// docs/SETUP.md §5.3).
+func (r *UserRepository) ResetAdminMFAForBreakGlass(
+	ctx context.Context,
+	db DBTX,
+	userID uuid.UserID,
+	now time.Time,
+) (UserAuthTransition, error) {
+	if db == nil {
+		db = r.pool
+	}
+	if userID.IsNil() {
+		return UserAuthTransition{}, fmt.Errorf("%w: user_id must not be nil", domain.ErrInvalidArgument)
+	}
+
+	const updateSQL = `
+		UPDATE user_admin.users
+		SET mfa_enabled = FALSE,
+		    must_change_password = TRUE,
+		    failed_login_attempts = 0,
+		    locked_until = NULL,
+		    status = CASE WHEN status = 'LOCKED' THEN 'ACTIVE' ELSE status END,
+		    updated_at = $2
+		WHERE id = $1
+		  AND role = 'SYSTEM_ADMIN'
+		  AND status NOT IN ('BANNED', 'DELETED')
+		RETURNING
+			OLD.role, OLD.status, OLD.must_change_password, OLD.mfa_enabled,
+			OLD.email_verified_at, OLD.failed_login_attempts, OLD.locked_until,
+			NEW.role, NEW.status, NEW.must_change_password, NEW.mfa_enabled,
+			NEW.email_verified_at, NEW.failed_login_attempts, NEW.locked_until
+	`
+	return scanUserAuthTransition(db.QueryRow(ctx, updateSQL, userID.String(), now.UTC()))
+}
+
 func scanStoredUser(row pgx.Row) (StoredUser, error) {
 	var (
 		rawID     string
@@ -570,7 +736,7 @@ func scanUserAuthTransition(row pgx.Row) (UserAuthTransition, error) {
 		return UserAuthTransition{}, domain.ErrNotFound
 	}
 	if err != nil {
-		return UserAuthTransition{}, fmt.Errorf("scan user_admin.users transition: %w", err)
+		return UserAuthTransition{}, fmt.Errorf("scan user_admin.users transition: %w", MapPGError(err))
 	}
 	tr.Old.Role = domain.Role(oldRole)
 	tr.Old.Status = domain.AccountStatus(oldStatus)

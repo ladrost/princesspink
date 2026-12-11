@@ -12,26 +12,37 @@
 //   - migrate: verifies PostgreSQL 19+ baseline requirements, applies embedded
 //     forward-only user_admin.* SQL migrations idempotently, and initializes
 //     user_admin.encryption_keys from USER_ADMIN_KEK_FILE.
+//   - bootstrap: executes the sealed one-time SERIALIZABLE initial SYSTEM_ADMIN
+//     setup transaction from BOOTSTRAP_ADMIN_EMAIL_FILE and
+//     BOOTSTRAP_ADMIN_PASSWORD_FILE (idempotent exit 0 once sealed; ADR-0017).
+//   - admin-recover-mfa: executes audited two-person private-cluster break-glass
+//     SYSTEM_ADMIN MFA reset (--admin-uuid, --reason; docs/SETUP.md §5.3).
 //   - version: prints embedded semantic build metadata.
 package main
 
 import (
 	"context"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"log/slog"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	sharedcfg "github.com/ladrost/princesspink/libs/config"
 	sharedcrypto "github.com/ladrost/princesspink/libs/crypto"
 	"github.com/ladrost/princesspink/libs/logging"
 	"github.com/ladrost/princesspink/libs/telemetry"
+	"github.com/ladrost/princesspink/libs/uuid"
 	svccfg "github.com/ladrost/princesspink/services/user-admin/internal/config"
 	uacrypto "github.com/ladrost/princesspink/services/user-admin/internal/crypto"
+	"github.com/ladrost/princesspink/services/user-admin/internal/domain"
 	"github.com/ladrost/princesspink/services/user-admin/internal/outbox"
 	"github.com/ladrost/princesspink/services/user-admin/internal/repository"
 	"github.com/ladrost/princesspink/services/user-admin/internal/service"
@@ -59,8 +70,10 @@ func main() {
 
 func run(ctx context.Context, args []string, stdout io.Writer) error {
 	subcmd := "serve"
+	var subArgs []string
 	if len(args) > 0 {
 		subcmd = args[0]
+		subArgs = args[1:]
 	}
 
 	buildInfo := sharedcfg.NewBuildInfo(Version, Commit, BuildDate)
@@ -72,11 +85,291 @@ func run(ctx context.Context, args []string, stdout io.Writer) error {
 		return err
 	case "migrate":
 		return runMigrate(ctx, buildInfo)
+	case "bootstrap":
+		return runBootstrap(ctx, subArgs, stdout, buildInfo)
+	case "admin-recover-mfa":
+		return runAdminRecoverMFA(ctx, subArgs, stdout, buildInfo)
 	case "serve":
 		return runServe(ctx, buildInfo)
 	default:
-		return fmt.Errorf("unknown subcommand %q (expected one of: serve, migrate, version)", subcmd)
+		return fmt.Errorf("unknown subcommand %q (expected one of: serve, migrate, bootstrap, admin-recover-mfa, version)", subcmd)
 	}
+}
+
+type cliStorage struct {
+	logger        *slog.Logger
+	pool          *pgxpool.Pool
+	kek           *sharedcrypto.KEKPrivateKey
+	keyRing       *sharedcrypto.KeyRing
+	auditRecorder *repository.AuditRecorder
+	outboxStore   *repository.OutboxStore
+	userRepo      *repository.UserRepository
+}
+
+func (s *cliStorage) Close() {
+	if s.keyRing != nil {
+		s.keyRing.Zeroize()
+	}
+	if s.pool != nil {
+		s.pool.Close()
+	}
+}
+
+func openCLIStorage(
+	ctx context.Context,
+	logCfg sharedcfg.LogConfig,
+	svcInfo sharedcfg.ServiceInfo,
+	pgCfg sharedcfg.PostgresConfig,
+	encCfg sharedcfg.EncryptionConfig,
+	buildInfo sharedcfg.BuildInfo,
+) (*cliStorage, error) {
+	logger, _, err := logging.New(logging.Config{
+		Log:     logCfg,
+		Service: svcInfo,
+		Build:   buildInfo,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("initialize logger: %w", err)
+	}
+
+	pool, err := repository.NewPool(ctx, pgCfg, svcInfo.Environment, encCfg)
+	if err != nil {
+		return nil, fmt.Errorf("connect postgresql 19+: %w", err)
+	}
+	cleanupPool := true
+	defer func() {
+		if cleanupPool {
+			pool.Close()
+		}
+	}()
+
+	if _, baselineErr := repository.VerifyPostgresBaseline(ctx, pool); baselineErr != nil {
+		return nil, fmt.Errorf("verify postgresql 19+ baseline: %w", baselineErr)
+	}
+
+	kek, err := repository.DeriveKEK(encCfg)
+	if err != nil {
+		return nil, fmt.Errorf("derive USER_ADMIN_KEK_FILE: %w", err)
+	}
+
+	keyRing, err := repository.LoadKeyRing(ctx, pool, kek)
+	if err != nil {
+		return nil, fmt.Errorf("load user_admin encryption keyring: %w", err)
+	}
+	cleanupRing := true
+	defer func() {
+		if cleanupRing {
+			keyRing.Zeroize()
+		}
+	}()
+
+	auditRecorder, err := repository.NewAuditRecorder(keyRing, buildInfo.Version)
+	if err != nil {
+		return nil, fmt.Errorf("create audit recorder: %w", err)
+	}
+	outboxStore, err := repository.NewOutboxStore(pool, keyRing)
+	if err != nil {
+		return nil, fmt.Errorf("create outbox store: %w", err)
+	}
+	userRepo, err := repository.NewUserRepository(pool)
+	if err != nil {
+		return nil, fmt.Errorf("create user repository: %w", err)
+	}
+
+	cleanupPool = false
+	cleanupRing = false
+	return &cliStorage{
+		logger:        logger,
+		pool:          pool,
+		kek:           kek,
+		keyRing:       keyRing,
+		auditRecorder: auditRecorder,
+		outboxStore:   outboxStore,
+		userRepo:      userRepo,
+	}, nil
+}
+
+func runBootstrap(ctx context.Context, args []string, stdout io.Writer, buildInfo sharedcfg.BuildInfo) error {
+	if len(args) > 0 {
+		return fmt.Errorf("bootstrap subcommand does not accept positional flags or arguments (configure via BOOTSTRAP_ADMIN_*_FILE)")
+	}
+
+	cfg, err := svccfg.LoadBootstrap(ctx)
+	if err != nil {
+		return fmt.Errorf("load bootstrap configuration: %w", err)
+	}
+
+	store, err := openCLIStorage(ctx, cfg.Log, cfg.Service, cfg.Postgres, cfg.Encryption, buildInfo)
+	if err != nil {
+		return err
+	}
+	defer store.Close()
+
+	erasureKeyRepo, err := repository.NewUserErasureKeyRepository(store.pool)
+	if err != nil {
+		return fmt.Errorf("create user erasure key repository: %w", err)
+	}
+	governanceRepo, err := repository.NewGovernanceRepository(store.pool, store.keyRing)
+	if err != nil {
+		return fmt.Errorf("create governance repository: %w", err)
+	}
+	ecoPolicyRepo, err := repository.NewEcoPolicyRepository(store.pool, store.keyRing)
+	if err != nil {
+		return fmt.Errorf("create eco policy repository: %w", err)
+	}
+
+	passwordHasher, err := uacrypto.NewPasswordHasher(cfg.Argon2, store.keyRing)
+	if err != nil {
+		return fmt.Errorf("create password hasher: %w", err)
+	}
+	blindIndexer, err := uacrypto.NewBlindIndexerFromConfig(cfg.Encryption, 1)
+	if err != nil {
+		return fmt.Errorf("create blind indexer: %w", err)
+	}
+	defer blindIndexer.Zeroize()
+
+	aeadAlg := sharedcrypto.AlgAES256GCM
+	if cfg.Encryption.AEADAlgorithm == sharedcfg.AEADAlgorithmXChaCha20Poly1305 {
+		aeadAlg = sharedcrypto.AlgXChaCha20Poly1305
+	}
+	erasureKeyMgr, err := uacrypto.NewUserErasureKeyManager(store.kek, aeadAlg, erasureKeyRepo)
+	if err != nil {
+		return fmt.Errorf("create user erasure key manager: %w", err)
+	}
+
+	defaultEcoProfile := domain.EcoModeProfileBalanced
+	if parsedProfile, pErr := domain.ParseEcoModeProfile(string(cfg.EcoMode.Profile)); pErr == nil {
+		defaultEcoProfile = parsedProfile
+	}
+
+	bootstrapSvc, err := service.NewBootstrapService(service.BootstrapServiceDeps{
+		Environment:       cfg.Service.Environment,
+		DefaultEcoProfile: defaultEcoProfile,
+		ServiceVersion:    buildInfo.Version,
+		ReadDB:            store.pool,
+		Transactor:        repository.NewPoolTransactor(store.pool),
+		Users:             store.userRepo,
+		ErasureKeys:       erasureKeyRepo,
+		Governance:        governanceRepo,
+		EcoPolicies:       ecoPolicyRepo,
+		Audit:             store.auditRecorder,
+		Outbox:            store.outboxStore,
+		Passwords:         passwordHasher,
+		BlindIndex:        blindIndexer,
+		ErasureKeyManager: erasureKeyMgr,
+		Logger:            store.logger,
+	})
+	if err != nil {
+		return fmt.Errorf("initialize bootstrap service: %w", err)
+	}
+
+	out, err := bootstrapSvc.BootstrapSystemAdmin(ctx, service.BootstrapSystemAdminInput{
+		Email:                 cfg.Bootstrap.Email.Expose(),
+		Password:              cfg.Bootstrap.Password.Expose(),
+		DisplayName:           cfg.Bootstrap.DisplayName,
+		ForcePasswordRotation: cfg.Bootstrap.ForcePasswordRotationEnabled(),
+		Environment:           string(cfg.Service.Environment),
+		IdempotentCLI:         true,
+	})
+	if err != nil {
+		return fmt.Errorf("bootstrap initial SYSTEM_ADMIN: %w", err)
+	}
+
+	_, err = fmt.Fprintf(stdout, "user-admin bootstrap completed admin_user_id=%s already_sealed=%t\n",
+		out.AdminUserID.String(), out.AlreadySealed)
+	return err
+}
+
+type adminRecoverMFAFlags struct {
+	AdminUserID uuid.UserID
+	Reason      string
+}
+
+func parseAdminRecoverMFAArgs(args []string) (adminRecoverMFAFlags, error) {
+	fs := flag.NewFlagSet("admin-recover-mfa", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+
+	var (
+		rawAdminUUID string
+		reason       string
+	)
+	fs.StringVar(&rawAdminUUID, "admin-uuid", "", "UUIDv7 of the SYSTEM_ADMIN account requiring break-glass MFA recovery")
+	fs.StringVar(&reason, "reason", "", "Mandatory two-person incident ticket or approval reference")
+
+	if err := fs.Parse(args); err != nil {
+		return adminRecoverMFAFlags{}, fmt.Errorf("parse admin-recover-mfa flags: %w", err)
+	}
+	if fs.NArg() > 0 {
+		return adminRecoverMFAFlags{}, fmt.Errorf("admin-recover-mfa does not accept unexpected positional arguments: %v", fs.Args())
+	}
+
+	adminID, err := uuid.ParseUserID(strings.TrimSpace(rawAdminUUID))
+	if err != nil {
+		return adminRecoverMFAFlags{}, fmt.Errorf("--admin-uuid must be a valid non-nil UUIDv7: %w", err)
+	}
+	cleanReason, err := domain.ValidateRequiredSafeText("reason", reason, domain.MinGovernanceRationaleLength, domain.MaxGovernanceRationaleLength)
+	if err != nil {
+		return adminRecoverMFAFlags{}, fmt.Errorf("--reason is required: %w", err)
+	}
+	return adminRecoverMFAFlags{
+		AdminUserID: adminID,
+		Reason:      cleanReason,
+	}, nil
+}
+
+func runAdminRecoverMFA(ctx context.Context, args []string, stdout io.Writer, buildInfo sharedcfg.BuildInfo) error {
+	parsed, err := parseAdminRecoverMFAArgs(args)
+	if err != nil {
+		return err
+	}
+
+	cfg, err := svccfg.LoadAdminRecoverMFA(ctx)
+	if err != nil {
+		return fmt.Errorf("load admin-recover-mfa configuration: %w", err)
+	}
+
+	store, err := openCLIStorage(ctx, cfg.Log, cfg.Service, cfg.Postgres, cfg.Encryption, buildInfo)
+	if err != nil {
+		return err
+	}
+	defer store.Close()
+
+	sessionRepo, err := repository.NewSessionRepository(store.pool)
+	if err != nil {
+		return fmt.Errorf("create session repository: %w", err)
+	}
+	mfaRepo, err := repository.NewMFARepository(store.pool)
+	if err != nil {
+		return fmt.Errorf("create MFA repository: %w", err)
+	}
+
+	recoverySvc, err := service.NewBreakGlassRecoveryService(service.BreakGlassRecoveryDeps{
+		ServiceVersion: buildInfo.Version,
+		PresenceTTL:    cfg.SessionPresenceTTL,
+		ReadDB:         store.pool,
+		Transactor:     repository.NewPoolTransactor(store.pool),
+		Users:          store.userRepo,
+		Sessions:       sessionRepo,
+		MFA:            mfaRepo,
+		Audit:          store.auditRecorder,
+		Outbox:         store.outboxStore,
+		Logger:         store.logger,
+	})
+	if err != nil {
+		return fmt.Errorf("initialize break-glass MFA recovery service: %w", err)
+	}
+
+	out, err := recoverySvc.RecoverAdminMFA(ctx, service.RecoverAdminMFAInput{
+		AdminUserID: parsed.AdminUserID,
+		Reason:      parsed.Reason,
+	})
+	if err != nil {
+		return fmt.Errorf("recover SYSTEM_ADMIN MFA: %w", err)
+	}
+
+	_, err = fmt.Fprintf(stdout, "user-admin admin-recover-mfa completed admin_user_id=%s revoked_sessions=%d\n",
+		out.AdminUserID.String(), out.RevokedSessionCount)
+	return err
 }
 
 func runMigrate(ctx context.Context, buildInfo sharedcfg.BuildInfo) error {
@@ -368,6 +661,67 @@ func runServe(ctx context.Context, buildInfo sharedcfg.BuildInfo) error {
 		return fmt.Errorf("create group gRPC handler: %w", err)
 	}
 
+	governanceRepo, err := repository.NewGovernanceRepository(pool, keyRing)
+	if err != nil {
+		return fmt.Errorf("create governance repository: %w", err)
+	}
+	ecoPolicyRepo, err := repository.NewEcoPolicyRepository(pool, keyRing)
+	if err != nil {
+		return fmt.Errorf("create eco policy repository: %w", err)
+	}
+
+	roleGovernanceSvc, err := service.NewRoleGovernanceService(service.RoleGovernanceServiceDeps{
+		Config:            cfg,
+		ServiceVersion:    buildInfo.Version,
+		ReadDB:            pool,
+		Transactor:        foundation.Transactor(),
+		Users:             userRepo,
+		ErasureKeys:       erasureKeyRepo,
+		Governance:        governanceRepo,
+		EcoPolicies:       ecoPolicyRepo,
+		Groups:            groupRepo,
+		Sessions:          sessionRepo,
+		MFA:               mfaRepo,
+		Tokens:            tokenRepo,
+		Audit:             auditRecorder,
+		Outbox:            outboxStore,
+		Passwords:         passwordHasher,
+		BlindIndex:        blindIndexer,
+		ErasureKeyManager: erasureKeyMgr,
+		CharacterVerifier: charVerifier,
+		Presence:          presenceRecorder,
+		Logger:            logger,
+	})
+	if err != nil {
+		return fmt.Errorf("initialize role governance service: %w", err)
+	}
+	governanceHandler, err := transport.NewGovernanceHandler(roleGovernanceSvc)
+	if err != nil {
+		return fmt.Errorf("create role governance gRPC handler: %w", err)
+	}
+
+	ecoPolicySvc, err := service.NewEcoPolicyService(service.EcoPolicyServiceDeps{
+		Config:         cfg,
+		ServiceVersion: buildInfo.Version,
+		ReadDB:         pool,
+		Transactor:     foundation.Transactor(),
+		Users:          userRepo,
+		Sessions:       sessionRepo,
+		Groups:         groupRepo,
+		EcoPolicies:    ecoPolicyRepo,
+		Prewarming:     challengeStore,
+		Audit:          auditRecorder,
+		Outbox:         outboxStore,
+		Logger:         logger,
+	})
+	if err != nil {
+		return fmt.Errorf("initialize eco policy service: %w", err)
+	}
+	ecoPolicyHandler, err := transport.NewEcoPolicyHandler(ecoPolicySvc)
+	if err != nil {
+		return fmt.Errorf("create eco policy gRPC handler: %w", err)
+	}
+
 	if presenceErr := authSvc.RefreshRolePresenceGauges(ctx); presenceErr != nil {
 		logger.WarnContext(ctx, "initial role presence gauge sync failed", slog.String("error", presenceErr.Error()))
 	}
@@ -406,6 +760,8 @@ func runServe(ctx context.Context, buildInfo sharedcfg.BuildInfo) error {
 		transport.WithAuthService(authHandler),
 		transport.WithUserService(userHandler),
 		transport.WithGroupService(groupHandler),
+		transport.WithRoleGovernanceService(governanceHandler),
+		transport.WithEcoPolicyService(ecoPolicyHandler),
 	)
 	if err != nil {
 		return fmt.Errorf("create grpc server: %w", err)

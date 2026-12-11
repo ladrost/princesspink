@@ -59,6 +59,7 @@ var auditAllowedExactKeys = map[string]struct{}{
 	"source":                {},
 	"status":                {},
 	"target_type":           {},
+	"tier":                  {},
 	"token_family_id":       {},
 	"wrap_alg":              {},
 }
@@ -305,6 +306,10 @@ func sanitizeAuditValue(key string, val any, depth int) (any, error) {
 	case domain.GdprRecipientAckStatus:
 		return validateAuditString(key, v.String())
 	case domain.MFAMethod:
+		return validateAuditString(key, v.String())
+	case domain.EcoModeProfile:
+		return validateAuditString(key, v.String())
+	case domain.EcoTier:
 		return validateAuditString(key, v.String())
 	case string:
 		return validateAuditString(key, v)

@@ -35,6 +35,9 @@ type PendingMFAChallenge struct {
 	// UserID identifies the user completing MFA.
 	UserID uuid.UserID
 
+	// Role records the user's RBAC role for non-PII Eco Modus prewarming reconciliation (ADR-0018).
+	Role domain.Role
+
 	// TargetScope records the session scope to issue upon MFA completion
 	// (FULL, BOOTSTRAP_ONBOARDING_ONLY, or PRIVACY_ONLY).
 	TargetScope domain.SessionScope
@@ -232,6 +235,28 @@ func (s *MemoryChallengeStore) ConsumeWebAuthnChallenge(_ context.Context, key s
 		return nil, domain.ErrNotFound
 	}
 	return append([]byte(nil), entry.Challenge...), nil
+}
+
+// CountPrewarmingByRole returns strictly non-PII counts of unexpired FULL-scope
+// post-password pre-MFA challenges grouped by bounded RBAC role for
+// EcoPolicyService.GetActiveRolePresence reconciliation (ADR-0018).
+func (s *MemoryChallengeStore) CountPrewarmingByRole(_ context.Context, now time.Time) (map[domain.Role]int64, error) {
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	counts := make(map[domain.Role]int64)
+	for _, entry := range s.mfa {
+		if !entry.ExpiresAt.After(now) {
+			continue
+		}
+		if shouldPrewarmEcoRole(entry.Role, entry.TargetScope) {
+			counts[entry.Role]++
+		}
+	}
+	return counts, nil
 }
 
 func (s *MemoryChallengeStore) pruneLocked(now time.Time) {

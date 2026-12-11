@@ -20,9 +20,11 @@ import (
 type GRPCServerOption func(*grpcServerOptions)
 
 type grpcServerOptions struct {
-	authService  useradminv1.AuthServiceServer
-	userService  useradminv1.UserServiceServer
-	groupService useradminv1.GroupServiceServer
+	authService           useradminv1.AuthServiceServer
+	userService           useradminv1.UserServiceServer
+	groupService          useradminv1.GroupServiceServer
+	roleGovernanceService useradminv1.RoleGovernanceServiceServer
+	ecoPolicyService      useradminv1.EcoPolicyServiceServer
 }
 
 // WithAuthService registers a [useradminv1.AuthServiceServer] handler and marks
@@ -46,6 +48,24 @@ func WithUserService(h useradminv1.UserServiceServer) GRPCServerOption {
 func WithGroupService(h useradminv1.GroupServiceServer) GRPCServerOption {
 	return func(o *grpcServerOptions) {
 		o.groupService = h
+	}
+}
+
+// WithRoleGovernanceService registers a [useradminv1.RoleGovernanceServiceServer]
+// handler and marks princesspink.useradmin.v1.RoleGovernanceService SERVING on
+// grpc.health.v1.Health.
+func WithRoleGovernanceService(h useradminv1.RoleGovernanceServiceServer) GRPCServerOption {
+	return func(o *grpcServerOptions) {
+		o.roleGovernanceService = h
+	}
+}
+
+// WithEcoPolicyService registers a [useradminv1.EcoPolicyServiceServer] handler
+// and marks princesspink.useradmin.v1.EcoPolicyService SERVING on
+// grpc.health.v1.Health.
+func WithEcoPolicyService(h useradminv1.EcoPolicyServiceServer) GRPCServerOption {
+	return func(o *grpcServerOptions) {
+		o.ecoPolicyService = h
 	}
 }
 
@@ -109,6 +129,12 @@ func NewGRPCServer(
 	}
 	if handlerOpts.groupService != nil {
 		srv.RegisterService(&useradminv1.GroupService_ServiceDesc, handlerOpts.groupService)
+	}
+	if handlerOpts.roleGovernanceService != nil {
+		srv.RegisterService(&useradminv1.RoleGovernanceService_ServiceDesc, handlerOpts.roleGovernanceService)
+	}
+	if handlerOpts.ecoPolicyService != nil {
+		srv.RegisterService(&useradminv1.EcoPolicyService_ServiceDesc, handlerOpts.ecoPolicyService)
 	}
 	return srv, nil
 }

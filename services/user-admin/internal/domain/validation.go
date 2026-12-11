@@ -28,8 +28,28 @@ const (
 	// aligned with docs/api/openapi/edge-auth-groups-v1.yaml and ADR-0010.
 	MinPasswordLength = 12
 
+	// MinBootstrapCloudPasswordLength is the minimum high-entropy initial
+	// SYSTEM_ADMIN bootstrap password length required in cloud environments
+	// (dev, staging, prod; ADR-0017).
+	MinBootstrapCloudPasswordLength = 20
+
 	// MaxPasswordLength bounds password byte length aligned with OpenAPI schemas.
 	MaxPasswordLength = 128
+
+	// MinPromotionNoteLength is the minimum rune length for peer GM promotion
+	// request notes aligned with docs/api/openapi/edge-auth-groups-v1.yaml.
+	MinPromotionNoteLength = 5
+
+	// MaxPromotionNoteLength bounds peer GM promotion request notes and decision reasons.
+	MaxPromotionNoteLength = 500
+
+	// MinGovernanceRationaleLength is the minimum rune length for mandatory
+	// administrative governance rationales, ban reasons, and break-glass ticket references.
+	MinGovernanceRationaleLength = 3
+
+	// MaxGovernanceRationaleLength bounds mandatory administrative governance
+	// rationales, ban reasons, and Eco Modus policy justifications.
+	MaxGovernanceRationaleLength = 500
 
 	// MinDisplayNameLength is the minimum rune length for user display names.
 	MinDisplayNameLength = 2
@@ -190,6 +210,34 @@ func ValidatePassword(password string) error {
 		return fmt.Errorf("%w: password must not be purely whitespace", ErrInvalidArgument)
 	}
 	return nil
+}
+
+// ValidateBootstrapPassword enforces [ValidatePassword] plus the ADR-0017
+// >= 20-character high-entropy minimum for cloud initial SYSTEM_ADMIN bootstrap
+// secrets (dev, staging, and prod).
+func ValidateBootstrapPassword(password string, isCloud bool) error {
+	if err := ValidatePassword(password); err != nil {
+		return err
+	}
+	if isCloud && utf8.RuneCountInString(password) < MinBootstrapCloudPasswordLength {
+		return fmt.Errorf("%w: cloud bootstrap password must be at least %d characters", ErrInvalidArgument, MinBootstrapCloudPasswordLength)
+	}
+	return nil
+}
+
+// ValidateRequiredSafeText validates a mandatory bounded governance text field
+// (such as a peer GM promotion note, ban rationale, break-glass ticket reason,
+// or Eco Modus operational justification) against length bounds, UTF-8/control
+// safety, and PrincessPink's zero-violence and zero-nudity policy.
+func ValidateRequiredSafeText(field, raw string, minRunes, maxRunes int) (string, error) {
+	cleaned, err := ValidateBoundedSafeText(field, raw, maxRunes, false)
+	if err != nil {
+		return "", err
+	}
+	if utf8.RuneCountInString(cleaned) < minRunes {
+		return "", fmt.Errorf("%w: %s must be at least %d characters", ErrInvalidArgument, field, minRunes)
+	}
+	return cleaned, nil
 }
 
 // ValidateDisplayName trims and validates a user's display name against length

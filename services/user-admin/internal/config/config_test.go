@@ -290,3 +290,104 @@ func TestCloudSecurityGuardrailsAndMigrateSubset(t *testing.T) {
 		t.Fatalf("expected ErrInsecureCloudConfig when REQUIRE_SCIENTIST_MFA=false in prod, got %v", err)
 	}
 }
+
+func TestBootstrapAndBreakGlassConfigLoaders(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	kekPath := writeTempSecret(t, dir, "kek-user-admin", testHexKEK+"\n")
+	caPath := writeTempSecret(t, dir, "ca.pem", "dummy-ca")
+	emailPath := writeTempSecret(t, dir, "bootstrap-email", "ops-admin@princesspink.example\n")
+	pwPath := writeTempSecret(t, dir, "bootstrap-password", "HighEntropyCloudBootstrap!2026\n")
+	shortPwPath := writeTempSecret(t, dir, "bootstrap-short-pw", "ShortPass1234!\n")
+
+	prodBootstrapEnv := map[string]string{
+		"SERVICE_NAME":                      "user-admin",
+		"SERVICE_NAMESPACE":                 "user-admin",
+		"ENVIRONMENT":                       "prod",
+		"DB_HOST":                           "pg.private.postgres.database.azure.com",
+		"DB_PORT":                           "5432",
+		"DB_NAME":                           "princesspink",
+		"DB_USER":                           "user_admin_app",
+		"DB_SSLMODE":                        "verify-full",
+		"DB_SSLROOTCERT":                    caPath,
+		"USER_ADMIN_KEK_FILE":               kekPath,
+		"LOG_FORMAT":                        "json",
+		"BOOTSTRAP_ADMIN_EMAIL_FILE":        emailPath,
+		"BOOTSTRAP_ADMIN_PASSWORD_FILE":     pwPath,
+		"BOOTSTRAP_ADMIN_DISPLAY_NAME":      "Platform Custodian",
+		"BOOTSTRAP_FORCE_PASSWORD_ROTATION": "true",
+	}
+
+	bCfg, err := svccfg.LoadBootstrap(context.Background(), mapLookup(prodBootstrapEnv))
+	if err != nil {
+		t.Fatalf("LoadBootstrap(prod) unexpected error: %v", err)
+	}
+	if bCfg.Bootstrap.Email.Expose() != "ops-admin@princesspink.example" {
+		t.Fatalf("Bootstrap.Email = %q", bCfg.Bootstrap.Email.Expose())
+	}
+	if bCfg.Bootstrap.Password.Expose() != "HighEntropyCloudBootstrap!2026" {
+		t.Fatalf("Bootstrap.Password mismatch")
+	}
+	if !bCfg.Bootstrap.ForcePasswordRotationEnabled() {
+		t.Fatal("ForcePasswordRotationEnabled must be true")
+	}
+	if strings.Contains(bCfg.Bootstrap.Email.String(), "ops-admin") || strings.Contains(bCfg.Bootstrap.Password.String(), "HighEntropy") {
+		t.Fatal("bootstrap secrets leaked in String()")
+	}
+
+	// Cloud bootstrap rejects < 20-char password.
+	badShort := copyEnv(prodBootstrapEnv)
+	badShort["BOOTSTRAP_ADMIN_PASSWORD_FILE"] = shortPwPath
+	if _, shortErr := svccfg.LoadBootstrap(context.Background(), mapLookup(badShort)); !errors.Is(shortErr, sharedcfg.ErrInvalidValue) {
+		t.Fatalf("short cloud bootstrap password err = %v, want ErrInvalidValue", shortErr)
+	}
+
+	// Cloud bootstrap rejects force_password_rotation=false.
+	badNoRotate := copyEnv(prodBootstrapEnv)
+	badNoRotate["BOOTSTRAP_FORCE_PASSWORD_ROTATION"] = "false"
+	if _, rotErr := svccfg.LoadBootstrap(context.Background(), mapLookup(badNoRotate)); !errors.Is(rotErr, sharedcfg.ErrInsecureCloudConfig) {
+		t.Fatalf("force_password_rotation=false in prod err = %v, want ErrInsecureCloudConfig", rotErr)
+	}
+
+	// Cloud bootstrap rejects plaintext BOOTSTRAP_ADMIN_PASSWORD without *_FILE.
+	badPlaintext := copyEnv(prodBootstrapEnv)
+	delete(badPlaintext, "BOOTSTRAP_ADMIN_PASSWORD_FILE")
+	badPlaintext["BOOTSTRAP_ADMIN_PASSWORD"] = "HighEntropyCloudBootstrap!2026"
+	if _, ptErr := svccfg.LoadBootstrap(context.Background(), mapLookup(badPlaintext)); !errors.Is(ptErr, sharedcfg.ErrInsecureCloudConfig) {
+		t.Fatalf("plaintext cloud bootstrap password err = %v, want ErrInsecureCloudConfig", ptErr)
+	}
+
+	// Minimal break-glass admin-recover-mfa config loads strictly with DB + KEK in prod.
+	recoverEnv := map[string]string{
+		"SERVICE_NAME":        "user-admin",
+		"SERVICE_NAMESPACE":   "user-admin",
+		"ENVIRONMENT":         "prod",
+		"DB_HOST":             "pg.private.postgres.database.azure.com",
+		"DB_NAME":             "princesspink",
+		"DB_USER":             "user_admin_app",
+		"DB_SSLMODE":          "verify-full",
+		"DB_SSLROOTCERT":      caPath,
+		"USER_ADMIN_KEK_FILE": kekPath,
+		"LOG_FORMAT":          "json",
+	}
+	rCfg, err := svccfg.LoadAdminRecoverMFA(context.Background(), mapLookup(recoverEnv))
+	if err != nil {
+		t.Fatalf("LoadAdminRecoverMFA(prod) unexpected error: %v", err)
+	}
+	if rCfg.SessionPresenceTTL != svccfg.DefaultBreakGlassPresenceTTL {
+		t.Fatalf("SessionPresenceTTL = %s, want %s", rCfg.SessionPresenceTTL, svccfg.DefaultBreakGlassPresenceTTL)
+	}
+	recoverEnv["AUTH_BREAK_GLASS_PRESENCE_TTL"] = "0s"
+	if _, ttlErr := svccfg.LoadAdminRecoverMFA(context.Background(), mapLookup(recoverEnv)); !errors.Is(ttlErr, sharedcfg.ErrInvalidValue) {
+		t.Fatalf("zero break-glass presence TTL err = %v, want ErrInvalidValue", ttlErr)
+	}
+}
+
+func copyEnv(src map[string]string) map[string]string {
+	dst := make(map[string]string, len(src))
+	for k, v := range src {
+		dst[k] = v
+	}
+	return dst
+}
