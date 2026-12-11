@@ -25,9 +25,9 @@ const (
 	DefaultGovernanceStreamName = "USERS_GOVERNANCE"
 )
 
-// GovernanceStreamSubjects returns the canonical subject hierarchy owned by
+// governanceStreamSubjects returns the canonical subject hierarchy owned by
 // the USERS_GOVERNANCE JetStream stream (docs/SETUP.md Stage 3).
-func GovernanceStreamSubjects() []string {
+func governanceStreamSubjects() []string {
 	return []string{
 		"user.>",
 		"group.>",
@@ -130,7 +130,7 @@ func EnsureGovernanceStream(ctx context.Context, js jetstream.JetStream, streamN
 
 	cfg := jetstream.StreamConfig{
 		Name:       name,
-		Subjects:   GovernanceStreamSubjects(),
+		Subjects:   governanceStreamSubjects(),
 		Storage:    jetstream.FileStorage,
 		Retention:  jetstream.LimitsPolicy,
 		Replicas:   replicas,
@@ -143,21 +143,21 @@ func EnsureGovernanceStream(ctx context.Context, js jetstream.JetStream, streamN
 	return stream, nil
 }
 
-// JetStreamPublisher publishes decrypted [domain.OutboxEvent] payloads onto
+// jetStreamPublisher publishes decrypted [domain.OutboxEvent] payloads onto
 // NATS JetStream with W3C Trace Context / correlation propagation and native
 // Nats-Msg-Id deduplication keyed by event.ID.
-type JetStreamPublisher struct {
+type jetStreamPublisher struct {
 	js        jetstream.JetStream
 	telemetry *telemetry.Runtime
 }
 
-// NewJetStreamPublisher constructs a [JetStreamPublisher] backed by js and an
+// NewJetStreamPublisher constructs a [Publisher] backed by js and an
 // optional OpenTelemetry runtime rt.
-func NewJetStreamPublisher(js jetstream.JetStream, rt *telemetry.Runtime) (*JetStreamPublisher, error) {
+func NewJetStreamPublisher(js jetstream.JetStream, rt *telemetry.Runtime) (Publisher, error) {
 	if js == nil {
 		return nil, fmt.Errorf("%w: jetstream handle is nil", domain.ErrInvalidArgument)
 	}
-	return &JetStreamPublisher{
+	return &jetStreamPublisher{
 		js:        js,
 		telemetry: rt,
 	}, nil
@@ -165,7 +165,7 @@ func NewJetStreamPublisher(js jetstream.JetStream, rt *telemetry.Runtime) (*JetS
 
 // Publish emits event to NATS JetStream with W3C headers and Nats-Msg-Id set
 // to event.ID.String() so transient retries after crash never duplicate events.
-func (p *JetStreamPublisher) Publish(ctx context.Context, event domain.OutboxEvent) error {
+func (p *jetStreamPublisher) Publish(ctx context.Context, event domain.OutboxEvent) error {
 	if p == nil || p.js == nil {
 		return fmt.Errorf("%w: jetstream publisher is not initialized", domain.ErrFailedPrecondition)
 	}

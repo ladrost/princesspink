@@ -16,28 +16,28 @@ import (
 	"github.com/ladrost/princesspink/services/user-admin/internal/service"
 )
 
-// GovernanceHandler adapts [*service.RoleGovernanceService] to the generated
+// governanceHandler adapts [*service.RoleGovernanceService] to the generated
 // [useradminv1.RoleGovernanceServiceServer] gRPC interface (ADR-0005, ADR-0010,
 // ADR-0017).
-type GovernanceHandler struct {
+type governanceHandler struct {
 	useradminv1.UnimplementedRoleGovernanceServiceServer
 	svc *service.RoleGovernanceService
 }
 
-var _ useradminv1.RoleGovernanceServiceServer = (*GovernanceHandler)(nil)
+var _ useradminv1.RoleGovernanceServiceServer = (*governanceHandler)(nil)
 
-// NewGovernanceHandler constructs a [GovernanceHandler] delegating to svc.
-func NewGovernanceHandler(svc *service.RoleGovernanceService) (*GovernanceHandler, error) {
+// NewGovernanceHandler constructs a [useradminv1.RoleGovernanceServiceServer] delegating to svc.
+func NewGovernanceHandler(svc *service.RoleGovernanceService) (useradminv1.RoleGovernanceServiceServer, error) {
 	if svc == nil {
 		return nil, fmt.Errorf("%w: RoleGovernanceService must not be nil", domain.ErrInvalidArgument)
 	}
-	return &GovernanceHandler{svc: svc}, nil
+	return &governanceHandler{svc: svc}, nil
 }
 
 // BootstrapSystemAdmin implements [useradminv1.RoleGovernanceServiceServer].
 // Direct gRPC replays after sealing always return codes.FailedPrecondition and
 // append a BOOTSTRAP_REPLAY_REJECTED audit log (ADR-0017).
-func (h *GovernanceHandler) BootstrapSystemAdmin(ctx context.Context, req *useradminv1.BootstrapSystemAdminRequest) (*useradminv1.BootstrapSystemAdminResponse, error) {
+func (h *governanceHandler) BootstrapSystemAdmin(ctx context.Context, req *useradminv1.BootstrapSystemAdminRequest) (*useradminv1.BootstrapSystemAdminResponse, error) {
 	corrID, err := requireCorrelationFromRequest(ctx, req)
 	if err != nil {
 		return nil, err
@@ -64,7 +64,7 @@ func (h *GovernanceHandler) BootstrapSystemAdmin(ctx context.Context, req *usera
 }
 
 // RequestGmPromotion implements [useradminv1.RoleGovernanceServiceServer].
-func (h *GovernanceHandler) RequestGmPromotion(ctx context.Context, req *useradminv1.RequestGmPromotionRequest) (*useradminv1.RequestGmPromotionResponse, error) {
+func (h *governanceHandler) RequestGmPromotion(ctx context.Context, req *useradminv1.RequestGmPromotionRequest) (*useradminv1.RequestGmPromotionResponse, error) {
 	actor, err := requireActorFromRequest(ctx, req)
 	if err != nil {
 		return nil, err
@@ -83,13 +83,13 @@ func (h *GovernanceHandler) RequestGmPromotion(ctx context.Context, req *useradm
 		return nil, ToGRPCError(err)
 	}
 	return &useradminv1.RequestGmPromotionResponse{
-		Request:        GmPromotionRequestToProto(out.Request),
+		Request:        gmPromotionRequestToProto(out.Request),
 		ServiceVersion: out.ServiceVersion,
 	}, nil
 }
 
 // CancelGmPromotionRequest implements [useradminv1.RoleGovernanceServiceServer].
-func (h *GovernanceHandler) CancelGmPromotionRequest(ctx context.Context, req *useradminv1.CancelGmPromotionRequestRequest) (*useradminv1.CancelGmPromotionRequestResponse, error) {
+func (h *governanceHandler) CancelGmPromotionRequest(ctx context.Context, req *useradminv1.CancelGmPromotionRequestRequest) (*useradminv1.CancelGmPromotionRequestResponse, error) {
 	actor, err := requireActorFromRequest(ctx, req)
 	if err != nil {
 		return nil, err
@@ -107,13 +107,13 @@ func (h *GovernanceHandler) CancelGmPromotionRequest(ctx context.Context, req *u
 		return nil, ToGRPCError(err)
 	}
 	return &useradminv1.CancelGmPromotionRequestResponse{
-		Request:        GmPromotionRequestToProto(out.Request),
+		Request:        gmPromotionRequestToProto(out.Request),
 		ServiceVersion: out.ServiceVersion,
 	}, nil
 }
 
 // ListGmPromotionRequests implements [useradminv1.RoleGovernanceServiceServer].
-func (h *GovernanceHandler) ListGmPromotionRequests(ctx context.Context, req *useradminv1.ListGmPromotionRequestsRequest) (*useradminv1.ListGmPromotionRequestsResponse, error) {
+func (h *governanceHandler) ListGmPromotionRequests(ctx context.Context, req *useradminv1.ListGmPromotionRequestsRequest) (*useradminv1.ListGmPromotionRequestsResponse, error) {
 	actor, err := requireActorFromRequest(ctx, req)
 	if err != nil {
 		return nil, err
@@ -137,7 +137,7 @@ func (h *GovernanceHandler) ListGmPromotionRequests(ctx context.Context, req *us
 
 	pbItems := make([]*useradminv1.GmPromotionRequestRecord, 0, len(out.Requests))
 	for _, r := range out.Requests {
-		pbItems = append(pbItems, GmPromotionRequestToProto(r))
+		pbItems = append(pbItems, gmPromotionRequestToProto(r))
 	}
 	return &useradminv1.ListGmPromotionRequestsResponse{
 		Requests: pbItems,
@@ -150,7 +150,7 @@ func (h *GovernanceHandler) ListGmPromotionRequests(ctx context.Context, req *us
 }
 
 // ApproveGmPromotionRequest implements [useradminv1.RoleGovernanceServiceServer].
-func (h *GovernanceHandler) ApproveGmPromotionRequest(ctx context.Context, req *useradminv1.ApproveGmPromotionRequestRequest) (*useradminv1.ApproveGmPromotionRequestResponse, error) {
+func (h *governanceHandler) ApproveGmPromotionRequest(ctx context.Context, req *useradminv1.ApproveGmPromotionRequestRequest) (*useradminv1.ApproveGmPromotionRequestResponse, error) {
 	in, err := parseDecideGmPromotionInput(ctx, req)
 	if err != nil {
 		return nil, err
@@ -160,14 +160,14 @@ func (h *GovernanceHandler) ApproveGmPromotionRequest(ctx context.Context, req *
 		return nil, ToGRPCError(err)
 	}
 	return &useradminv1.ApproveGmPromotionRequestResponse{
-		Request:        GmPromotionRequestToProto(out.Request),
-		PromotedUser:   UserProfileToProto(out.PromotedUser),
+		Request:        gmPromotionRequestToProto(out.Request),
+		PromotedUser:   userProfileToProto(out.PromotedUser),
 		ServiceVersion: out.ServiceVersion,
 	}, nil
 }
 
 // RejectGmPromotionRequest implements [useradminv1.RoleGovernanceServiceServer].
-func (h *GovernanceHandler) RejectGmPromotionRequest(ctx context.Context, req *useradminv1.RejectGmPromotionRequestRequest) (*useradminv1.RejectGmPromotionRequestResponse, error) {
+func (h *governanceHandler) RejectGmPromotionRequest(ctx context.Context, req *useradminv1.RejectGmPromotionRequestRequest) (*useradminv1.RejectGmPromotionRequestResponse, error) {
 	in, err := parseDecideGmPromotionInput(ctx, req)
 	if err != nil {
 		return nil, err
@@ -177,13 +177,13 @@ func (h *GovernanceHandler) RejectGmPromotionRequest(ctx context.Context, req *u
 		return nil, ToGRPCError(err)
 	}
 	return &useradminv1.RejectGmPromotionRequestResponse{
-		Request:        GmPromotionRequestToProto(out.Request),
+		Request:        gmPromotionRequestToProto(out.Request),
 		ServiceVersion: out.ServiceVersion,
 	}, nil
 }
 
 // NominateInitialGameMaster implements [useradminv1.RoleGovernanceServiceServer].
-func (h *GovernanceHandler) NominateInitialGameMaster(ctx context.Context, req *useradminv1.NominateInitialGameMasterRequest) (*useradminv1.NominateInitialGameMasterResponse, error) {
+func (h *governanceHandler) NominateInitialGameMaster(ctx context.Context, req *useradminv1.NominateInitialGameMasterRequest) (*useradminv1.NominateInitialGameMasterResponse, error) {
 	actor, err := requireActorFromRequest(ctx, req)
 	if err != nil {
 		return nil, err
@@ -202,14 +202,14 @@ func (h *GovernanceHandler) NominateInitialGameMaster(ctx context.Context, req *
 		return nil, ToGRPCError(err)
 	}
 	return &useradminv1.NominateInitialGameMasterResponse{
-		NominatedUser:  UserProfileToProto(out.PromotedUser),
+		NominatedUser:  userProfileToProto(out.PromotedUser),
 		NominatedAt:    timestamppb.New(out.NominatedAt.UTC()),
 		ServiceVersion: out.ServiceVersion,
 	}, nil
 }
 
 // RevokeGameMasterRole implements [useradminv1.RoleGovernanceServiceServer].
-func (h *GovernanceHandler) RevokeGameMasterRole(ctx context.Context, req *useradminv1.RevokeGameMasterRoleRequest) (*useradminv1.RevokeGameMasterRoleResponse, error) {
+func (h *governanceHandler) RevokeGameMasterRole(ctx context.Context, req *useradminv1.RevokeGameMasterRoleRequest) (*useradminv1.RevokeGameMasterRoleResponse, error) {
 	return runTargetUserGovernanceRPC(
 		ctx,
 		req,
@@ -222,7 +222,7 @@ func (h *GovernanceHandler) RevokeGameMasterRole(ctx context.Context, req *usera
 		},
 		func(out service.RevokeGameMasterRoleOutput) *useradminv1.RevokeGameMasterRoleResponse {
 			return &useradminv1.RevokeGameMasterRoleResponse{
-				User:                           UserProfileToProto(out.User),
+				User:                           userProfileToProto(out.User),
 				PausedGroupIds:                 groupIDsToProto(out.PausedGroupIDs),
 				CancelledPromotionRequestCount: out.CanceledPromotionRequestCount,
 				ServiceVersion:                 out.ServiceVersion,
@@ -232,7 +232,7 @@ func (h *GovernanceHandler) RevokeGameMasterRole(ctx context.Context, req *usera
 }
 
 // BanUser implements [useradminv1.RoleGovernanceServiceServer].
-func (h *GovernanceHandler) BanUser(ctx context.Context, req *useradminv1.BanUserRequest) (*useradminv1.BanUserResponse, error) {
+func (h *governanceHandler) BanUser(ctx context.Context, req *useradminv1.BanUserRequest) (*useradminv1.BanUserResponse, error) {
 	return runTargetUserGovernanceRPC(
 		ctx,
 		req,
@@ -245,7 +245,7 @@ func (h *GovernanceHandler) BanUser(ctx context.Context, req *useradminv1.BanUse
 		},
 		func(out service.BanUserOutput) *useradminv1.BanUserResponse {
 			return &useradminv1.BanUserResponse{
-				Ban:                 UserBanToProto(out.Ban),
+				Ban:                 userBanToProto(out.Ban),
 				PausedGroupIds:      groupIDsToProto(out.PausedGroupIDs),
 				RevokedSessionCount: out.RevokedSessionCount,
 				ServiceVersion:      out.ServiceVersion,
@@ -255,7 +255,7 @@ func (h *GovernanceHandler) BanUser(ctx context.Context, req *useradminv1.BanUse
 }
 
 // UnbanUser implements [useradminv1.RoleGovernanceServiceServer].
-func (h *GovernanceHandler) UnbanUser(ctx context.Context, req *useradminv1.UnbanUserRequest) (*useradminv1.UnbanUserResponse, error) {
+func (h *governanceHandler) UnbanUser(ctx context.Context, req *useradminv1.UnbanUserRequest) (*useradminv1.UnbanUserResponse, error) {
 	return runTargetUserGovernanceRPC(
 		ctx,
 		req,
@@ -268,8 +268,8 @@ func (h *GovernanceHandler) UnbanUser(ctx context.Context, req *useradminv1.Unba
 		},
 		func(out service.UnbanUserOutput) *useradminv1.UnbanUserResponse {
 			return &useradminv1.UnbanUserResponse{
-				Ban:            UserBanToProto(out.Ban),
-				User:           UserProfileToProto(out.User),
+				Ban:            userBanToProto(out.Ban),
+				User:           userProfileToProto(out.User),
 				ServiceVersion: out.ServiceVersion,
 			}
 		},
@@ -277,7 +277,7 @@ func (h *GovernanceHandler) UnbanUser(ctx context.Context, req *useradminv1.Unba
 }
 
 // ReassignPausedGroupGm implements [useradminv1.RoleGovernanceServiceServer].
-func (h *GovernanceHandler) ReassignPausedGroupGm(ctx context.Context, req *useradminv1.ReassignPausedGroupGmRequest) (*useradminv1.ReassignPausedGroupGmResponse, error) {
+func (h *governanceHandler) ReassignPausedGroupGm(ctx context.Context, req *useradminv1.ReassignPausedGroupGmRequest) (*useradminv1.ReassignPausedGroupGmResponse, error) {
 	actor, groupID, err := requireActorAndGroupID(ctx, req)
 	if err != nil {
 		return nil, err
@@ -304,7 +304,7 @@ func (h *GovernanceHandler) ReassignPausedGroupGm(ctx context.Context, req *user
 }
 
 // ArchivePausedGroup implements [useradminv1.RoleGovernanceServiceServer].
-func (h *GovernanceHandler) ArchivePausedGroup(ctx context.Context, req *useradminv1.ArchivePausedGroupRequest) (*useradminv1.ArchivePausedGroupResponse, error) {
+func (h *governanceHandler) ArchivePausedGroup(ctx context.Context, req *useradminv1.ArchivePausedGroupRequest) (*useradminv1.ArchivePausedGroupResponse, error) {
 	actor, groupID, err := requireActorAndGroupID(ctx, req)
 	if err != nil {
 		return nil, err
@@ -388,7 +388,7 @@ func parseOptionalGmPromotionStatus(raw useradminv1.GmPromotionStatus) (*domain.
 	if raw == useradminv1.GmPromotionStatus_GM_PROMOTION_STATUS_UNSPECIFIED {
 		return nil, nil
 	}
-	parsed, err := GmPromotionStatusFromProto(raw)
+	parsed, err := gmPromotionStatusFromProto(raw)
 	if err != nil {
 		return nil, err
 	}

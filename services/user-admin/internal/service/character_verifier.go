@@ -38,16 +38,16 @@ type EraAliveCharacterCheck struct {
 // CharacterEligibilityResult summarizes the authoritative response from
 // [CharacterOwnershipVerifier.VerifyEraAliveOwnedCharacter].
 type CharacterEligibilityResult struct {
+	// DenialCode carries a bounded machine-readable denial code when Eligible
+	// is false (such as "NOT_OWNED", "ERA_NOT_ALIVE",
+	// "ORIGIN_GROUP_CHILD_FORBIDDEN", or "LIVE_PRIMARY_CONFLICT").
+	DenialCode string
+
 	// Eligible is true strictly when owner_user_id == OwnerUserID, the
 	// character is not a child conceived/born in GroupID, date_of_birth IS NOT
 	// NULL, date_of_birth <= T_sim < date_of_death, and no LIVE_PRIMARY
 	// conflict exists in another ACTIVE Group.
 	Eligible bool
-
-	// DenialCode carries a bounded machine-readable denial code when Eligible
-	// is false (such as "NOT_OWNED", "ERA_NOT_ALIVE",
-	// "ORIGIN_GROUP_CHILD_FORBIDDEN", or "LIVE_PRIMARY_CONFLICT").
-	DenialCode string
 
 	// ReplayImmutable indicates that the character's primary life simulation
 	// has completed and it enters the Group strictly in REPLAY_IMMUTABLE mode.
@@ -83,15 +83,15 @@ type UnownedNPCCheck struct {
 // NPCEligibilityResult summarizes the authoritative response from
 // [CharacterOwnershipVerifier.VerifyUnownedNpcEligible].
 type NPCEligibilityResult struct {
-	// Eligible is true strictly when owner_user_id IS NULL, the character is
-	// alive at ReferenceSimDate, and no conflicting LIVE_PRIMARY lock or
-	// pending parental custody agreement blocks activation or takeover.
-	Eligible bool
-
 	// DenialCode carries a bounded machine-readable denial code when Eligible
 	// is false (such as "CHARACTER_IS_OWNED", "ERA_NOT_ALIVE",
 	// "PENDING_OWNERSHIP_AGREEMENT", or "LIVE_PRIMARY_CONFLICT").
 	DenialCode string
+
+	// Eligible is true strictly when owner_user_id IS NULL, the character is
+	// alive at ReferenceSimDate, and no conflicting LIVE_PRIMARY lock or
+	// pending parental custody agreement blocks activation or takeover.
+	Eligible bool
 
 	// ReplayImmutable indicates that the unowned NPC enters strictly in
 	// REPLAY_IMMUTABLE mode.

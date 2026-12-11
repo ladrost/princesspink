@@ -65,16 +65,16 @@ func TestValidatePassword(t *testing.T) {
 	if err := ValidatePassword("CorrectHorseBatteryStaple!"); err != nil {
 		t.Fatalf("valid password rejected: %v", err)
 	}
-	if err := ValidatePassword(strings.Repeat("a", MinPasswordLength)); err != nil {
+	if err := ValidatePassword(strings.Repeat("a", minPasswordLength)); err != nil {
 		t.Fatalf("exact minimum password rejected: %v", err)
 	}
-	if err := ValidatePassword(strings.Repeat("a", MaxPasswordLength)); err != nil {
+	if err := ValidatePassword(strings.Repeat("a", maxPasswordLength)); err != nil {
 		t.Fatalf("exact maximum password rejected: %v", err)
 	}
 
 	for name, pw := range map[string]string{
 		"too short":       "short123456",
-		"too long":        strings.Repeat("a", MaxPasswordLength+1),
+		"too long":        strings.Repeat("a", maxPasswordLength+1),
 		"whitespace only": "            ",
 		"nul byte":        "ValidPassw0rd\x00!",
 	} {
@@ -110,7 +110,7 @@ func TestValidateDisplayName(t *testing.T) {
 	// Violence, weapons, gore, nudity, HTML injection, and invalid bounds must be rejected.
 	for name, bad := range map[string]string{
 		"too short":      "A",
-		"too long":       strings.Repeat("x", MaxDisplayNameLength+1),
+		"too long":       strings.Repeat("x", maxDisplayNameLength+1),
 		"html tag":       "<script>alert(1)</script>",
 		"control char":   "Clara\nLine2",
 		"violence word":  "Master Killer 99",

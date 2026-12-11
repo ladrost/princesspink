@@ -25,20 +25,20 @@ const (
 // SchemaKeyRecord summarizes a row persisted in user_admin.encryption_keys
 // without exposing plaintext DEK bytes.
 type SchemaKeyRecord struct {
-	// KeyVersion is the 1-based monotonic version in user_admin.encryption_keys.
-	KeyVersion uint16
+	// WrapAlg records the key-wrapping algorithm (HPKE_MLKEM1024_P384_AES256GCM).
+	WrapAlg string
+
+	// Status records ACTIVE, DECRYPT_ONLY, or RETIRED.
+	Status crypto.KeyStatus
 
 	// DEKID is the RFC 9562 UUIDv7 identifier of the DEK entry.
 	DEKID uuid.UUID
 
-	// WrapAlg records the key-wrapping algorithm (HPKE_MLKEM1024_P384_AES256GCM).
-	WrapAlg string
+	// KeyVersion is the 1-based monotonic version in user_admin.encryption_keys.
+	KeyVersion uint16
 
 	// AEADAlg records the paired symmetric AEAD algorithm.
 	AEADAlg crypto.Algorithm
-
-	// Status records ACTIVE, DECRYPT_ONLY, or RETIRED.
-	Status crypto.KeyStatus
 }
 
 // DeriveKEK derives user-admin's post-quantum hybrid HPKE ML-KEM-1024 + P-384
@@ -71,12 +71,12 @@ func DeriveKEK(encCfg sharedcfg.EncryptionConfig) (*crypto.KEKPrivateKey, error)
 	return kek, nil
 }
 
-// EnsureActiveSchemaDEK idempotently initializes key_version = 1 in
+// ensureActiveSchemaDEK idempotently initializes key_version = 1 in
 // user_admin.encryption_keys using PostgreSQL 19's atomic ON CONFLICT DO SELECT
 // syntax, wraps a fresh 256-bit DEK under kek via hpke.MLKEM1024P384(), and
 // verifies that the active wrapped DEK unwraps cleanly under kek (ADR-0001,
 // ADR-0017, ADR-0024).
-func EnsureActiveSchemaDEK(
+func ensureActiveSchemaDEK(
 	ctx context.Context,
 	db DBTX,
 	kek *crypto.KEKPrivateKey,
@@ -286,5 +286,5 @@ func verifyWrappedSchemaDEK(kek *crypto.KEKPrivateKey, version uint16, wrapped [
 }
 
 func schemaDEKWrapContext(version uint16) []byte {
-	return fmt.Appendf(nil, "princesspink:v1:%s.encryption_keys:v%d", SchemaName, version)
+	return fmt.Appendf(nil, "princesspink:v1:%s.encryption_keys:v%d", schemaName, version)
 }

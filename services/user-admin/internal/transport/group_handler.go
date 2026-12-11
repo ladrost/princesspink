@@ -16,30 +16,30 @@ import (
 	"github.com/ladrost/princesspink/services/user-admin/internal/service"
 )
 
-// GroupHandler adapts [*service.GroupService] to the generated
+// groupHandler adapts [*service.GroupService] to the generated
 // [useradminv1.GroupServiceServer] gRPC interface (ADR-0005, ADR-0010).
-type GroupHandler struct {
+type groupHandler struct {
 	useradminv1.UnimplementedGroupServiceServer
 	svc *service.GroupService
 }
 
-var _ useradminv1.GroupServiceServer = (*GroupHandler)(nil)
+var _ useradminv1.GroupServiceServer = (*groupHandler)(nil)
 
-// NewGroupHandler constructs a [GroupHandler] delegating to svc.
-func NewGroupHandler(svc *service.GroupService) (*GroupHandler, error) {
+// NewGroupHandler constructs a [useradminv1.GroupServiceServer] delegating to svc.
+func NewGroupHandler(svc *service.GroupService) (useradminv1.GroupServiceServer, error) {
 	if svc == nil {
 		return nil, fmt.Errorf("%w: GroupService must not be nil", domain.ErrInvalidArgument)
 	}
-	return &GroupHandler{svc: svc}, nil
+	return &groupHandler{svc: svc}, nil
 }
 
 // CreateGroup implements [useradminv1.GroupServiceServer].
-func (h *GroupHandler) CreateGroup(ctx context.Context, req *useradminv1.CreateGroupRequest) (*useradminv1.CreateGroupResponse, error) {
+func (h *groupHandler) CreateGroup(ctx context.Context, req *useradminv1.CreateGroupRequest) (*useradminv1.CreateGroupResponse, error) {
 	actor, err := requireActorFromRequest(ctx, req)
 	if err != nil {
 		return nil, err
 	}
-	simStart, err := SimDateFromProto(req.GetSimStartDate())
+	simStart, err := simDateFromProto(req.GetSimStartDate())
 	if err != nil {
 		return nil, ToGRPCError(err)
 	}
@@ -57,7 +57,7 @@ func (h *GroupHandler) CreateGroup(ctx context.Context, req *useradminv1.CreateG
 	if err != nil {
 		return nil, ToGRPCError(err)
 	}
-	pbGroup, err := GroupToProto(out.Group)
+	pbGroup, err := groupToProto(out.Group)
 	if err != nil {
 		return nil, ToGRPCError(err)
 	}
@@ -88,7 +88,7 @@ func requireActorAndGroupID[T interface {
 }
 
 // GetGroup implements [useradminv1.GroupServiceServer].
-func (h *GroupHandler) GetGroup(ctx context.Context, req *useradminv1.GetGroupRequest) (*useradminv1.GetGroupResponse, error) {
+func (h *groupHandler) GetGroup(ctx context.Context, req *useradminv1.GetGroupRequest) (*useradminv1.GetGroupResponse, error) {
 	actor, groupID, err := requireActorAndGroupID(ctx, req)
 	if err != nil {
 		return nil, err
@@ -101,7 +101,7 @@ func (h *GroupHandler) GetGroup(ctx context.Context, req *useradminv1.GetGroupRe
 	if err != nil {
 		return nil, ToGRPCError(err)
 	}
-	pbGroup, err := GroupToProto(out.Group)
+	pbGroup, err := groupToProto(out.Group)
 	if err != nil {
 		return nil, ToGRPCError(err)
 	}
@@ -112,7 +112,7 @@ func (h *GroupHandler) GetGroup(ctx context.Context, req *useradminv1.GetGroupRe
 }
 
 // ListUserGroups implements [useradminv1.GroupServiceServer].
-func (h *GroupHandler) ListUserGroups(ctx context.Context, req *useradminv1.ListUserGroupsRequest) (*useradminv1.ListUserGroupsResponse, error) {
+func (h *groupHandler) ListUserGroups(ctx context.Context, req *useradminv1.ListUserGroupsRequest) (*useradminv1.ListUserGroupsResponse, error) {
 	actor, err := requireActorFromRequest(ctx, req)
 	if err != nil {
 		return nil, err
@@ -120,7 +120,7 @@ func (h *GroupHandler) ListUserGroups(ctx context.Context, req *useradminv1.List
 
 	var statusFilter *domain.GroupStatus
 	if rawStatus := req.GetStatusFilter(); rawStatus != useradminv1.GroupStatus_GROUP_STATUS_UNSPECIFIED {
-		parsed, statusErr := GroupStatusFromProto(rawStatus)
+		parsed, statusErr := groupStatusFromProto(rawStatus)
 		if statusErr != nil {
 			return nil, ToGRPCError(statusErr)
 		}
@@ -146,7 +146,7 @@ func (h *GroupHandler) ListUserGroups(ctx context.Context, req *useradminv1.List
 
 	pbGroups := make([]*useradminv1.Group, 0, len(out.Groups))
 	for _, g := range out.Groups {
-		pbGroup, convErr := GroupToProto(g)
+		pbGroup, convErr := groupToProto(g)
 		if convErr != nil {
 			return nil, ToGRPCError(convErr)
 		}
@@ -163,7 +163,7 @@ func (h *GroupHandler) ListUserGroups(ctx context.Context, req *useradminv1.List
 }
 
 // UpdateGroupConfig implements [useradminv1.GroupServiceServer].
-func (h *GroupHandler) UpdateGroupConfig(ctx context.Context, req *useradminv1.UpdateGroupConfigRequest) (*useradminv1.UpdateGroupConfigResponse, error) {
+func (h *groupHandler) UpdateGroupConfig(ctx context.Context, req *useradminv1.UpdateGroupConfigRequest) (*useradminv1.UpdateGroupConfigResponse, error) {
 	actor, groupID, err := requireActorAndGroupID(ctx, req)
 	if err != nil {
 		return nil, err
@@ -174,7 +174,7 @@ func (h *GroupHandler) UpdateGroupConfig(ctx context.Context, req *useradminv1.U
 		v := req.GetName()
 		namePtr = &v
 	}
-	simStart, err := SimDateFromProto(req.GetSimStartDate())
+	simStart, err := simDateFromProto(req.GetSimStartDate())
 	if err != nil {
 		return nil, ToGRPCError(err)
 	}
@@ -193,7 +193,7 @@ func (h *GroupHandler) UpdateGroupConfig(ctx context.Context, req *useradminv1.U
 	if err != nil {
 		return nil, ToGRPCError(err)
 	}
-	pbGroup, err := GroupToProto(out.Group)
+	pbGroup, err := groupToProto(out.Group)
 	if err != nil {
 		return nil, ToGRPCError(err)
 	}
@@ -204,12 +204,12 @@ func (h *GroupHandler) UpdateGroupConfig(ctx context.Context, req *useradminv1.U
 }
 
 // StartGroup implements [useradminv1.GroupServiceServer].
-func (h *GroupHandler) StartGroup(ctx context.Context, req *useradminv1.StartGroupRequest) (*useradminv1.StartGroupResponse, error) {
+func (h *groupHandler) StartGroup(ctx context.Context, req *useradminv1.StartGroupRequest) (*useradminv1.StartGroupResponse, error) {
 	actor, groupID, err := requireActorAndGroupID(ctx, req)
 	if err != nil {
 		return nil, err
 	}
-	simStart, err := SimDateFromProto(req.GetSimStartDate())
+	simStart, err := simDateFromProto(req.GetSimStartDate())
 	if err != nil {
 		return nil, ToGRPCError(err)
 	}
@@ -222,7 +222,7 @@ func (h *GroupHandler) StartGroup(ctx context.Context, req *useradminv1.StartGro
 	if err != nil {
 		return nil, ToGRPCError(err)
 	}
-	pbGroup, err := GroupToProto(out.Group)
+	pbGroup, err := groupToProto(out.Group)
 	if err != nil {
 		return nil, ToGRPCError(err)
 	}
@@ -233,7 +233,7 @@ func (h *GroupHandler) StartGroup(ctx context.Context, req *useradminv1.StartGro
 }
 
 // ArchiveGroup implements [useradminv1.GroupServiceServer].
-func (h *GroupHandler) ArchiveGroup(ctx context.Context, req *useradminv1.ArchiveGroupRequest) (*useradminv1.ArchiveGroupResponse, error) {
+func (h *groupHandler) ArchiveGroup(ctx context.Context, req *useradminv1.ArchiveGroupRequest) (*useradminv1.ArchiveGroupResponse, error) {
 	actor, groupID, err := requireActorAndGroupID(ctx, req)
 	if err != nil {
 		return nil, err
@@ -247,7 +247,7 @@ func (h *GroupHandler) ArchiveGroup(ctx context.Context, req *useradminv1.Archiv
 	if err != nil {
 		return nil, ToGRPCError(err)
 	}
-	pbGroup, err := GroupToProto(out.Group)
+	pbGroup, err := groupToProto(out.Group)
 	if err != nil {
 		return nil, ToGRPCError(err)
 	}
@@ -258,7 +258,7 @@ func (h *GroupHandler) ArchiveGroup(ctx context.Context, req *useradminv1.Archiv
 }
 
 // CreateInvitation implements [useradminv1.GroupServiceServer].
-func (h *GroupHandler) CreateInvitation(ctx context.Context, req *useradminv1.CreateInvitationRequest) (*useradminv1.CreateInvitationResponse, error) {
+func (h *groupHandler) CreateInvitation(ctx context.Context, req *useradminv1.CreateInvitationRequest) (*useradminv1.CreateInvitationResponse, error) {
 	actor, groupID, err := requireActorAndGroupID(ctx, req)
 	if err != nil {
 		return nil, err
@@ -282,14 +282,14 @@ func (h *GroupHandler) CreateInvitation(ctx context.Context, req *useradminv1.Cr
 		return nil, ToGRPCError(err)
 	}
 	return &useradminv1.CreateInvitationResponse{
-		Invitation:     GroupInvitationToProto(out.Invitation),
+		Invitation:     groupInvitationToProto(out.Invitation),
 		InviteToken:    out.InviteToken,
 		ServiceVersion: out.ServiceVersion,
 	}, nil
 }
 
 // AcceptInvitation implements [useradminv1.GroupServiceServer].
-func (h *GroupHandler) AcceptInvitation(ctx context.Context, req *useradminv1.AcceptInvitationRequest) (*useradminv1.AcceptInvitationResponse, error) {
+func (h *groupHandler) AcceptInvitation(ctx context.Context, req *useradminv1.AcceptInvitationRequest) (*useradminv1.AcceptInvitationResponse, error) {
 	actor, err := requireActorFromRequest(ctx, req)
 	if err != nil {
 		return nil, err
@@ -303,13 +303,13 @@ func (h *GroupHandler) AcceptInvitation(ctx context.Context, req *useradminv1.Ac
 		return nil, ToGRPCError(err)
 	}
 	return &useradminv1.AcceptInvitationResponse{
-		Membership:     GroupMemberToProto(out.Membership),
+		Membership:     groupMemberToProto(out.Membership),
 		ServiceVersion: out.ServiceVersion,
 	}, nil
 }
 
 // RemoveMember implements [useradminv1.GroupServiceServer].
-func (h *GroupHandler) RemoveMember(ctx context.Context, req *useradminv1.RemoveMemberRequest) (*useradminv1.RemoveMemberResponse, error) {
+func (h *groupHandler) RemoveMember(ctx context.Context, req *useradminv1.RemoveMemberRequest) (*useradminv1.RemoveMemberResponse, error) {
 	actor, groupID, err := requireActorAndGroupID(ctx, req)
 	if err != nil {
 		return nil, err
@@ -329,13 +329,13 @@ func (h *GroupHandler) RemoveMember(ctx context.Context, req *useradminv1.Remove
 		return nil, ToGRPCError(err)
 	}
 	return &useradminv1.RemoveMemberResponse{
-		Membership:     GroupMemberToProto(out.Membership),
+		Membership:     groupMemberToProto(out.Membership),
 		ServiceVersion: out.ServiceVersion,
 	}, nil
 }
 
 // SelectGroupCharacter implements [useradminv1.GroupServiceServer].
-func (h *GroupHandler) SelectGroupCharacter(ctx context.Context, req *useradminv1.SelectGroupCharacterRequest) (*useradminv1.SelectGroupCharacterResponse, error) {
+func (h *groupHandler) SelectGroupCharacter(ctx context.Context, req *useradminv1.SelectGroupCharacterRequest) (*useradminv1.SelectGroupCharacterResponse, error) {
 	actor, groupID, err := requireActorAndGroupID(ctx, req)
 	if err != nil {
 		return nil, err
@@ -354,20 +354,20 @@ func (h *GroupHandler) SelectGroupCharacter(ctx context.Context, req *useradminv
 		return nil, ToGRPCError(err)
 	}
 	return &useradminv1.SelectGroupCharacterResponse{
-		Membership:     GroupMemberToProto(out.Membership),
+		Membership:     groupMemberToProto(out.Membership),
 		ServiceVersion: out.ServiceVersion,
 	}, nil
 }
 
 // TransferGroupCharacterSeat implements [useradminv1.GroupServiceServer].
-func (h *GroupHandler) TransferGroupCharacterSeat(ctx context.Context, req *useradminv1.TransferGroupCharacterSeatRequest) (*useradminv1.TransferGroupCharacterSeatResponse, error) {
+func (h *groupHandler) TransferGroupCharacterSeat(ctx context.Context, req *useradminv1.TransferGroupCharacterSeatRequest) (*useradminv1.TransferGroupCharacterSeatResponse, error) {
 	if req == nil {
 		return nil, ToGRPCError(fmt.Errorf("%w: request must not be nil", domain.ErrInvalidArgument))
 	}
 
 	var actorPtr *service.Actor
 	if pbActor := req.GetActor(); pbActor != nil {
-		parsedActor, err := ActorFromProto(ctx, pbActor)
+		parsedActor, err := actorFromProto(ctx, pbActor)
 		if err != nil {
 			return nil, ToGRPCError(err)
 		}
@@ -409,7 +409,7 @@ func (h *GroupHandler) TransferGroupCharacterSeat(ctx context.Context, req *user
 
 	pbMembers := make([]*useradminv1.GroupMember, 0, len(out.UpdatedMemberships))
 	for _, m := range out.UpdatedMemberships {
-		pbMembers = append(pbMembers, GroupMemberToProto(m))
+		pbMembers = append(pbMembers, groupMemberToProto(m))
 	}
 	return &useradminv1.TransferGroupCharacterSeatResponse{
 		UpdatedMemberships: pbMembers,
@@ -418,7 +418,7 @@ func (h *GroupHandler) TransferGroupCharacterSeat(ctx context.Context, req *user
 }
 
 // ActivateGroupNpc implements [useradminv1.GroupServiceServer].
-func (h *GroupHandler) ActivateGroupNpc(ctx context.Context, req *useradminv1.ActivateGroupNpcRequest) (*useradminv1.ActivateGroupNpcResponse, error) {
+func (h *groupHandler) ActivateGroupNpc(ctx context.Context, req *useradminv1.ActivateGroupNpcRequest) (*useradminv1.ActivateGroupNpcResponse, error) {
 	actor, groupID, err := requireActorAndGroupID(ctx, req)
 	if err != nil {
 		return nil, err
@@ -444,7 +444,7 @@ func (h *GroupHandler) ActivateGroupNpc(ctx context.Context, req *useradminv1.Ac
 }
 
 // ApproveNpcOwnershipClaim implements [useradminv1.GroupServiceServer].
-func (h *GroupHandler) ApproveNpcOwnershipClaim(ctx context.Context, req *useradminv1.ApproveNpcOwnershipClaimRequest) (*useradminv1.ApproveNpcOwnershipClaimResponse, error) {
+func (h *groupHandler) ApproveNpcOwnershipClaim(ctx context.Context, req *useradminv1.ApproveNpcOwnershipClaimRequest) (*useradminv1.ApproveNpcOwnershipClaimResponse, error) {
 	actor, groupID, err := requireActorAndGroupID(ctx, req)
 	if err != nil {
 		return nil, err
@@ -479,7 +479,7 @@ func (h *GroupHandler) ApproveNpcOwnershipClaim(ctx context.Context, req *userad
 }
 
 // ListGroupMembers implements [useradminv1.GroupServiceServer].
-func (h *GroupHandler) ListGroupMembers(ctx context.Context, req *useradminv1.ListGroupMembersRequest) (*useradminv1.ListGroupMembersResponse, error) {
+func (h *groupHandler) ListGroupMembers(ctx context.Context, req *useradminv1.ListGroupMembersRequest) (*useradminv1.ListGroupMembersResponse, error) {
 	actor, groupID, err := requireActorAndGroupID(ctx, req)
 	if err != nil {
 		return nil, err
@@ -504,7 +504,7 @@ func (h *GroupHandler) ListGroupMembers(ctx context.Context, req *useradminv1.Li
 
 	pbMembers := make([]*useradminv1.GroupMember, 0, len(out.Members))
 	for _, m := range out.Members {
-		pbMembers = append(pbMembers, GroupMemberToProto(m))
+		pbMembers = append(pbMembers, groupMemberToProto(m))
 	}
 	return &useradminv1.ListGroupMembersResponse{
 		Members: pbMembers,

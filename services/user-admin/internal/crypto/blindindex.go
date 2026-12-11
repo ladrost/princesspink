@@ -15,26 +15,26 @@ import (
 )
 
 var (
-	// ScopeUserEmail scopes HMAC-SHA-384 exact-match email blind indexes in
+	// Scopes HMAC-SHA-384 exact-match email blind indexes in
 	// user_admin.users.email_bidx (ADR-0024).
-	ScopeUserEmail = sharedcrypto.BlindIndexScope{
-		Schema: SchemaName,
+	scopeUserEmail = sharedcrypto.BlindIndexScope{
+		Schema: schemaName,
 		Table:  "users",
 		Column: "email_bidx",
 	}
 
-	// ScopeEmailChangeNewEmail scopes HMAC-SHA-384 pending email blind indexes
+	// Scopes HMAC-SHA-384 pending email blind indexes
 	// in user_admin.email_change_tokens.new_email_bidx (ADR-0024, ADR-0025).
-	ScopeEmailChangeNewEmail = sharedcrypto.BlindIndexScope{
-		Schema: SchemaName,
+	scopeEmailChangeNewEmail = sharedcrypto.BlindIndexScope{
+		Schema: schemaName,
 		Table:  "email_change_tokens",
 		Column: "new_email_bidx",
 	}
 
-	// ScopeSessionUserAgent scopes HMAC-SHA-384 client User-Agent fingerprints
+	// Scopes HMAC-SHA-384 client User-Agent fingerprints
 	// stored in user_admin.sessions.user_agent_hash (ADR-0024).
-	ScopeSessionUserAgent = sharedcrypto.BlindIndexScope{
-		Schema: SchemaName,
+	scopeSessionUserAgent = sharedcrypto.BlindIndexScope{
+		Schema: schemaName,
 		Table:  "sessions",
 		Column: "user_agent_hash",
 	}
@@ -109,7 +109,7 @@ func (b *BlindIndexer) ComputeUserEmail(email string) (sharedcrypto.BlindIndexRe
 	if sharedcrypto.NormalizeValue(email, sharedcrypto.NormalizeEmail) == "" {
 		return sharedcrypto.BlindIndexResult{}, fmt.Errorf("%w: email must not be empty", domain.ErrInvalidArgument)
 	}
-	return b.ring.Compute(ScopeUserEmail, email, sharedcrypto.NormalizeEmail)
+	return b.ring.Compute(scopeUserEmail, email, sharedcrypto.NormalizeEmail)
 }
 
 // LookupUserEmailCandidates returns candidate 48-byte HMAC-SHA-384 blind
@@ -122,7 +122,7 @@ func (b *BlindIndexer) LookupUserEmailCandidates(email string) ([]sharedcrypto.B
 	if sharedcrypto.NormalizeValue(email, sharedcrypto.NormalizeEmail) == "" {
 		return nil, fmt.Errorf("%w: email must not be empty", domain.ErrInvalidArgument)
 	}
-	return b.ring.ComputeAllActiveAndLegacy(ScopeUserEmail, email, sharedcrypto.NormalizeEmail)
+	return b.ring.ComputeAllActiveAndLegacy(scopeUserEmail, email, sharedcrypto.NormalizeEmail)
 }
 
 // ComputeEmailChange computes the active 48-byte HMAC-SHA-384 blind index for
@@ -135,7 +135,7 @@ func (b *BlindIndexer) ComputeEmailChange(newEmail string) (sharedcrypto.BlindIn
 	if sharedcrypto.NormalizeValue(newEmail, sharedcrypto.NormalizeEmail) == "" {
 		return sharedcrypto.BlindIndexResult{}, fmt.Errorf("%w: new email must not be empty", domain.ErrInvalidArgument)
 	}
-	return b.ring.Compute(ScopeEmailChangeNewEmail, newEmail, sharedcrypto.NormalizeEmail)
+	return b.ring.Compute(scopeEmailChangeNewEmail, newEmail, sharedcrypto.NormalizeEmail)
 }
 
 // LookupEmailChangeCandidates returns candidate 48-byte HMAC-SHA-384 blind
@@ -148,7 +148,7 @@ func (b *BlindIndexer) LookupEmailChangeCandidates(newEmail string) ([]sharedcry
 	if sharedcrypto.NormalizeValue(newEmail, sharedcrypto.NormalizeEmail) == "" {
 		return nil, fmt.Errorf("%w: new email must not be empty", domain.ErrInvalidArgument)
 	}
-	return b.ring.ComputeAllActiveAndLegacy(ScopeEmailChangeNewEmail, newEmail, sharedcrypto.NormalizeEmail)
+	return b.ring.ComputeAllActiveAndLegacy(scopeEmailChangeNewEmail, newEmail, sharedcrypto.NormalizeEmail)
 }
 
 // HashUserAgent computes a keyed 48-byte HMAC-SHA-384 fingerprint of a client
@@ -159,7 +159,7 @@ func (b *BlindIndexer) HashUserAgent(userAgent string) ([sharedcrypto.BlindIndex
 	if err := b.ensureReady(); err != nil {
 		return zero, err
 	}
-	res, err := b.ring.Compute(ScopeSessionUserAgent, strings.TrimSpace(userAgent), sharedcrypto.NormalizeNone)
+	res, err := b.ring.Compute(scopeSessionUserAgent, strings.TrimSpace(userAgent), sharedcrypto.NormalizeNone)
 	if err != nil {
 		return zero, fmt.Errorf("compute session user_agent_hash: %w", err)
 	}

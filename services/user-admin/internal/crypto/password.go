@@ -153,10 +153,10 @@ func NewPasswordHasher(cfg svccfg.Argon2Config, schemaRing *sharedcrypto.KeyRing
 	}, nil
 }
 
-// PasswordHashAAD returns the canonical ppenc1 ColumnAAD binding
+// passwordHashAAD returns the canonical ppenc1 ColumnAAD binding
 // user_admin.users.password_hash_enc permanently to userID (ADR-0024).
-func PasswordHashAAD(userID uuid.UserID) sharedcrypto.AAD {
-	return sharedcrypto.ColumnAAD(SchemaName, usersTableName, passwordHashColumnName, userID.String())
+func passwordHashAAD(userID uuid.UserID) sharedcrypto.AAD {
+	return sharedcrypto.ColumnAAD(schemaName, usersTableName, passwordHashColumnName, userID.String())
 }
 
 // HashPassword derives an OWASP Argon2id PHC string for password under the
@@ -177,7 +177,7 @@ func (h *PasswordHasher) HashPassword(ctx context.Context, userID uuid.UserID, p
 	phcBytes := []byte(phc)
 	defer sharedcrypto.ZeroBytes(phcBytes)
 
-	sealed, err := h.schemaRing.Seal(ctx, PasswordHashAAD(userID), phcBytes)
+	sealed, err := h.schemaRing.Seal(ctx, passwordHashAAD(userID), phcBytes)
 	if err != nil {
 		return nil, fmt.Errorf("seal password_hash_enc: %w", err)
 	}
@@ -210,7 +210,7 @@ func (h *PasswordHasher) VerifyPassword(
 		return PasswordVerifyResult{}, fmt.Errorf("%w: sealed password hash is empty", ErrInvalidPasswordHash)
 	}
 
-	plainPHC, err := h.schemaRing.Open(ctx, PasswordHashAAD(userID), sealedHash)
+	plainPHC, err := h.schemaRing.Open(ctx, passwordHashAAD(userID), sealedHash)
 	if err != nil {
 		return PasswordVerifyResult{}, fmt.Errorf("open password_hash_enc: %w", err)
 	}
@@ -282,7 +282,7 @@ func (h *PasswordHasher) SealTombstonePassword(ctx context.Context, userID uuid.
 	}
 	defer sharedcrypto.ZeroBytes(raw)
 
-	sealed, err := h.schemaRing.Seal(ctx, PasswordHashAAD(userID), raw)
+	sealed, err := h.schemaRing.Seal(ctx, passwordHashAAD(userID), raw)
 	if err != nil {
 		return nil, fmt.Errorf("seal password tombstone: %w", err)
 	}
@@ -323,10 +323,10 @@ func (h *PasswordHasher) HashPHC(ctx context.Context, secret string) (string, er
 	})
 }
 
-// VerifyPHC verifies secret against an unsealed Argon2id PHC string under the
+// verifyPHC verifies secret against an unsealed Argon2id PHC string under the
 // bounded concurrency semaphore using constant-time comparison, returning
 // (matched, needsRehash, err).
-func (h *PasswordHasher) VerifyPHC(ctx context.Context, secret, phc string) (bool, bool, error) {
+func (h *PasswordHasher) verifyPHC(ctx context.Context, secret, phc string) (bool, bool, error) {
 	if err := h.ensureReady(ctx); err != nil {
 		return false, false, err
 	}
@@ -336,9 +336,9 @@ func (h *PasswordHasher) VerifyPHC(ctx context.Context, secret, phc string) (boo
 	return h.verifyPHCBytes(ctx, secret, []byte(phc))
 }
 
-// MaxConcurrent returns the configured upper bound on simultaneous Argon2id
+// maxConcurrent returns the configured upper bound on simultaneous Argon2id
 // derivations allowed in this process.
-func (h *PasswordHasher) MaxConcurrent() int {
+func (h *PasswordHasher) maxConcurrent() int {
 	if h == nil {
 		return 0
 	}

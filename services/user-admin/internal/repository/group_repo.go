@@ -1249,7 +1249,7 @@ func (r *GroupRepository) classifyGroupTransitionFailure(ctx context.Context, db
 }
 
 func (r *GroupRepository) sealGroupName(ctx context.Context, groupID uuid.GroupID, name string) ([]byte, error) {
-	aad := crypto.ColumnAAD(SchemaName, groupsTableName, groupsNameCol, groupID.String())
+	aad := crypto.ColumnAAD(schemaName, groupsTableName, groupsNameCol, groupID.String())
 	sealed, err := r.keyRing.Seal(ctx, aad, []byte(name))
 	if err != nil {
 		return nil, fmt.Errorf("seal groups.name_enc: %w", err)
@@ -1258,7 +1258,7 @@ func (r *GroupRepository) sealGroupName(ctx context.Context, groupID uuid.GroupI
 }
 
 func (r *GroupRepository) openGroupName(ctx context.Context, groupID uuid.GroupID, nameEnc []byte) (string, error) {
-	aad := crypto.ColumnAAD(SchemaName, groupsTableName, groupsNameCol, groupID.String())
+	aad := crypto.ColumnAAD(schemaName, groupsTableName, groupsNameCol, groupID.String())
 	plain, err := r.keyRing.Open(ctx, aad, nameEnc)
 	if err != nil {
 		return "", fmt.Errorf("open groups.name_enc: %w", err)
@@ -1274,7 +1274,7 @@ func (r *GroupRepository) sealSimulationConfig(ctx context.Context, groupID uuid
 	if cfg.GMPrivateNotes == "" {
 		return plainBytes, nil
 	}
-	baseAAD := crypto.ColumnAAD(SchemaName, groupsTableName, groupsConfigCol, groupID.String())
+	baseAAD := crypto.ColumnAAD(schemaName, groupsTableName, groupsConfigCol, groupID.String())
 	sealed, err := crypto.SealJSONDocument(ctx, r.keyRing, baseAAD, plainBytes, gmPrivateNotesJSONPointer)
 	if err != nil {
 		return nil, fmt.Errorf("seal simulation_config tier-3 fields: %w", err)
@@ -1298,7 +1298,7 @@ func (r *GroupRepository) openSimulationConfig(ctx context.Context, groupID uuid
 
 	docBytes := raw
 	if rawNotes, hasNotes := probe["gm_private_notes"]; hasNotes && crypto.IsSealedJSONField(rawNotes) {
-		baseAAD := crypto.ColumnAAD(SchemaName, groupsTableName, groupsConfigCol, groupID.String())
+		baseAAD := crypto.ColumnAAD(schemaName, groupsTableName, groupsConfigCol, groupID.String())
 		opened, err := crypto.OpenJSONDocument(ctx, r.keyRing, baseAAD, raw, gmPrivateNotesJSONPointer)
 		if err != nil {
 			return domain.SimulationConfig{}, fmt.Errorf("open simulation_config tier-3 fields: %w", err)

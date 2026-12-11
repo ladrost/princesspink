@@ -20,11 +20,11 @@ import (
 )
 
 const (
-	// ProducerServiceName identifies services/user-admin in EventEnvelope metadata.
-	ProducerServiceName = "user-admin"
+	// Identifies services/user-admin in EventEnvelope metadata.
+	producerServiceName = "user-admin"
 
-	// EventSchemaVersionV1 identifies the v1 Protobuf event contract schema.
-	EventSchemaVersionV1 = "v1"
+	// Identifies the v1 Protobuf event contract schema.
+	eventSchemaVersionV1 = "v1"
 
 	// SubjectSystemBootstrapCompleted is emitted once when initial SYSTEM_ADMIN bootstrap seals user_admin.system_state (ADR-0017).
 	SubjectSystemBootstrapCompleted = "system.bootstrap.completed"
@@ -197,9 +197,9 @@ func enqueueScopedDomainEvent(
 		Subject:         subject,
 		OccurredAt:      timestamppb.New(occurredAt),
 		CorrelationId:   &commonv1.Uuid{Value: correlationID.String()},
-		ProducerService: ProducerServiceName,
+		ProducerService: producerServiceName,
 		ServiceVersion:  serviceVersion,
-		SchemaVersion:   EventSchemaVersionV1,
+		SchemaVersion:   eventSchemaVersionV1,
 		Traceparent:     traceparent,
 		Tracestate:      tracestate,
 		Payload:         packed,

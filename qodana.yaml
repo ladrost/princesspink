@@ -2,20 +2,16 @@
 # JetBrains Qodana configuration for PrincessPink (Go multi-module workspace)
 # Docs: https://www.jetbrains.com/help/qodana/configuration-reference.html
 version: "1.0"
-
 # Run Qodana for Go in native mode so analysis uses the Go 1.27.5+ toolchain
 # installed via actions/setup-go in CI (without relying on gitignored go.work)
 # and natively on Linux developer hosts per ADR-0023, instead of an older Go SDK
 # bundled in the Docker container image.
 linter: qodana-go
 withinDocker: false
-
 # Pre-fetch and verify dependencies across every standalone libs/* and services/*
 # Go module via root Makefile without requiring a root go.mod or go.work file.
 bootstrap: make deps
-
 failThreshold: 0
-
 # Surface License Audit findings in Qodana problems/SARIF output and enforce
 # license compliance as a quality gate (requires Qodana Ultimate Plus).
 raiseLicenseProblems: true
@@ -23,7 +19,6 @@ failureConditions:
   dependencyLicenses:
     failOnProhibited: true
     failOnUnknown: true
-
 # Standard permissive BSD-3-Clause variant used by github.com/klauspost/compress
 # (classified as Permissive in Qodana's license dictionary but uncategorized in
 # the default BSD-3-Clause compatibility matrix).
@@ -32,7 +27,6 @@ licenseRules:
       - "BSD-3-Clause"
     allowed:
       - "BSD-3-CLAUSE-NO-TRADEMARK"
-
 # Unlinked upstream test-only transitive dependencies absent from PrincessPink
 # runtime and test build graphs on linux/amd64 and linux/arm64; scoped here
 # rather than allowing MPL-2.0 globally in licenseRules so real copyleft
@@ -45,7 +39,6 @@ licenseRules:
 dependencyIgnores:
   - name: "github.com/hashicorp/golang-lru/v2"
   - name: "pgregory.net/rapid"
-
 # All Go source code in github.com/opencontainers/go-digest (testcontainers-go
 # integration-test dependency) is Apache-2.0 (LICENSE); its repository also
 # ships CC-BY-SA-4.0 (LICENSE.docs) exclusively for README.md/CONTRIBUTING.md,
@@ -56,7 +49,6 @@ dependencyOverrides:
     version: "v1.0.0"
     licenses:
       - key: "Apache-2.0"
-
 profile:
   name: qodana.recommended
   inspections:
@@ -92,8 +84,41 @@ profile:
       ignore:
         - "libs/**"
     - inspection: GoUnnecessarilyExportedIdentifiers
+      enabled: true
       ignore:
         - "libs/**"
+        # Main binary build-metadata vars injected via Makefile `-ldflags -X`.
+        - "services/user-admin/cmd/user-admin/main.go"
+        # Exported internal API return types, consumer-side *Deps store interfaces,
+        # SimulationConfig sub-structs, sibling NATS/GDPR enums, and integration-tested
+        # repository methods that must remain exported to satisfy golangci-lint
+        # (`revive` unexported-return / `unused`) and Phase 1 integration tests.
+        - "services/user-admin/internal/config/config.go"
+        - "services/user-admin/internal/crypto/jwt.go"
+        - "services/user-admin/internal/crypto/password.go"
+        - "services/user-admin/internal/crypto/totp.go"
+        - "services/user-admin/internal/crypto/webauthn.go"
+        - "services/user-admin/internal/domain/entities.go"
+        - "services/user-admin/internal/domain/enums.go"
+        - "services/user-admin/internal/domain/group_config.go"
+        - "services/user-admin/internal/outbox/relay.go"
+        - "services/user-admin/internal/repository/audit.go"
+        - "services/user-admin/internal/repository/governance_repo.go"
+        - "services/user-admin/internal/repository/keys.go"
+        - "services/user-admin/internal/repository/migrate.go"
+        - "services/user-admin/internal/repository/user_erasure_key_store.go"
+        - "services/user-admin/internal/service/auth_ports.go"
+        - "services/user-admin/internal/service/auth_service.go"
+        - "services/user-admin/internal/service/challenges.go"
+        - "services/user-admin/internal/service/eco_policy_service.go"
+        - "services/user-admin/internal/service/events.go"
+        - "services/user-admin/internal/service/governance_ports.go"
+        - "services/user-admin/internal/service/governance_service.go"
+        - "services/user-admin/internal/service/group_service.go"
+        - "services/user-admin/internal/service/presence.go"
+        - "services/user-admin/internal/service/user_service.go"
+        - "services/user-admin/internal/testkit/group_store.go"
+        - "services/user-admin/internal/testkit/harness.go"
     # Idiomatic Go value types (like stdlib time.Time / netip.Addr) must define
     # value receivers for String/LogValue/Value/Marshal* and pointer receivers
     # for Scan/Unmarshal*.
@@ -106,11 +131,210 @@ profile:
         - "libs/config/encryption.go"
         - "libs/config/blocks.go"
         - "libs/config/transport.go"
+    # Additional Go modernization, correctness, module, template, and SQL
+    # inspections enabled ahead of the ALL-group block so generated code is
+    # never analyzed by any of them.
+    - inspection: GoTypeParameterInLowerCase
+      enabled: true
+    - inspection: GoFixErrorsAsType
+      enabled: true
+    - inspection: GoFixStringsCutPrefix
+      enabled: true
+    - inspection: GoFixAny
+      enabled: true
+    - inspection: GoFixStdIterators
+      enabled: true
+    - inspection: GoFixOmitZero
+      enabled: true
+    - inspection: GoFixReflectTypeFor
+      enabled: true
+    - inspection: GoFixSlicesSort
+      enabled: true
+    - inspection: GoFixStringsCut
+      enabled: true
+    - inspection: GoFixStringsSeq
+      enabled: true
+    - inspection: GoFixHostPort
+      enabled: true
+    - inspection: GoFixSlicesBackward
+      enabled: true
+    - inspection: GoFixMinMax
+      enabled: true
+    - inspection: GoFixRangeInt
+      enabled: true
+    - inspection: GoFixInline
+      enabled: true
+    - inspection: GoFixBuildTag
+      enabled: true
+    - inspection: GoFixMapsLoop
+      enabled: true
+    - inspection: GoFixEmbedLit
+      enabled: true
+    - inspection: GoFixPlusBuild
+      enabled: true
+    - inspection: GoFixUnsafeFuncs
+      enabled: true
+    - inspection: GoFixNewExpr
+      enabled: true
+    - inspection: GoFixAtomicTypes
+      enabled: true
+    - inspection: GoFixForVar
+      enabled: true
+    - inspection: GoFixSlicesContains
+      enabled: true
+    - inspection: GoFixStringsBuilder
+      enabled: true
+    - inspection: GoFixTestingContext
+      enabled: true
+    - inspection: GoFixWaitGroup
+      enabled: true
+    - inspection: GoNilness
+      enabled: true
+    - inspection: GoShadowedVar
+      enabled: true
+    - inspection: GoVulnerableCodeUsages
+      enabled: true
+    - inspection: VgoUnusedDependency
+      enabled: true
+    - inspection: VgoDependencyDeprecated
+      enabled: true
+    - inspection: VgoRequireDirectivesMerge
+      enabled: true
+    - inspection: VgoDependencyVersionRetracted
+      enabled: true
+    - inspection: VgoMigrateFromReplacesToWorkspace
+      enabled: true
+    - inspection: VgoUnresolvedIgnorePath
+      enabled: true
+    - inspection: GoTemplateDuplicateVariable
+      enabled: true
+    - inspection: GoTemplateUnknownVariable
+      enabled: true
+    - inspection: PgSelectFromProcedureInspection
+      enabled: true
+    - inspection: SqlAddNotNullColumnInspection
+      enabled: true
+    - inspection: SqlAggregatesInspection
+      enabled: true
+    - inspection: CrossQueryAmbiguousDataSourceInspection
+      enabled: true
+    - inspection: SqlAmbiguousColumnInspection
+      enabled: true
+    - inspection: SqlAutoIncrementDuplicateInspection
+      enabled: true
+    - inspection: SqlCheckUsingColumnsInspection
+      enabled: true
+    - inspection: SqlShadowingAliasInspection
+      enabled: true
+    - inspection: SqlShouldBeInGroupByInspection
+      enabled: true
+    - inspection: SqlConstantExpressionInspection
+      enabled: true
+    - inspection: SqlSingleSessionModeInspection
+      enabled: true
+    - inspection: SqlCurrentSchemaInspection
+      enabled: true
+    - inspection: SqlWithoutWhereInspection
+      enabled: true
+    - inspection: SqlDeprecateTypeInspection
+      enabled: true
+    - inspection: SqlDuplicateColumnInspection
+      enabled: true
+    - inspection: SqlDerivedTableAliasInspection
+      enabled: true
+    - inspection: SqlJoinCountInspection
+      enabled: true
+    - inspection: SqlSignatureInspection
+      enabled: true
+    - inspection: SqlIdentifierInspection
+      enabled: true
+    - inspection: SqlDtInspection
+      enabled: true
+    - inspection: SqlIllegalCursorStateInspection
+      enabled: true
+    - inspection: SqlStringLengthExceededInspection
+      enabled: true
+    - inspection: SqlDropIndexedColumnInspection
+      enabled: true
+    - inspection: SqlInsertNullIntoNotNullInspection
+      enabled: true
+    - inspection: SqlInsertIntoGeneratedColumnInspection
+      enabled: true
+    - inspection: SqlMisleadingReferenceInspection
+      enabled: true
+    - inspection: SqlMissingColumnAliasesInspection
+      enabled: true
+    - inspection: SqlMissingReturnInspection
+      enabled: true
+    - inspection: SqlMultipleLimitClausesInspection
+      enabled: true
+    - inspection: SqlNamedArgumentsInspection
+      enabled: true
+    - inspection: SqlNoDataSourceInspection
+      enabled: true
+    - inspection: SqlRedundantAliasInspection
+      enabled: true
+    - inspection: SqlRedundantCodeInCoalesceInspection
+      enabled: true
+    - inspection: SqlRedundantElseNullInspection
+      enabled: true
+    - inspection: SqlRedundantOrderingDirectionInspection
+      enabled: true
+    - inspection: SqlRedundantLimitInspection
+      enabled: true
+    - inspection: SqlDialectInspection
+      enabled: true
+    - inspection: SqlStorageInspection
+      enabled: true
+    - inspection: SqlSideEffectsInspection
+      enabled: true
+    - inspection: SqlTriggerTransitionInspection
+      enabled: true
+    - inspection: SqlTypeInspection
+      enabled: true
+    - inspection: SqlUnicodeStringLiteralInspection
+      enabled: true
+    - inspection: SqlUnreachableCodeInspection
+      enabled: true
+    - inspection: SqlResolveInspection
+      enabled: true
+    - inspection: SqlJoinWithoutOnInspection
+      enabled: true
+    - inspection: SqlUnusedCteInspection
+      enabled: true
+    - inspection: SqlUnusedSubqueryItemInspection
+      enabled: true
+    - inspection: SqlUnusedVariableInspection
+      enabled: true
+    - inspection: SqlGotoInspection
+      enabled: true
+    - inspection: SqlTransactionStatementInTriggerInspection
+      enabled: true
+    - inspection: SqlCaseVsCoalesceInspection
+      enabled: true
+    - inspection: SqlCaseVsIfInspection
+      enabled: true
+    - inspection: SqlCallNotationInspection
+      enabled: true
+    - inspection: SqlInsertValuesInspection
+      enabled: true
+    - inspection: GoConvertStringLiterals
+      enabled: true
+    - inspection: GoStructLayout
+      enabled: true
+    - inspection: GoInterfaceToAny
+      enabled: true
+    - inspection: GoContextTodo
+      enabled: true
     # Keep ALL-group exclusions last so they override every enabled inspection
-    # (including the compulsory ADR-0014 doc inspections above).
+    # (including the compulsory ADR-0014 doc inspections and the additional
+    # Go/SQL inspections above) and exclude all generated Protobuf/Go code.
     - group: ALL
       ignore:
         - "libs/proto/gen"
+        - "libs/proto/gen/**"
+        - "**/*.pb.go"
+        - "**/*_gen.go"
         - "bin"
         - ".coverage"
         - ".local"

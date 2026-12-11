@@ -248,7 +248,7 @@ func (r *AuditRecorder) sealRequiredState(ctx context.Context, auditID uuid.UUID
 	if err != nil {
 		return nil, fmt.Errorf("marshal sanitized audit state: %w", err)
 	}
-	aad := crypto.ColumnAAD(SchemaName, auditTableName, column, auditID.String())
+	aad := crypto.ColumnAAD(schemaName, auditTableName, column, auditID.String())
 	ciphertext, err := r.keyRing.Seal(ctx, aad, encoded)
 	if err != nil {
 		return nil, fmt.Errorf("aead seal %s: %w", column, err)
@@ -260,7 +260,7 @@ func (r *AuditRecorder) openOptionalState(ctx context.Context, auditID uuid.UUID
 	if len(ciphertext) == 0 {
 		return nil, nil
 	}
-	aad := crypto.ColumnAAD(SchemaName, auditTableName, column, auditID.String())
+	aad := crypto.ColumnAAD(schemaName, auditTableName, column, auditID.String())
 	plain, err := r.keyRing.Open(ctx, aad, ciphertext)
 	if err != nil {
 		return nil, fmt.Errorf("aead open %s: %w", column, err)

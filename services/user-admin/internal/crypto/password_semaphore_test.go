@@ -42,8 +42,8 @@ func TestPasswordHasherSemaphoreDeterministicallyCapsConcurrency(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewPasswordHasher(): %v", err)
 	}
-	if cap(hasher.sem) != 2 || hasher.MaxConcurrent() != 2 {
-		t.Fatalf("semaphore capacity = %d (MaxConcurrent=%d), want 2", cap(hasher.sem), hasher.MaxConcurrent())
+	if cap(hasher.sem) != 2 || hasher.maxConcurrent() != 2 {
+		t.Fatalf("semaphore capacity = %d (MaxConcurrent=%d), want 2", cap(hasher.sem), hasher.maxConcurrent())
 	}
 
 	userID, err := uuid.NewUserID()

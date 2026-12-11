@@ -29,14 +29,14 @@ const (
 	mfaCredentialsTableName = "mfa_credentials"
 	totpSecretColumnName    = "encrypted_secret"
 
-	// TOTPDigits is the RFC 6238 digit length enforced by user-admin (6 digits; ADR-0010).
-	TOTPDigits = 6
+	// RFC 6238 digit length enforced by user-admin (6 digits; ADR-0010).
+	totpDigits = 6
 
-	// TOTPPeriodSeconds is the RFC 6238 time-step period in seconds (30s; ADR-0010).
-	TOTPPeriodSeconds int64 = 30
+	// RFC 6238 time-step period in seconds (30s; ADR-0010).
+	totpPeriodSeconds int64 = 30
 
-	// TOTPSkewSteps is the permitted +/-1 time-step verification window (ADR-0010).
-	TOTPSkewSteps int64 = 1
+	// Permitted +/-1 time-step verification window (ADR-0010).
+	totpSkewSteps int64 = 1
 
 	// TOTPSecretBytes is the CSPRNG TOTP shared-secret length (160 bits per RFC 4226 §4).
 	TOTPSecretBytes = 20
@@ -176,18 +176,18 @@ func NewTOTPEngine(issuer string, schemaRing *sharedcrypto.KeyRing, opts ...TOTP
 	return eng, nil
 }
 
-// TOTPSecretAAD builds the canonical ppenc1 AAD binding
+// totpSecretAAD builds the canonical ppenc1 AAD binding
 // user_admin.mfa_credentials.encrypted_secret permanently to both credentialID
 // (row PK) and userID (owner), preventing both same-user and cross-user row
 // swapping (ADR-0024).
-func TOTPSecretAAD(userID uuid.UserID, credentialID uuid.UUID) (sharedcrypto.AAD, error) {
+func totpSecretAAD(userID uuid.UserID, credentialID uuid.UUID) (sharedcrypto.AAD, error) {
 	if userID.IsNil() {
 		return sharedcrypto.AAD{}, fmt.Errorf("%w: user_id must not be nil", domain.ErrInvalidArgument)
 	}
 	if credentialID.IsNil() {
 		return sharedcrypto.AAD{}, fmt.Errorf("%w: credential_id must not be nil", domain.ErrInvalidArgument)
 	}
-	return sharedcrypto.ScopedColumnAAD(SchemaName, mfaCredentialsTableName, totpSecretColumnName, credentialID.String(), userID.String()), nil
+	return sharedcrypto.ScopedColumnAAD(schemaName, mfaCredentialsTableName, totpSecretColumnName, credentialID.String(), userID.String()), nil
 }
 
 // Enroll generates a fresh 160-bit CSPRNG TOTP secret, seals it into a
@@ -226,7 +226,7 @@ func (e *TOTPEngine) Enroll(
 	}
 	defer sharedcrypto.ZeroBytes(secret)
 
-	sealed, err := e.SealSecret(ctx, userID, credentialID, secret)
+	sealed, err := e.sealSecret(ctx, userID, credentialID, secret)
 	if err != nil {
 		return TOTPEnrollment{}, err
 	}
@@ -239,14 +239,14 @@ func (e *TOTPEngine) Enroll(
 		EncryptedSecret: sealed,
 		OtpauthURI:      uri,
 		Algorithm:       e.alg,
-		PeriodSeconds:   TOTPPeriodSeconds,
-		Digits:          TOTPDigits,
+		PeriodSeconds:   totpPeriodSeconds,
+		Digits:          totpDigits,
 	}, nil
 }
 
-// SealSecret encrypts a raw TOTP shared secret (>= 16 bytes) into a row-bound
+// sealSecret encrypts a raw TOTP shared secret (>= 16 bytes) into a row-bound
 // ppenc1 AEAD ciphertext for user_admin.mfa_credentials.encrypted_secret.
-func (e *TOTPEngine) SealSecret(
+func (e *TOTPEngine) sealSecret(
 	ctx context.Context,
 	userID uuid.UserID,
 	credentialID uuid.UUID,
@@ -258,7 +258,7 @@ func (e *TOTPEngine) SealSecret(
 	if len(rawSecret) < minTOTPSecretBytes {
 		return nil, fmt.Errorf("%w: totp secret length %d below minimum %d bytes", sharedcrypto.ErrInvalidKey, len(rawSecret), minTOTPSecretBytes)
 	}
-	aad, err := TOTPSecretAAD(userID, credentialID)
+	aad, err := totpSecretAAD(userID, credentialID)
 	if err != nil {
 		return nil, err
 	}
@@ -289,7 +289,7 @@ func (e *TOTPEngine) VerifyCode(
 		return 0, err
 	}
 	if !isSixDigitASCII(candidateCode) {
-		return 0, fmt.Errorf("%w: expected %d ASCII digits", ErrInvalidTOTPCode, TOTPDigits)
+		return 0, fmt.Errorf("%w: expected %d ASCII digits", ErrInvalidTOTPCode, totpDigits)
 	}
 	unixSec := now.UTC().Unix()
 	if unixSec < 0 {
@@ -299,7 +299,7 @@ func (e *TOTPEngine) VerifyCode(
 		return 0, fmt.Errorf("%w: encrypted TOTP secret is empty", domain.ErrInvalidArgument)
 	}
 
-	aad, err := TOTPSecretAAD(userID, credentialID)
+	aad, err := totpSecretAAD(userID, credentialID)
 	if err != nil {
 		return 0, err
 	}
@@ -313,7 +313,7 @@ func (e *TOTPEngine) VerifyCode(
 		return 0, fmt.Errorf("%w: decrypted totp secret length %d invalid", sharedcrypto.ErrInvalidKey, len(secret))
 	}
 
-	currentStep := unixSec / TOTPPeriodSeconds
+	currentStep := unixSec / totpPeriodSeconds
 	var (
 		matchedAny     bool
 		hasFreshMatch  bool
@@ -322,7 +322,7 @@ func (e *TOTPEngine) VerifyCode(
 
 	// Evaluate every step in [currentStep-1, currentStep+1] without early
 	// return so verification latency does not leak which clock skew step matched.
-	for offset := -TOTPSkewSteps; offset <= TOTPSkewSteps; offset++ {
+	for offset := -totpSkewSteps; offset <= totpSkewSteps; offset++ {
 		step := currentStep + offset
 		if step < 0 {
 			continue
@@ -362,7 +362,7 @@ func (e *TOTPEngine) GenerateCode(secret []byte, at time.Time) (code string, tim
 	if unixSec < 0 {
 		return "", 0, fmt.Errorf("%w: timestamp precedes Unix epoch", domain.ErrInvalidArgument)
 	}
-	step := unixSec / TOTPPeriodSeconds
+	step := unixSec / totpPeriodSeconds
 	return computeTOTPCode(e.alg, secret, uint64(step)), step, nil
 }
 
@@ -371,7 +371,7 @@ func (e *TOTPEngine) String() string {
 	if e == nil {
 		return "TOTPEngine{<nil>}"
 	}
-	return fmt.Sprintf("TOTPEngine{issuer=%q alg=%s period=%ds digits=%d}", e.issuer, e.alg, TOTPPeriodSeconds, TOTPDigits)
+	return fmt.Sprintf("TOTPEngine{issuer=%q alg=%s period=%ds digits=%d}", e.issuer, e.alg, totpPeriodSeconds, totpDigits)
 }
 
 // GoString implements [fmt.GoStringer] and emits only non-secret configuration.
@@ -387,8 +387,8 @@ func (e *TOTPEngine) LogValue() slog.Value {
 	return slog.GroupValue(
 		slog.String("issuer", e.issuer),
 		slog.String("algorithm", e.alg.String()),
-		slog.Int64("period_seconds", TOTPPeriodSeconds),
-		slog.Int("digits", TOTPDigits),
+		slog.Int64("period_seconds", totpPeriodSeconds),
+		slog.Int("digits", totpDigits),
 	)
 }
 
@@ -433,7 +433,7 @@ func computeTOTPCode(alg TOTPAlgorithm, secret []byte, counter uint64) string {
 }
 
 func isSixDigitASCII(s string) bool {
-	if len(s) != TOTPDigits {
+	if len(s) != totpDigits {
 		return false
 	}
 	for i := range len(s) {
@@ -450,7 +450,7 @@ func formatOTPAuthURI(issuer, accountLabel, base32Secret string, alg TOTPAlgorit
 	q.Set("secret", base32Secret)
 	q.Set("issuer", issuer)
 	q.Set("algorithm", alg.String())
-	q.Set("digits", strconv.Itoa(TOTPDigits))
-	q.Set("period", strconv.FormatInt(TOTPPeriodSeconds, 10))
+	q.Set("digits", strconv.Itoa(totpDigits))
+	q.Set("period", strconv.FormatInt(totpPeriodSeconds, 10))
 	return "otpauth://totp/" + label + "?" + q.Encode()
 }

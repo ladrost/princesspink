@@ -34,6 +34,9 @@ type OptionalConsentSelection struct {
 
 // RegisterInput carries validated public SignUp parameters for [AuthService.Register].
 type RegisterInput struct {
+	// OptionalConsents lists optional unbundled Art. 6(1)(a) consent selections (default false).
+	OptionalConsents []OptionalConsentSelection
+
 	// Email is the registrant's email address (normalized and encrypted at rest).
 	Email string
 
@@ -47,24 +50,21 @@ type RegisterInput struct {
 	// any other value is rejected and audit-logged as REGISTRATION_PRIVILEGE_REJECTED.
 	Role domain.Role
 
-	// RoleTampered indicates that the wire transport received an out-of-range
-	// or privileged registration role value (such as GAME_MASTER or SYSTEM_ADMIN).
-	RoleTampered bool
-
 	// PrivacyPolicyVersion identifies the acknowledged /privacy revision (GDPR Art. 13/14).
 	PrivacyPolicyVersion string
 
 	// PrivacyPolicyContentSHA384 is the 96-char hex SHA-384 digest of the acknowledged /privacy page.
 	PrivacyPolicyContentSHA384 string
 
-	// AgeThresholdAttested confirms the user meets MIN_USER_AGE_YEARS without collecting birthdates (GDPR Art. 8).
-	AgeThresholdAttested bool
-
-	// OptionalConsents lists optional unbundled Art. 6(1)(a) consent selections (default false).
-	OptionalConsents []OptionalConsentSelection
-
 	// CorrelationID links the registration flow across gRPC, audit, and NATS.
 	CorrelationID uuid.CorrelationID
+
+	// RoleTampered indicates that the wire transport received an out-of-range
+	// or privileged registration role value (such as GAME_MASTER or SYSTEM_ADMIN).
+	RoleTampered bool
+
+	// AgeThresholdAttested confirms the user meets MIN_USER_AGE_YEARS without collecting birthdates (GDPR Art. 8).
+	AgeThresholdAttested bool
 }
 
 // RegisterOutput holds the sanitized profile returned by [AuthService.Register].

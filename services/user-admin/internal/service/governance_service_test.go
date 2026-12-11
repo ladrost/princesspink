@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -751,10 +752,8 @@ func TestRevokeGMBanUnbanAndPausedGroupRecovery(t *testing.T) {
 
 func assertContainsSubject(t *testing.T, subjects []string, want string) {
 	t.Helper()
-	for _, s := range subjects {
-		if s == want {
-			return
-		}
+	if slices.Contains(subjects, want) {
+		return
 	}
 	t.Fatalf("expected outbox subject %q in %v", want, subjects)
 }

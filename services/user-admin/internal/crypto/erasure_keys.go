@@ -50,9 +50,9 @@ var (
 	PIIColumnGdprExportPayload = UserPIIColumn{Table: "gdpr_export_artifacts", Column: "payload_enc"}
 )
 
-// IsAllowed reports whether c belongs to the closed set of seven direct user
+// isAllowed reports whether c belongs to the closed set of seven direct user
 // PII columns governed by per-user crypto-shredding keys (ADR-0025 §3.1).
-func (c UserPIIColumn) IsAllowed() bool {
+func (c UserPIIColumn) isAllowed() bool {
 	switch c {
 	case PIIColumnUserEmail,
 		PIIColumnUserDisplayName,
@@ -69,7 +69,7 @@ func (c UserPIIColumn) IsAllowed() bool {
 
 // String returns the canonical "<schema>.<table>.<column>" label for c.
 func (c UserPIIColumn) String() string {
-	return SchemaName + "." + c.Table + "." + c.Column
+	return schemaName + "." + c.Table + "." + c.Column
 }
 
 // UserErasureKeyRecord represents a persisted row in
@@ -195,12 +195,12 @@ func NewUserErasureKeyManager(
 	return mgr, nil
 }
 
-// UserPIIAAD builds the canonical structured AAD binding a per-user encrypted
+// userPIIAAD builds the canonical structured AAD binding a per-user encrypted
 // PII column permanently to (schema, table, column, row_id, user_id) and
 // deriving a distinct per-column HKDF-SHA-384 subkey via libs/crypto
 // (ADR-0024 §3.2, ADR-0025 §3.1).
-func UserPIIAAD(col UserPIIColumn, rowID uuid.UUID, userID uuid.UserID) (sharedcrypto.AAD, error) {
-	if !col.IsAllowed() {
+func userPIIAAD(col UserPIIColumn, rowID uuid.UUID, userID uuid.UserID) (sharedcrypto.AAD, error) {
+	if !col.isAllowed() {
 		return sharedcrypto.AAD{}, fmt.Errorf("%w: %s", ErrDisallowedPIIColumn, col)
 	}
 	if rowID.IsNil() {
@@ -209,7 +209,7 @@ func UserPIIAAD(col UserPIIColumn, rowID uuid.UUID, userID uuid.UserID) (sharedc
 	if userID.IsNil() {
 		return sharedcrypto.AAD{}, fmt.Errorf("%w: user_id must not be nil", domain.ErrInvalidArgument)
 	}
-	return sharedcrypto.ScopedColumnAAD(SchemaName, col.Table, col.Column, rowID.String(), userID.String()), nil
+	return sharedcrypto.ScopedColumnAAD(schemaName, col.Table, col.Column, rowID.String(), userID.String()), nil
 }
 
 // GenerateWrappedUserKey generates a fresh cryptographically random 256-bit
@@ -366,7 +366,7 @@ func (m *UserErasureKeyManager) loadKeyRecord(
 	if err := m.ensureReady(ctx); err != nil {
 		return UserErasureKeyRecord{}, err
 	}
-	if _, err := UserPIIAAD(col, rowID, userID); err != nil {
+	if _, err := userPIIAAD(col, rowID, userID); err != nil {
 		return UserErasureKeyRecord{}, err
 	}
 	record, err := m.store.GetUserErasureKey(ctx, userID)
@@ -385,7 +385,7 @@ func (m *UserErasureKeyManager) withTransientUserRing(
 	if m == nil || m.kek == nil {
 		return nil, fmt.Errorf("%w: user erasure key manager is not initialized", domain.ErrFailedPrecondition)
 	}
-	aad, err := UserPIIAAD(col, rowID, record.UserID)
+	aad, err := userPIIAAD(col, rowID, record.UserID)
 	if err != nil {
 		return nil, err
 	}
@@ -466,5 +466,5 @@ func (m *UserErasureKeyManager) openTransientUserRing(record UserErasureKeyRecor
 }
 
 func userDEKWrapContext(userID uuid.UserID) []byte {
-	return fmt.Appendf(nil, "princesspink:v1:%s.user_erasure_keys:%s", SchemaName, userID.String())
+	return fmt.Appendf(nil, "princesspink:v1:%s.user_erasure_keys:%s", schemaName, userID.String())
 }

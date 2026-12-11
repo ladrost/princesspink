@@ -84,19 +84,19 @@ func newTestTelemetry(t *testing.T) (*telemetry.Runtime, *tracetest.InMemoryExpo
 }
 
 type capturedRPC struct {
-	traceID          trace.TraceID
 	baggageTier      string
+	peerVersion      string
+	peerCN           string
+	remainingTimeout time.Duration
+	tlsVersion       uint16
+	tlsCurveID       tls.CurveID
+	traceID          trace.TraceID
 	corrID           uuid.CorrelationID
 	userID           uuid.UserID
 	groupID          uuid.GroupID
 	charID           uuid.CharacterID
 	worldID          uuid.WorldServerID
-	peerVersion      string
 	hasDeadline      bool
-	remainingTimeout time.Duration
-	tlsVersion       uint16
-	tlsCurveID       tls.CurveID
-	peerCN           string
 }
 
 type testAuthService struct {

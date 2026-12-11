@@ -37,34 +37,34 @@ const (
 	// MaxAccessTokenTTL caps access JWT lifetimes to 15 minutes (ADR-0010).
 	MaxAccessTokenTTL = 15 * time.Minute
 
-	// MaxMFAStepUpAge caps fresh MFA step-up validity to 5 minutes (ADR-0016, ADR-0025).
-	MaxMFAStepUpAge = 5 * time.Minute
+	// Caps fresh MFA step-up validity to 5 minutes (ADR-0016, ADR-0025).
+	maxMFAStepUpAge = 5 * time.Minute
 
-	// MinGDPRAgeYears is the lowest GDPR Art. 8 digital age of consent permitted in the EU.
-	MinGDPRAgeYears = 13
+	// Lowest GDPR Art. 8 digital age of consent permitted in the EU.
+	minGDPRAgeYears = 13
 
-	// MaxGDPRAgeYears caps the configurable digital age attestation threshold.
-	MaxGDPRAgeYears = 21
+	// Caps the configurable digital age attestation threshold.
+	maxGDPRAgeYears = 21
 
-	// MaxGDPRErasureGracePeriod bounds Art. 17 erasure grace period strictly below
+	// Bounds Art. 17 erasure grace period strictly below
 	// the 30-day statutory Art. 12(3) deadline (ADR-0025).
-	MaxGDPRErasureGracePeriod = 29 * 24 * time.Hour
+	maxGDPRErasureGracePeriod = 29 * 24 * time.Hour
 
-	// MaxGDPRExportTTL bounds Art. 15/20 encrypted export artifact retention (ADR-0025).
-	MaxGDPRExportTTL = 7 * 24 * time.Hour
+	// Bounds Art. 15/20 encrypted export artifact retention (ADR-0025).
+	maxGDPRExportTTL = 7 * 24 * time.Hour
 
-	// MinGDPRAuditRetentionDays is the minimum security accountability log retention window.
-	MinGDPRAuditRetentionDays = 30
+	// Minimum security accountability log retention window.
+	minGDPRAuditRetentionDays = 30
 
-	// MaxGDPRBanHoldRetentionDays caps Art. 17(3)(e) banned-user legal holds (3 years max).
-	MaxGDPRBanHoldRetentionDays = 1095
+	// Caps Art. 17(3)(e) banned-user legal holds (3 years max).
+	maxGDPRBanHoldRetentionDays = 1095
 
-	// MaxOutboxBatchSize bounds a single transactional outbox poll batch.
-	MaxOutboxBatchSize = 1000
+	// Bounds a single transactional outbox poll batch.
+	maxOutboxBatchSize = 1000
 
-	// MinCloudBootstrapPasswordRunes enforces ADR-0017's >= 20-character
+	// Enforces ADR-0017's >= 20-character
 	// high-entropy temporary bootstrap password requirement in cloud tiers.
-	MinCloudBootstrapPasswordRunes = 20
+	minCloudBootstrapPasswordRunes = 20
 
 	// DefaultBreakGlassPresenceTTL is the fallback Eco Modus presence window
 	// used by the minimal `user-admin admin-recover-mfa` CLI Job.
@@ -219,24 +219,17 @@ func (c JWTConfig) ValidateForEnvironment(env sharedcfg.Environment) error {
 // brute-force lockout, fresh MFA step-up windows, and Eco Modus session
 // presence parameters (ADR-0010, ADR-0015, ADR-0016, ADR-0018).
 type AuthPolicyConfig struct {
-	// RequireAdminMFA enforces mandatory MFA for SYSTEM_ADMIN accounts
-	// (strictly required true in dev, staging, and prod).
-	RequireAdminMFA bool `env:"REQUIRE_ADMIN_MFA" default:"true"`
+	// WebAuthnAllowedOrigins configures the allowed browser origins for WebAuthn ceremonies.
+	WebAuthnAllowedOrigins []string `env:"AUTH_WEBAUTHN_ALLOWED_ORIGINS" default:"http://localhost:8080"`
 
-	// RequireGMMFA enforces MFA for GAME_MASTER accounts and peer GM promotions
-	// (enforced true in staging and prod).
-	RequireGMMFA bool `env:"REQUIRE_GM_MFA" default:"false"`
+	// TOTPIssuer sets the RFC 6238 otpauth:// issuer name displayed in authenticator apps.
+	TOTPIssuer string `env:"AUTH_TOTP_ISSUER" default:"PrincessPink"`
 
-	// RequireScientistMFA enforces MFA for self-registered SCIENTIST accounts
-	// (enforced true in staging and prod; ADR-0015).
-	RequireScientistMFA bool `env:"REQUIRE_SCIENTIST_MFA" default:"false"`
+	// WebAuthnRPID configures the WebAuthn Relying Party identifier (effective domain).
+	WebAuthnRPID string `env:"AUTH_WEBAUTHN_RP_ID" default:"localhost"`
 
-	// RequireEmailVerification requires email verification for newly registered
-	// PLAYER and SCIENTIST accounts (enforced true in staging and prod).
-	RequireEmailVerification bool `env:"REQUIRE_EMAIL_VERIFICATION" default:"false"`
-
-	// MaxFailedLoginAttempts caps consecutive failed logins before progressive lockout.
-	MaxFailedLoginAttempts int16 `env:"AUTH_MAX_FAILED_LOGIN_ATTEMPTS" default:"5"`
+	// WebAuthnRPName configures the human-readable WebAuthn Relying Party name.
+	WebAuthnRPName string `env:"AUTH_WEBAUTHN_RP_NAME" default:"PrincessPink"`
 
 	// LockoutDuration sets the base account lockout duration after repeated failed logins.
 	LockoutDuration time.Duration `env:"AUTH_LOCKOUT_DURATION" default:"15m"`
@@ -267,17 +260,24 @@ type AuthPolicyConfig struct {
 	// PrewarmTTL controls the Eco Modus pre-warm lease emitted while a user enters MFA (ADR-0018).
 	PrewarmTTL time.Duration `env:"AUTH_ECO_PREWARM_TTL" default:"90s"`
 
-	// TOTPIssuer sets the RFC 6238 otpauth:// issuer name displayed in authenticator apps.
-	TOTPIssuer string `env:"AUTH_TOTP_ISSUER" default:"PrincessPink"`
+	// MaxFailedLoginAttempts caps consecutive failed logins before progressive lockout.
+	MaxFailedLoginAttempts int16 `env:"AUTH_MAX_FAILED_LOGIN_ATTEMPTS" default:"5"`
 
-	// WebAuthnRPID configures the WebAuthn Relying Party identifier (effective domain).
-	WebAuthnRPID string `env:"AUTH_WEBAUTHN_RP_ID" default:"localhost"`
+	// RequireAdminMFA enforces mandatory MFA for SYSTEM_ADMIN accounts
+	// (strictly required true in dev, staging, and prod).
+	RequireAdminMFA bool `env:"REQUIRE_ADMIN_MFA" default:"true"`
 
-	// WebAuthnRPName configures the human-readable WebAuthn Relying Party name.
-	WebAuthnRPName string `env:"AUTH_WEBAUTHN_RP_NAME" default:"PrincessPink"`
+	// RequireGMMFA enforces MFA for GAME_MASTER accounts and peer GM promotions
+	// (enforced true in staging and prod).
+	RequireGMMFA bool `env:"REQUIRE_GM_MFA" default:"false"`
 
-	// WebAuthnAllowedOrigins configures the allowed browser origins for WebAuthn ceremonies.
-	WebAuthnAllowedOrigins []string `env:"AUTH_WEBAUTHN_ALLOWED_ORIGINS" default:"http://localhost:8080"`
+	// RequireScientistMFA enforces MFA for self-registered SCIENTIST accounts
+	// (enforced true in staging and prod; ADR-0015).
+	RequireScientistMFA bool `env:"REQUIRE_SCIENTIST_MFA" default:"false"`
+
+	// RequireEmailVerification requires email verification for newly registered
+	// PLAYER and SCIENTIST accounts (enforced true in staging and prod).
+	RequireEmailVerification bool `env:"REQUIRE_EMAIL_VERIFICATION" default:"false"`
 
 	// WebAuthnRequireUserVerification mandates authenticator user verification (UV) when true.
 	WebAuthnRequireUserVerification bool `env:"AUTH_WEBAUTHN_REQUIRE_UV" default:"false"`
@@ -292,8 +292,8 @@ func (c AuthPolicyConfig) Validate() error {
 	if c.LockoutDuration <= 0 {
 		errs = append(errs, fmt.Errorf("%w: AUTH_LOCKOUT_DURATION must be > 0 (got %s)", sharedcfg.ErrInvalidValue, c.LockoutDuration))
 	}
-	if c.MFAStepUpMaxAge <= 0 || c.MFAStepUpMaxAge > MaxMFAStepUpAge {
-		errs = append(errs, fmt.Errorf("%w: AUTH_MFA_STEP_UP_MAX_AGE must be in (0, %s] (got %s)", sharedcfg.ErrInvalidValue, MaxMFAStepUpAge, c.MFAStepUpMaxAge))
+	if c.MFAStepUpMaxAge <= 0 || c.MFAStepUpMaxAge > maxMFAStepUpAge {
+		errs = append(errs, fmt.Errorf("%w: AUTH_MFA_STEP_UP_MAX_AGE must be in (0, %s] (got %s)", sharedcfg.ErrInvalidValue, maxMFAStepUpAge, c.MFAStepUpMaxAge))
 	}
 	if c.SessionPresenceGrace <= 0 {
 		errs = append(errs, fmt.Errorf("%w: AUTH_SESSION_PRESENCE_GRACE must be > 0 (got %s)", sharedcfg.ErrInvalidValue, c.SessionPresenceGrace))
@@ -389,14 +389,14 @@ type GDPRConfig struct {
 // export TTLs, and retention schedules (ADR-0025).
 func (c GDPRConfig) Validate() error {
 	var errs []error
-	if c.MinUserAgeYears < MinGDPRAgeYears || c.MinUserAgeYears > MaxGDPRAgeYears {
-		errs = append(errs, fmt.Errorf("%w: MIN_USER_AGE_YEARS must be in [%d, %d] (got %d)", sharedcfg.ErrInvalidValue, MinGDPRAgeYears, MaxGDPRAgeYears, c.MinUserAgeYears))
+	if c.MinUserAgeYears < minGDPRAgeYears || c.MinUserAgeYears > maxGDPRAgeYears {
+		errs = append(errs, fmt.Errorf("%w: MIN_USER_AGE_YEARS must be in [%d, %d] (got %d)", sharedcfg.ErrInvalidValue, minGDPRAgeYears, maxGDPRAgeYears, c.MinUserAgeYears))
 	}
-	if c.ErasureGracePeriod < 0 || c.ErasureGracePeriod > MaxGDPRErasureGracePeriod {
-		errs = append(errs, fmt.Errorf("%w: GDPR_ERASURE_GRACE_PERIOD must be in [0s, %s] (got %s)", sharedcfg.ErrInvalidValue, MaxGDPRErasureGracePeriod, c.ErasureGracePeriod))
+	if c.ErasureGracePeriod < 0 || c.ErasureGracePeriod > maxGDPRErasureGracePeriod {
+		errs = append(errs, fmt.Errorf("%w: GDPR_ERASURE_GRACE_PERIOD must be in [0s, %s] (got %s)", sharedcfg.ErrInvalidValue, maxGDPRErasureGracePeriod, c.ErasureGracePeriod))
 	}
-	if c.ExportTTL <= 0 || c.ExportTTL > MaxGDPRExportTTL {
-		errs = append(errs, fmt.Errorf("%w: GDPR_EXPORT_TTL must be in (0s, %s] (got %s)", sharedcfg.ErrInvalidValue, MaxGDPRExportTTL, c.ExportTTL))
+	if c.ExportTTL <= 0 || c.ExportTTL > maxGDPRExportTTL {
+		errs = append(errs, fmt.Errorf("%w: GDPR_EXPORT_TTL must be in (0s, %s] (got %s)", sharedcfg.ErrInvalidValue, maxGDPRExportTTL, c.ExportTTL))
 	}
 	if c.ExportCooldown < 0 {
 		errs = append(errs, fmt.Errorf("%w: GDPR_EXPORT_COOLDOWN must be >= 0s (got %s)", sharedcfg.ErrInvalidValue, c.ExportCooldown))
@@ -404,11 +404,11 @@ func (c GDPRConfig) Validate() error {
 	if c.SessionRetentionDays < 1 {
 		errs = append(errs, fmt.Errorf("%w: GDPR_SESSION_RETENTION_DAYS must be >= 1 (got %d)", sharedcfg.ErrInvalidValue, c.SessionRetentionDays))
 	}
-	if c.AuditRetentionDays < MinGDPRAuditRetentionDays {
-		errs = append(errs, fmt.Errorf("%w: GDPR_AUDIT_RETENTION_DAYS must be >= %d (got %d)", sharedcfg.ErrInvalidValue, MinGDPRAuditRetentionDays, c.AuditRetentionDays))
+	if c.AuditRetentionDays < minGDPRAuditRetentionDays {
+		errs = append(errs, fmt.Errorf("%w: GDPR_AUDIT_RETENTION_DAYS must be >= %d (got %d)", sharedcfg.ErrInvalidValue, minGDPRAuditRetentionDays, c.AuditRetentionDays))
 	}
-	if c.BanHoldRetentionDays < 1 || c.BanHoldRetentionDays > MaxGDPRBanHoldRetentionDays {
-		errs = append(errs, fmt.Errorf("%w: GDPR_BAN_HOLD_RETENTION_DAYS must be in [1, %d] (got %d)", sharedcfg.ErrInvalidValue, MaxGDPRBanHoldRetentionDays, c.BanHoldRetentionDays))
+	if c.BanHoldRetentionDays < 1 || c.BanHoldRetentionDays > maxGDPRBanHoldRetentionDays {
+		errs = append(errs, fmt.Errorf("%w: GDPR_BAN_HOLD_RETENTION_DAYS must be in [1, %d] (got %d)", sharedcfg.ErrInvalidValue, maxGDPRBanHoldRetentionDays, c.BanHoldRetentionDays))
 	}
 	return errors.Join(errs...)
 }
@@ -435,8 +435,8 @@ func (c OutboxConfig) Validate() error {
 	if c.PollInterval <= 0 {
 		errs = append(errs, fmt.Errorf("%w: OUTBOX_POLL_INTERVAL must be > 0 (got %s)", sharedcfg.ErrInvalidValue, c.PollInterval))
 	}
-	if c.BatchSize < 1 || c.BatchSize > MaxOutboxBatchSize {
-		errs = append(errs, fmt.Errorf("%w: OUTBOX_BATCH_SIZE must be in [1, %d] (got %d)", sharedcfg.ErrInvalidValue, MaxOutboxBatchSize, c.BatchSize))
+	if c.BatchSize < 1 || c.BatchSize > maxOutboxBatchSize {
+		errs = append(errs, fmt.Errorf("%w: OUTBOX_BATCH_SIZE must be in [1, %d] (got %d)", sharedcfg.ErrInvalidValue, maxOutboxBatchSize, c.BatchSize))
 	}
 	if c.PublishTimeout <= 0 {
 		errs = append(errs, fmt.Errorf("%w: OUTBOX_PUBLISH_TIMEOUT must be > 0 (got %s)", sharedcfg.ErrInvalidValue, c.PublishTimeout))
@@ -595,8 +595,8 @@ func (c BootstrapAdminConfig) ValidateForEnvironment(env sharedcfg.Environment) 
 	if !c.ForcePasswordRotationEnabled() {
 		errs = append(errs, fmt.Errorf("%w: BOOTSTRAP_FORCE_PASSWORD_ROTATION must be true in cloud environment %q (ADR-0017)", sharedcfg.ErrInsecureCloudConfig, env))
 	}
-	if !c.Password.IsEmpty() && utf8.RuneCountInString(c.Password.Expose()) < MinCloudBootstrapPasswordRunes {
-		errs = append(errs, fmt.Errorf("%w: BOOTSTRAP_ADMIN_PASSWORD must be at least %d characters in cloud environment %q (ADR-0017)", sharedcfg.ErrInvalidValue, MinCloudBootstrapPasswordRunes, env))
+	if !c.Password.IsEmpty() && utf8.RuneCountInString(c.Password.Expose()) < minCloudBootstrapPasswordRunes {
+		errs = append(errs, fmt.Errorf("%w: BOOTSTRAP_ADMIN_PASSWORD must be at least %d characters in cloud environment %q (ADR-0017)", sharedcfg.ErrInvalidValue, minCloudBootstrapPasswordRunes, env))
 	}
 	return errors.Join(errs...)
 }

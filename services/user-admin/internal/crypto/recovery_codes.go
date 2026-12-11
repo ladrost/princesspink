@@ -24,8 +24,8 @@ const (
 	// issued upon MFA enrollment or regeneration (ADR-0010).
 	DefaultRecoveryCodeCount = 10
 
-	// MaxRecoveryCodeCount bounds recovery code batch generation.
-	MaxRecoveryCodeCount = 20
+	// Bounds recovery code batch generation.
+	maxRecoveryCodeCount = 20
 
 	recoveryCodeRandomBytes    = 10 // 80 bits -> 16 Base32 characters ("XXXX-XXXX-XXXX-XXXX")
 	recoveryCodeCanonicalChars = 16
@@ -33,10 +33,10 @@ const (
 )
 
 var (
-	// ScopeMFARecoveryCode scopes user-bound keyed HMAC-SHA-384 backup recovery
+	// Scopes user-bound keyed HMAC-SHA-384 backup recovery
 	// code digests stored in user_admin.mfa_recovery_codes.code_hash (ADR-0010, ADR-0024).
-	ScopeMFARecoveryCode = sharedcrypto.BlindIndexScope{
-		Schema: SchemaName,
+	scopeMFARecoveryCode = sharedcrypto.BlindIndexScope{
+		Schema: schemaName,
 		Table:  "mfa_recovery_codes",
 		Column: "code_hash",
 	}
@@ -236,8 +236,8 @@ func (e *RecoveryCodeEngine) Generate(ctx context.Context, userID uuid.UserID, c
 	if count == 0 {
 		count = DefaultRecoveryCodeCount
 	}
-	if count < 1 || count > MaxRecoveryCodeCount {
-		return GeneratedRecoveryCodes{}, fmt.Errorf("%w: recovery code count %d must be in [1, %d]", domain.ErrInvalidArgument, count, MaxRecoveryCodeCount)
+	if count < 1 || count > maxRecoveryCodeCount {
+		return GeneratedRecoveryCodes{}, fmt.Errorf("%w: recovery code count %d must be in [1, %d]", domain.ErrInvalidArgument, count, maxRecoveryCodeCount)
 	}
 
 	now := e.nowFn().UTC()
@@ -393,7 +393,7 @@ func (e *RecoveryCodeEngine) hashCanonical(ctx context.Context, userID uuid.User
 	scopedInput := userID.String() + ":" + canonical
 	switch e.mode {
 	case RecoveryCodeHashHMACSHA384:
-		res, err := e.bidxRing.Compute(ScopeMFARecoveryCode, scopedInput, sharedcrypto.NormalizeNone)
+		res, err := e.bidxRing.Compute(scopeMFARecoveryCode, scopedInput, sharedcrypto.NormalizeNone)
 		if err != nil {
 			return "", fmt.Errorf("compute hmac-sha384 recovery code hash: %w", err)
 		}
@@ -425,7 +425,7 @@ func (e *RecoveryCodeEngine) verifyCanonicalAgainstHash(
 		if err != nil {
 			return false, err
 		}
-		got, err := e.bidxRing.ComputeWithVersion(kv, ScopeMFARecoveryCode, scopedInput, sharedcrypto.NormalizeNone)
+		got, err := e.bidxRing.ComputeWithVersion(kv, scopeMFARecoveryCode, scopedInput, sharedcrypto.NormalizeNone)
 		if err != nil {
 			return false, fmt.Errorf("verify hmac-sha384 recovery code: %w", err)
 		}
@@ -436,7 +436,7 @@ func (e *RecoveryCodeEngine) verifyCanonicalAgainstHash(
 		if e.passwordHasher == nil {
 			return false, fmt.Errorf("%w: password hasher unavailable to verify Argon2id recovery code", domain.ErrFailedPrecondition)
 		}
-		matched, _, err := e.passwordHasher.VerifyPHC(ctx, scopedInput, storedHash)
+		matched, _, err := e.passwordHasher.verifyPHC(ctx, scopedInput, storedHash)
 		if err != nil {
 			return false, fmt.Errorf("verify argon2id recovery code: %w", err)
 		}

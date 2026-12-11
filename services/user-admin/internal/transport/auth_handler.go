@@ -15,29 +15,29 @@ import (
 	"github.com/ladrost/princesspink/services/user-admin/internal/service"
 )
 
-// AuthHandler adapts [*service.AuthService] to the generated
+// authHandler adapts [*service.AuthService] to the generated
 // [useradminv1.AuthServiceServer] gRPC interface (ADR-0005, ADR-0010, ADR-0018,
 // ADR-0025).
-type AuthHandler struct {
+type authHandler struct {
 	useradminv1.UnimplementedAuthServiceServer
 	svc *service.AuthService
 }
 
-var _ useradminv1.AuthServiceServer = (*AuthHandler)(nil)
+var _ useradminv1.AuthServiceServer = (*authHandler)(nil)
 
-// NewAuthHandler constructs an [AuthHandler] delegating to svc.
-func NewAuthHandler(svc *service.AuthService) (*AuthHandler, error) {
+// NewAuthHandler constructs a [useradminv1.AuthServiceServer] delegating to svc.
+func NewAuthHandler(svc *service.AuthService) (useradminv1.AuthServiceServer, error) {
 	if svc == nil {
 		return nil, fmt.Errorf("%w: AuthService must not be nil", domain.ErrInvalidArgument)
 	}
-	return &AuthHandler{svc: svc}, nil
+	return &authHandler{svc: svc}, nil
 }
 
 // Register implements [useradminv1.AuthServiceServer]. Any RegistrationRole
 // outside {PLAYER, SCIENTIST} (including tampered wire enum values) is routed
 // to [service.AuthService.Register] so REGISTRATION_PRIVILEGE_REJECTED is
 // recorded before returning InvalidArgument/PermissionDenied (ADR-0010).
-func (h *AuthHandler) Register(ctx context.Context, req *useradminv1.RegisterRequest) (*useradminv1.RegisterResponse, error) {
+func (h *authHandler) Register(ctx context.Context, req *useradminv1.RegisterRequest) (*useradminv1.RegisterResponse, error) {
 	corrID, err := requireCorrelationFromRequest(ctx, req)
 	if err != nil {
 		return nil, err
@@ -60,7 +60,7 @@ func (h *AuthHandler) Register(ctx context.Context, req *useradminv1.RegisterReq
 
 	optConsents := make([]service.OptionalConsentSelection, 0, len(req.GetOptionalConsents()))
 	for _, c := range req.GetOptionalConsents() {
-		purpose, convErr := ConsentPurposeFromProto(c.GetPurpose())
+		purpose, convErr := consentPurposeFromProto(c.GetPurpose())
 		if convErr != nil {
 			return nil, ToGRPCError(convErr)
 		}
@@ -87,14 +87,14 @@ func (h *AuthHandler) Register(ctx context.Context, req *useradminv1.RegisterReq
 	}
 
 	return &useradminv1.RegisterResponse{
-		User:                      UserProfileToProto(out.User),
+		User:                      userProfileToProto(out.User),
 		EmailVerificationRequired: out.EmailVerificationRequired,
 		ServiceVersion:            out.ServiceVersion,
 	}, nil
 }
 
 // VerifyEmail implements [useradminv1.AuthServiceServer].
-func (h *AuthHandler) VerifyEmail(ctx context.Context, req *useradminv1.VerifyEmailRequest) (*useradminv1.VerifyEmailResponse, error) {
+func (h *authHandler) VerifyEmail(ctx context.Context, req *useradminv1.VerifyEmailRequest) (*useradminv1.VerifyEmailResponse, error) {
 	corrID, err := requireCorrelationFromRequest(ctx, req)
 	if err != nil {
 		return nil, err
@@ -116,7 +116,7 @@ func (h *AuthHandler) VerifyEmail(ctx context.Context, req *useradminv1.VerifyEm
 }
 
 // Login implements [useradminv1.AuthServiceServer].
-func (h *AuthHandler) Login(ctx context.Context, req *useradminv1.LoginRequest) (*useradminv1.LoginResponse, error) {
+func (h *authHandler) Login(ctx context.Context, req *useradminv1.LoginRequest) (*useradminv1.LoginResponse, error) {
 	corrID, err := requireCorrelationFromRequest(ctx, req)
 	if err != nil {
 		return nil, err
@@ -135,11 +135,11 @@ func (h *AuthHandler) Login(ctx context.Context, req *useradminv1.LoginRequest) 
 
 	methods := make([]useradminv1.MfaMethod, 0, len(out.AvailableMFAMethods))
 	for _, m := range out.AvailableMFAMethods {
-		methods = append(methods, MFAMethodToProto(m))
+		methods = append(methods, mfaMethodToProto(m))
 	}
 
 	resp := &useradminv1.LoginResponse{
-		User:                  UserProfileToProto(out.User),
+		User:                  userProfileToProto(out.User),
 		MfaRequired:           out.MFARequired,
 		MfaChallengeToken:     out.MFAChallengeToken,
 		AvailableMfaMethods:   methods,
@@ -147,13 +147,13 @@ func (h *AuthHandler) Login(ctx context.Context, req *useradminv1.LoginRequest) 
 		ServiceVersion:        out.ServiceVersion,
 	}
 	if out.Tokens != nil {
-		resp.Tokens = AuthTokensToProto(*out.Tokens)
+		resp.Tokens = authTokensToProto(*out.Tokens)
 	}
 	return resp, nil
 }
 
 // BeginWebAuthnAssertion implements [useradminv1.AuthServiceServer].
-func (h *AuthHandler) BeginWebAuthnAssertion(ctx context.Context, req *useradminv1.BeginWebAuthnAssertionRequest) (*useradminv1.BeginWebAuthnAssertionResponse, error) {
+func (h *authHandler) BeginWebAuthnAssertion(ctx context.Context, req *useradminv1.BeginWebAuthnAssertionRequest) (*useradminv1.BeginWebAuthnAssertionResponse, error) {
 	actorPtr, corrID, err := parseOptionalActorAndCorrelation(ctx, req)
 	if err != nil {
 		return nil, err
@@ -176,7 +176,7 @@ func (h *AuthHandler) BeginWebAuthnAssertion(ctx context.Context, req *useradmin
 }
 
 // VerifyMfa implements [useradminv1.AuthServiceServer].
-func (h *AuthHandler) VerifyMfa(ctx context.Context, req *useradminv1.VerifyMfaRequest) (*useradminv1.VerifyMfaResponse, error) {
+func (h *authHandler) VerifyMfa(ctx context.Context, req *useradminv1.VerifyMfaRequest) (*useradminv1.VerifyMfaResponse, error) {
 	actorPtr, corrID, err := parseOptionalActorAndCorrelation(ctx, req)
 	if err != nil {
 		return nil, err
@@ -185,7 +185,7 @@ func (h *AuthHandler) VerifyMfa(ctx context.Context, req *useradminv1.VerifyMfaR
 	var method domain.MFAMethod
 	if !req.GetUseRecoveryCode() {
 		var mErr error
-		method, mErr = MFAMethodFromProto(req.GetMethod())
+		method, mErr = mfaMethodFromProto(req.GetMethod())
 		if mErr != nil {
 			return nil, ToGRPCError(mErr)
 		}
@@ -205,8 +205,8 @@ func (h *AuthHandler) VerifyMfa(ctx context.Context, req *useradminv1.VerifyMfaR
 	}
 
 	return &useradminv1.VerifyMfaResponse{
-		User:                  UserProfileToProto(out.User),
-		Tokens:                AuthTokensToProto(out.Tokens),
+		User:                  userProfileToProto(out.User),
+		Tokens:                authTokensToProto(out.Tokens),
 		MfaVerifiedAt:         timestamppb.New(out.MFAVerifiedAt.UTC()),
 		PostLoginRedirectPath: out.PostLoginRedirectPath,
 		ServiceVersion:        out.ServiceVersion,
@@ -214,7 +214,7 @@ func (h *AuthHandler) VerifyMfa(ctx context.Context, req *useradminv1.VerifyMfaR
 }
 
 // RefreshSession implements [useradminv1.AuthServiceServer].
-func (h *AuthHandler) RefreshSession(ctx context.Context, req *useradminv1.RefreshSessionRequest) (*useradminv1.RefreshSessionResponse, error) {
+func (h *authHandler) RefreshSession(ctx context.Context, req *useradminv1.RefreshSessionRequest) (*useradminv1.RefreshSessionResponse, error) {
 	corrID, err := requireCorrelationFromRequest(ctx, req)
 	if err != nil {
 		return nil, err
@@ -231,14 +231,14 @@ func (h *AuthHandler) RefreshSession(ctx context.Context, req *useradminv1.Refre
 	}
 
 	return &useradminv1.RefreshSessionResponse{
-		User:           UserProfileToProto(out.User),
-		Tokens:         AuthTokensToProto(out.Tokens),
+		User:           userProfileToProto(out.User),
+		Tokens:         authTokensToProto(out.Tokens),
 		ServiceVersion: out.ServiceVersion,
 	}, nil
 }
 
 // Logout implements [useradminv1.AuthServiceServer].
-func (h *AuthHandler) Logout(ctx context.Context, req *useradminv1.LogoutRequest) (*useradminv1.LogoutResponse, error) {
+func (h *authHandler) Logout(ctx context.Context, req *useradminv1.LogoutRequest) (*useradminv1.LogoutResponse, error) {
 	actor, err := requireActorFromRequest(ctx, req)
 	if err != nil {
 		return nil, err
@@ -259,7 +259,7 @@ func (h *AuthHandler) Logout(ctx context.Context, req *useradminv1.LogoutRequest
 }
 
 // RevokeAllSessions implements [useradminv1.AuthServiceServer].
-func (h *AuthHandler) RevokeAllSessions(ctx context.Context, req *useradminv1.RevokeAllSessionsRequest) (*useradminv1.RevokeAllSessionsResponse, error) {
+func (h *authHandler) RevokeAllSessions(ctx context.Context, req *useradminv1.RevokeAllSessionsRequest) (*useradminv1.RevokeAllSessionsResponse, error) {
 	actor, err := requireActorFromRequest(ctx, req)
 	if err != nil {
 		return nil, err
@@ -279,7 +279,7 @@ func (h *AuthHandler) RevokeAllSessions(ctx context.Context, req *useradminv1.Re
 }
 
 // ChangePassword implements [useradminv1.AuthServiceServer].
-func (h *AuthHandler) ChangePassword(ctx context.Context, req *useradminv1.ChangePasswordRequest) (*useradminv1.ChangePasswordResponse, error) {
+func (h *authHandler) ChangePassword(ctx context.Context, req *useradminv1.ChangePasswordRequest) (*useradminv1.ChangePasswordResponse, error) {
 	actor, err := requireActorFromRequest(ctx, req)
 	if err != nil {
 		return nil, err
@@ -302,7 +302,7 @@ func (h *AuthHandler) ChangePassword(ctx context.Context, req *useradminv1.Chang
 }
 
 // RequestPasswordReset implements [useradminv1.AuthServiceServer].
-func (h *AuthHandler) RequestPasswordReset(ctx context.Context, req *useradminv1.RequestPasswordResetRequest) (*useradminv1.RequestPasswordResetResponse, error) {
+func (h *authHandler) RequestPasswordReset(ctx context.Context, req *useradminv1.RequestPasswordResetRequest) (*useradminv1.RequestPasswordResetResponse, error) {
 	corrID, err := requireCorrelationFromRequest(ctx, req)
 	if err != nil {
 		return nil, err
@@ -323,7 +323,7 @@ func (h *AuthHandler) RequestPasswordReset(ctx context.Context, req *useradminv1
 }
 
 // CompletePasswordReset implements [useradminv1.AuthServiceServer].
-func (h *AuthHandler) CompletePasswordReset(ctx context.Context, req *useradminv1.CompletePasswordResetRequest) (*useradminv1.CompletePasswordResetResponse, error) {
+func (h *authHandler) CompletePasswordReset(ctx context.Context, req *useradminv1.CompletePasswordResetRequest) (*useradminv1.CompletePasswordResetResponse, error) {
 	corrID, err := requireCorrelationFromRequest(ctx, req)
 	if err != nil {
 		return nil, err
@@ -345,7 +345,7 @@ func (h *AuthHandler) CompletePasswordReset(ctx context.Context, req *useradminv
 }
 
 // GetJwks implements [useradminv1.AuthServiceServer].
-func (h *AuthHandler) GetJwks(ctx context.Context, _ *useradminv1.GetJwksRequest) (*useradminv1.GetJwksResponse, error) {
+func (h *authHandler) GetJwks(ctx context.Context, _ *useradminv1.GetJwksRequest) (*useradminv1.GetJwksResponse, error) {
 	out, err := h.svc.GetJWKS(ctx)
 	if err != nil {
 		return nil, ToGRPCError(err)

@@ -270,17 +270,21 @@ func TestAntiEnumerationProgressiveLockoutAndBannedDeletedRejection(t *testing.T
 	_, errBanned := h.AuthService.Login(ctx, service.LoginInput{Email: "banned@example.org", Password: "BannedSecretPass!2026"})
 	_, errDeleted := h.AuthService.Login(ctx, service.LoginInput{Email: "deleted@example.org", Password: "DeletedSecretPass!2026"})
 
+	if errUnknown == nil || !errors.Is(errUnknown, domain.ErrUnauthenticated) {
+		t.Fatalf("unknown login err = %v, want ErrUnauthenticated", errUnknown)
+	}
+	wantErrMsg := errUnknown.Error()
+
 	for label, got := range map[string]error{
-		"unknown": errUnknown,
 		"wrongPW": errWrongPW,
 		"banned":  errBanned,
 		"deleted": errDeleted,
 	} {
-		if !errors.Is(got, domain.ErrUnauthenticated) {
+		if got == nil || !errors.Is(got, domain.ErrUnauthenticated) {
 			t.Fatalf("%s login err = %v, want ErrUnauthenticated", label, got)
 		}
-		if got.Error() != errUnknown.Error() {
-			t.Fatalf("anti-enumeration parity mismatch for %s: got %q, want %q", label, got.Error(), errUnknown.Error())
+		if got.Error() != wantErrMsg {
+			t.Fatalf("anti-enumeration parity mismatch for %s: got %q, want %q", label, got.Error(), wantErrMsg)
 		}
 	}
 

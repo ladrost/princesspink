@@ -15,9 +15,9 @@ import (
 )
 
 const (
-	// MaxMFAChallengeAttempts caps failed verification tries against a single
+	// Caps failed verification tries against a single
 	// interactive pre-session MFA challenge before invalidating it.
-	MaxMFAChallengeAttempts = 5
+	maxMFAChallengeAttempts = 5
 
 	// DefaultMaxPendingChallenges caps total concurrent in-memory challenge
 	// records to defend against unauthenticated memory exhaustion.
@@ -86,7 +86,7 @@ type ChallengeStore interface {
 	GetMFAChallenge(ctx context.Context, digest [sharedcrypto.TokenHashSize]byte, now time.Time) (PendingMFAChallenge, error)
 
 	// RecordMFAChallengeFailure increments failed attempts on digest and deletes
-	// the challenge once [MaxMFAChallengeAttempts] is reached.
+	// the challenge once the maximum attempt limit is reached.
 	RecordMFAChallengeFailure(ctx context.Context, digest [sharedcrypto.TokenHashSize]byte) error
 
 	// ConsumeMFAChallenge atomically retrieves and deletes an unexpired pre-session MFA challenge.
@@ -161,7 +161,7 @@ func (s *MemoryChallengeStore) GetMFAChallenge(_ context.Context, digest [shared
 }
 
 // RecordMFAChallengeFailure increments failed attempts on digest and evicts
-// the challenge once [MaxMFAChallengeAttempts] is reached.
+// the challenge once the maximum attempt limit is reached.
 func (s *MemoryChallengeStore) RecordMFAChallengeFailure(_ context.Context, digest [sharedcrypto.TokenHashSize]byte) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -171,7 +171,7 @@ func (s *MemoryChallengeStore) RecordMFAChallengeFailure(_ context.Context, dige
 		return nil
 	}
 	entry.Attempts++
-	if entry.Attempts >= MaxMFAChallengeAttempts {
+	if entry.Attempts >= maxMFAChallengeAttempts {
 		delete(s.mfa, digest)
 		delete(s.webauthn, webAuthnAssertionKeyForMFA(digest))
 		return nil

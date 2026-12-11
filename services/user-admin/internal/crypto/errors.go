@@ -9,9 +9,9 @@ import (
 )
 
 const (
-	// SchemaName is the isolated PostgreSQL 19+ schema owned by user-admin and
+	// Isolated PostgreSQL 19+ schema owned by user-admin and
 	// bound into every column AAD and blind-index scope (ADR-0024).
-	SchemaName = "user_admin"
+	schemaName = "user_admin"
 
 	// Placeholder emitted by fmt.Stringer, fmt.GoStringer, and slog.LogValuer
 	// implementations whenever secret fields are formatted.

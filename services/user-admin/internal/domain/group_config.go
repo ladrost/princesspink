@@ -16,9 +16,9 @@ import (
 )
 
 const (
-	// MinGroupNameLength is the minimum rune length for campaign Group names
+	// Minimum rune length for campaign Group names
 	// aligned with docs/api/openapi/edge-auth-groups-v1.yaml.
-	MinGroupNameLength = 3
+	minGroupNameLength = 3
 
 	// MaxGroupNameLength is the maximum rune length for campaign Group names
 	// aligned with docs/api/openapi/edge-auth-groups-v1.yaml.
@@ -27,39 +27,39 @@ const (
 	// MaxGroupReasonLength bounds optional archival and removal audit notes.
 	MaxGroupReasonLength = 500
 
-	// MaxGMPrivateNotesLength bounds optional Tier 3 field-encrypted GM campaign notes.
-	MaxGMPrivateNotesLength = 1000
+	// Bounds optional Tier 3 field-encrypted GM campaign notes.
+	maxGMPrivateNotesLength = 1000
 
-	// MinSimYear is the minimum accepted four-digit simulated calendar year.
-	MinSimYear = 1
+	// Minimum accepted four-digit simulated calendar year.
+	minSimYear = 1
 
-	// MaxSimYear is the maximum accepted four-digit simulated calendar year.
-	MaxSimYear = 9999
+	// Maximum accepted four-digit simulated calendar year.
+	maxSimYear = 9999
 
-	// SimulationConfigSchemaVersionV1 identifies the v1 GROUP.simulation_config JSONB schema.
-	SimulationConfigSchemaVersionV1 = "v1"
+	// Identifies the v1 GROUP.simulation_config JSONB schema.
+	simulationConfigSchemaVersionV1 = "v1"
 
-	// DefaultTickRateSimYearsPer24h is PrincessPink's default simulation speed
+	// PrincessPink's default simulation speed
 	// (1 simulated year = 24 real hours; Concept §2.2).
-	DefaultTickRateSimYearsPer24h = 1.0
+	defaultTickRateSimYearsPer24h = 1.0
 
-	// MinTickRateSimYearsPer24h is the slowest permitted Group simulation clock speed.
-	MinTickRateSimYearsPer24h = 0.01
+	// Slowest permitted Group simulation clock speed.
+	minTickRateSimYearsPer24h = 0.01
 
-	// MaxTickRateSimYearsPer24h is the fastest permitted Group simulation clock speed.
-	MaxTickRateSimYearsPer24h = 365.0
+	// Fastest permitted Group simulation clock speed.
+	maxTickRateSimYearsPer24h = 365.0
 
-	// MinPrenatalLossRiskMultiplier is the lower physiological guardrail for prenatal loss calibration.
-	MinPrenatalLossRiskMultiplier = 0.25
+	// Lower physiological guardrail for prenatal loss calibration.
+	minPrenatalLossRiskMultiplier = 0.25
 
-	// MaxPrenatalLossRiskMultiplier is the upper physiological guardrail for prenatal loss calibration.
-	MaxPrenatalLossRiskMultiplier = 2.0
+	// Upper physiological guardrail for prenatal loss calibration.
+	maxPrenatalLossRiskMultiplier = 2.0
 
-	// MinPlayableAdultAgeYears enforces the adult-age floor for Player founders and NPC claims.
-	MinPlayableAdultAgeYears = 18
+	// Enforces the adult-age floor for Player founders and NPC claims.
+	minPlayableAdultAgeYears = 18
 
-	// MaxCharacterAgeYears bounds configured starting or playable age ceilings.
-	MaxCharacterAgeYears = 100
+	// Bounds configured starting or playable age ceilings.
+	maxCharacterAgeYears = 100
 )
 
 // SimDate represents an unambiguous simulated calendar date without timezone
@@ -79,8 +79,8 @@ type SimDate struct {
 // Validate checks that d represents a real Gregorian calendar date in
 // [0001-01-01, 9999-12-31], rejecting impossible dates such as 31/02/1920.
 func (d SimDate) Validate() error {
-	if d.Year < MinSimYear || d.Year > MaxSimYear {
-		return fmt.Errorf("%w: sim_date year must be in [%d, %d] (got %d)", ErrInvalidArgument, MinSimYear, MaxSimYear, d.Year)
+	if d.Year < minSimYear || d.Year > maxSimYear {
+		return fmt.Errorf("%w: sim_date year must be in [%d, %d] (got %d)", ErrInvalidArgument, minSimYear, maxSimYear, d.Year)
 	}
 	if d.Month < 1 || d.Month > 12 {
 		return fmt.Errorf("%w: sim_date month must be in [1, 12] (got %d)", ErrInvalidArgument, d.Month)
@@ -187,14 +187,14 @@ func (t PrenatalCareTier) IsValid() bool {
 // PrenatalLossConfig configures natural prenatal loss evaluation for a Group
 // (default enabled per Concept §2.6).
 type PrenatalLossConfig struct {
-	// Enabled enables or disables sim-prenatal-loss evaluation (default true).
-	Enabled bool `json:"enabled"`
-
 	// PrenatalCareTier selects HISTORICAL, STANDARD (default), or ADVANCED care.
 	PrenatalCareTier PrenatalCareTier `json:"prenatal_care_tier"`
 
 	// RiskMultiplier calibrates baseline hazards within [0.25, 2.0] (default 1.0).
 	RiskMultiplier float64 `json:"risk_multiplier"`
+
+	// Enabled enables or disables sim-prenatal-loss evaluation (default true).
+	Enabled bool `json:"enabled"`
 
 	// TrackPreImplantationLoss controls subclinical CONCEIVED -> DECEASED evaluation (default true).
 	TrackPreImplantationLoss bool `json:"track_pre_implantation_loss"`
@@ -285,14 +285,14 @@ type NPCOwnershipClaimConfig struct {
 // RoleplayEventsConfig bounds GM-initiated role-play event pacing inside a
 // Group (Concept §2.9.1).
 type RoleplayEventsConfig struct {
-	// Enabled enables GM-initiated sim-roleplay events for the Group (default true).
-	Enabled bool `json:"enabled"`
-
 	// MaxEventsPerSimMonth caps GM role-play events per simulated month ([0, 100]).
 	MaxEventsPerSimMonth int `json:"max_events_per_sim_month"`
 
 	// CooldownSimHours enforces minimum simulated hours between GM role-play events ([0, 720]).
 	CooldownSimHours int `json:"cooldown_sim_hours"`
+
+	// Enabled enables GM-initiated sim-roleplay events for the Group (default true).
+	Enabled bool `json:"enabled"`
 
 	// AllowPlayerEmergencyContraception permits Player-initiated emergency contraception in STANDARD/ADVANCED tiers (default true).
 	AllowPlayerEmergencyContraception bool `json:"allow_player_emergency_contraception"`
@@ -345,8 +345,8 @@ type SimulationConfig struct {
 // prenatal loss enabled, REALISTIC_FOG discovery, community_visibility false).
 func DefaultSimulationConfig() SimulationConfig {
 	return SimulationConfig{
-		SchemaVersion:          SimulationConfigSchemaVersionV1,
-		TickRateSimYearsPer24h: DefaultTickRateSimYearsPer24h,
+		SchemaVersion:          simulationConfigSchemaVersionV1,
+		TickRateSimYearsPer24h: defaultTickRateSimYearsPer24h,
 		DiscoveryMode:          DiscoveryModeRealisticFog,
 		CommunityVisibility:    false,
 		PrenatalLoss: PrenatalLossConfig{
@@ -397,11 +397,11 @@ func DefaultSimulationConfig() SimulationConfig {
 // Validate enforces all scientific, physiological, safety, and schema bounds
 // on c (ADR-0010, Concept §2.2–§2.9).
 func (c SimulationConfig) Validate() error {
-	if c.SchemaVersion != SimulationConfigSchemaVersionV1 {
-		return fmt.Errorf("%w: simulation_config.schema_version must be %q", ErrInvalidArgument, SimulationConfigSchemaVersionV1)
+	if c.SchemaVersion != simulationConfigSchemaVersionV1 {
+		return fmt.Errorf("%w: simulation_config.schema_version must be %q", ErrInvalidArgument, simulationConfigSchemaVersionV1)
 	}
-	if !isFiniteInRange(c.TickRateSimYearsPer24h, MinTickRateSimYearsPer24h, MaxTickRateSimYearsPer24h) {
-		return fmt.Errorf("%w: tick_rate_sim_years_per_24h must be in [%.2f, %.1f]", ErrInvalidArgument, MinTickRateSimYearsPer24h, MaxTickRateSimYearsPer24h)
+	if !isFiniteInRange(c.TickRateSimYearsPer24h, minTickRateSimYearsPer24h, maxTickRateSimYearsPer24h) {
+		return fmt.Errorf("%w: tick_rate_sim_years_per_24h must be in [%.2f, %.1f]", ErrInvalidArgument, minTickRateSimYearsPer24h, maxTickRateSimYearsPer24h)
 	}
 	if !c.DiscoveryMode.IsValid() {
 		return fmt.Errorf("%w: invalid discovery_mode %q", ErrInvalidArgument, c.DiscoveryMode)
@@ -425,7 +425,7 @@ func (c SimulationConfig) Validate() error {
 		return err
 	}
 	if c.GMPrivateNotes != "" {
-		if _, err := ValidateBoundedSafeText("gm_private_notes", c.GMPrivateNotes, MaxGMPrivateNotesLength, true); err != nil {
+		if _, err := ValidateBoundedSafeText("gm_private_notes", c.GMPrivateNotes, maxGMPrivateNotesLength, true); err != nil {
 			return err
 		}
 	}
@@ -436,8 +436,8 @@ func (c PrenatalLossConfig) validate() error {
 	if !c.PrenatalCareTier.IsValid() {
 		return fmt.Errorf("%w: invalid prenatal_loss.prenatal_care_tier %q", ErrInvalidArgument, c.PrenatalCareTier)
 	}
-	if !isFiniteInRange(c.RiskMultiplier, MinPrenatalLossRiskMultiplier, MaxPrenatalLossRiskMultiplier) {
-		return fmt.Errorf("%w: prenatal_loss.risk_multiplier must be in [%.2f, %.2f]", ErrInvalidArgument, MinPrenatalLossRiskMultiplier, MaxPrenatalLossRiskMultiplier)
+	if !isFiniteInRange(c.RiskMultiplier, minPrenatalLossRiskMultiplier, maxPrenatalLossRiskMultiplier) {
+		return fmt.Errorf("%w: prenatal_loss.risk_multiplier must be in [%.2f, %.2f]", ErrInvalidArgument, minPrenatalLossRiskMultiplier, maxPrenatalLossRiskMultiplier)
 	}
 	return nil
 }
@@ -484,20 +484,20 @@ func (c CharacterGenerationConfig) validate() error {
 	if c.MaxGMNPCs > 0 && c.MaxBatchSize > c.MaxGMNPCs {
 		return fmt.Errorf("%w: character_generation.max_batch_size must not exceed max_gm_npcs", ErrInvalidArgument)
 	}
-	if c.NPCMinAgeYears < 0 || c.NPCMinAgeYears > MaxCharacterAgeYears {
-		return fmt.Errorf("%w: character_generation.npc_min_age_years must be in [0, %d]", ErrInvalidArgument, MaxCharacterAgeYears)
+	if c.NPCMinAgeYears < 0 || c.NPCMinAgeYears > maxCharacterAgeYears {
+		return fmt.Errorf("%w: character_generation.npc_min_age_years must be in [0, %d]", ErrInvalidArgument, maxCharacterAgeYears)
 	}
-	if c.NPCMaxAgeYears < 1 || c.NPCMaxAgeYears > MaxCharacterAgeYears {
-		return fmt.Errorf("%w: character_generation.npc_max_age_years must be in [1, %d]", ErrInvalidArgument, MaxCharacterAgeYears)
+	if c.NPCMaxAgeYears < 1 || c.NPCMaxAgeYears > maxCharacterAgeYears {
+		return fmt.Errorf("%w: character_generation.npc_max_age_years must be in [1, %d]", ErrInvalidArgument, maxCharacterAgeYears)
 	}
 	if c.NPCMinAgeYears > c.NPCMaxAgeYears {
 		return fmt.Errorf("%w: character_generation.npc_min_age_years must not exceed npc_max_age_years", ErrInvalidArgument)
 	}
-	if c.PlayerMinStartingAgeYears < MinPlayableAdultAgeYears || c.PlayerMinStartingAgeYears > 65 {
-		return fmt.Errorf("%w: character_generation.player_min_starting_age_years must be in [%d, 65]", ErrInvalidArgument, MinPlayableAdultAgeYears)
+	if c.PlayerMinStartingAgeYears < minPlayableAdultAgeYears || c.PlayerMinStartingAgeYears > 65 {
+		return fmt.Errorf("%w: character_generation.player_min_starting_age_years must be in [%d, 65]", ErrInvalidArgument, minPlayableAdultAgeYears)
 	}
-	if c.PlayerMaxStartingAgeYears < MinPlayableAdultAgeYears || c.PlayerMaxStartingAgeYears > 80 {
-		return fmt.Errorf("%w: character_generation.player_max_starting_age_years must be in [%d, 80]", ErrInvalidArgument, MinPlayableAdultAgeYears)
+	if c.PlayerMaxStartingAgeYears < minPlayableAdultAgeYears || c.PlayerMaxStartingAgeYears > 80 {
+		return fmt.Errorf("%w: character_generation.player_max_starting_age_years must be in [%d, 80]", ErrInvalidArgument, minPlayableAdultAgeYears)
 	}
 	if c.PlayerMinStartingAgeYears > c.PlayerMaxStartingAgeYears {
 		return fmt.Errorf("%w: character_generation.player_min_starting_age_years must not exceed player_max_starting_age_years", ErrInvalidArgument)
@@ -509,11 +509,11 @@ func (c CharacterGenerationConfig) validate() error {
 }
 
 func (c NPCOwnershipClaimConfig) validate() error {
-	if c.MinPlayableAgeYears < MinPlayableAdultAgeYears || c.MinPlayableAgeYears > 80 {
-		return fmt.Errorf("%w: npc_ownership_claim.min_playable_age_years must be in [%d, 80]", ErrInvalidArgument, MinPlayableAdultAgeYears)
+	if c.MinPlayableAgeYears < minPlayableAdultAgeYears || c.MinPlayableAgeYears > 80 {
+		return fmt.Errorf("%w: npc_ownership_claim.min_playable_age_years must be in [%d, 80]", ErrInvalidArgument, minPlayableAdultAgeYears)
 	}
-	if c.MaxPlayableAgeYears < MinPlayableAdultAgeYears || c.MaxPlayableAgeYears > MaxCharacterAgeYears {
-		return fmt.Errorf("%w: npc_ownership_claim.max_playable_age_years must be in [%d, %d]", ErrInvalidArgument, MinPlayableAdultAgeYears, MaxCharacterAgeYears)
+	if c.MaxPlayableAgeYears < minPlayableAdultAgeYears || c.MaxPlayableAgeYears > maxCharacterAgeYears {
+		return fmt.Errorf("%w: npc_ownership_claim.max_playable_age_years must be in [%d, %d]", ErrInvalidArgument, minPlayableAdultAgeYears, maxCharacterAgeYears)
 	}
 	if c.MinPlayableAgeYears > c.MaxPlayableAgeYears {
 		return fmt.Errorf("%w: npc_ownership_claim.min_playable_age_years must not exceed max_playable_age_years", ErrInvalidArgument)
@@ -616,8 +616,8 @@ func ValidateGroupName(raw string) (string, error) {
 	}
 	trimmed := strings.TrimSpace(raw)
 	runeCount := utf8.RuneCountInString(trimmed)
-	if runeCount < MinGroupNameLength || runeCount > MaxGroupNameLength {
-		return "", fmt.Errorf("%w: group name length must be in [%d, %d] characters", ErrInvalidArgument, MinGroupNameLength, MaxGroupNameLength)
+	if runeCount < minGroupNameLength || runeCount > MaxGroupNameLength {
+		return "", fmt.Errorf("%w: group name length must be in [%d, %d] characters", ErrInvalidArgument, minGroupNameLength, MaxGroupNameLength)
 	}
 	for _, r := range trimmed {
 		if unicode.IsControl(r) {

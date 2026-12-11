@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"go.opentelemetry.io/otel/baggage"
+	"go.opentelemetry.io/otel/propagation"
 	"go.opentelemetry.io/otel/trace"
 
 	"github.com/ladrost/princesspink/libs/telemetry"
@@ -100,8 +101,8 @@ func TestNATSHeaderCarrierCaseInsensitiveAndNilSafety(t *testing.T) {
 		t.Fatalf("Get(TRACEPARENT) = %q", got)
 	}
 
-	// Nil safety.
-	var nilCarrier telemetry.NATSHeaderCarrier
+	// Nil safety exercised through propagation.TextMapCarrier.
+	var nilCarrier propagation.TextMapCarrier = telemetry.NATSHeaderCarrier(nil)
 	nilCarrier.Set("traceparent", "ignored")
 	if nilCarrier.Get("traceparent") != "" || nilCarrier.Keys() != nil {
 		t.Fatal("nil NATSHeaderCarrier must return empty results safely")

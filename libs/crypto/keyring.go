@@ -7,7 +7,7 @@ import (
 	"crypto/rand"
 	"fmt"
 	"log/slog"
-	"sort"
+	"slices"
 	"strings"
 	"sync"
 )
@@ -378,7 +378,7 @@ func (r *KeyRing) Versions() []uint16 {
 	for v := range r.entries {
 		out = append(out, v)
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i] < out[j] })
+	slices.Sort(out)
 	return out
 }
 

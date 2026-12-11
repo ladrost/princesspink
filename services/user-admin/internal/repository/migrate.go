@@ -235,7 +235,7 @@ func Migrate(
 		)
 	}
 
-	activeKey, err := EnsureActiveSchemaDEK(ctx, conn.Conn(), kek, encCfg.AEADAlgorithm)
+	activeKey, err := ensureActiveSchemaDEK(ctx, conn.Conn(), kek, encCfg.AEADAlgorithm)
 	if err != nil {
 		return MigrationReport{}, err
 	}

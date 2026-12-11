@@ -131,21 +131,21 @@ func (c ServerConfig) validate(validateFileTLS bool) error {
 type serverOptions struct {
 	logger             *slog.Logger
 	telemetryRuntime   *telemetry.Runtime
-	statsOpts          []grpctel.Option
-	logOpts            []grpclog.Option
 	hostOverride       *string
 	portOverride       *int
 	customTLSConfig    *tls.Config
-	customTLSProvided  bool
 	customCreds        credentials.TransportCredentials
-	customCredsSet     bool
 	reflectionOverride *bool
-	initialHealth      healthpb.HealthCheckResponse_ServingStatus
-	onDrainHooks       []func()
 	panicHandler       PanicHandlerFunc
+	statsOpts          []grpctel.Option
+	logOpts            []grpclog.Option
+	onDrainHooks       []func()
 	unaryInterceptors  []grpc.UnaryServerInterceptor
 	streamInterceptors []grpc.StreamServerInterceptor
 	extraServerOpts    []grpc.ServerOption
+	initialHealth      healthpb.HealthCheckResponse_ServingStatus
+	customTLSProvided  bool
+	customCredsSet     bool
 }
 
 // ServerOption customizes a managed gRPC [Server] constructed by [NewServer].

@@ -381,9 +381,7 @@ func TestKeyRingConcurrentRace(t *testing.T) {
 		}(g)
 	}
 
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		for v := uint16(2); v <= 5; v++ {
 			if rotErr := ring.Rotate(crypto.KeyEntry{
 				Version:   v,
@@ -395,7 +393,7 @@ func TestKeyRingConcurrentRace(t *testing.T) {
 				return
 			}
 		}
-	}()
+	})
 
 	wg.Wait()
 }

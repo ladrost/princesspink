@@ -66,6 +66,24 @@ type ServerConfig struct {
 	// Host is the network interface address to bind (default "0.0.0.0").
 	Host string `env:"SERVER_HOST" default:"0.0.0.0"`
 
+	// TLSMinVersion sets the minimum TLS protocol version ("1.2" or "1.3";
+	// mandatory "1.3" in cloud).
+	TLSMinVersion string `env:"SERVER_TLS_MIN_VERSION" default:"1.3"`
+
+	// TLSCertFile is the path to the PEM-encoded X.509 server certificate.
+	TLSCertFile string `env:"SERVER_TLS_CERT_FILE"`
+
+	// TLSKeyFile is the path to the PEM-encoded private key matching TLSCertFile.
+	TLSKeyFile string `env:"SERVER_TLS_KEY_FILE"`
+
+	// TLSCAFile is the path to the PEM-encoded CA bundle used to verify mTLS peers.
+	TLSCAFile string `env:"SERVER_TLS_CA_FILE"`
+
+	// TLSRequirePQ enforces Post-Quantum Hybrid TLS 1.3 key exchange
+	// (TLS_PQ_REQUIRED; nil defaults to true; mandatory true in dev, staging,
+	// and prod per ADR-0024).
+	TLSRequirePQ *bool `env:"TLS_PQ_REQUIRED" default:"true"`
+
 	// HTTPPort is the TCP port for HTTP/Gin listeners (default 8080).
 	HTTPPort int `env:"SERVER_HTTP_PORT" default:"8080"`
 
@@ -97,27 +115,9 @@ type ServerConfig struct {
 	// MTLSEnabled requires verified client certificates (mandatory true in cloud).
 	MTLSEnabled bool `env:"SERVER_MTLS_ENABLED" default:"false"`
 
-	// TLSMinVersion sets the minimum TLS protocol version ("1.2" or "1.3";
-	// mandatory "1.3" in cloud).
-	TLSMinVersion string `env:"SERVER_TLS_MIN_VERSION" default:"1.3"`
-
-	// TLSCertFile is the path to the PEM-encoded X.509 server certificate.
-	TLSCertFile string `env:"SERVER_TLS_CERT_FILE"`
-
-	// TLSKeyFile is the path to the PEM-encoded private key matching TLSCertFile.
-	TLSKeyFile string `env:"SERVER_TLS_KEY_FILE"`
-
-	// TLSCAFile is the path to the PEM-encoded CA bundle used to verify mTLS peers.
-	TLSCAFile string `env:"SERVER_TLS_CA_FILE"`
-
 	// TLSInsecureSkipVerify disables certificate verification when true
 	// (strictly forbidden in dev, staging, and prod).
 	TLSInsecureSkipVerify bool `env:"SERVER_TLS_INSECURE_SKIP_VERIFY" default:"false"`
-
-	// TLSRequirePQ enforces Post-Quantum Hybrid TLS 1.3 key exchange
-	// (TLS_PQ_REQUIRED; nil defaults to true; mandatory true in dev, staging,
-	// and prod per ADR-0024).
-	TLSRequirePQ *bool `env:"TLS_PQ_REQUIRED" default:"true"`
 
 	// TLSAllowPureMLKEM1024 optionally enables pure FIPS 203 tls.MLKEM1024
 	// alongside hybrid post-quantum key exchanges for internal AKS mTLS links
@@ -316,26 +316,26 @@ type SQLiteConfig struct {
 	// read-only scientific reference databases.
 	ManifestFile string `env:"SQLITE_MANIFEST_FILE"`
 
-	// ReadOnly marks the SQLite store as strictly read-only.
-	ReadOnly bool `env:"SQLITE_READ_ONLY" default:"false"`
-
 	// JournalMode configures SQLite's journal mode (default "WAL").
 	JournalMode string `env:"SQLITE_JOURNAL_MODE" default:"WAL"`
 
 	// Synchronous configures SQLite's synchronous durability mode (default "NORMAL").
 	Synchronous string `env:"SQLITE_SYNCHRONOUS" default:"NORMAL"`
 
-	// BusyTimeout bounds how long SQLite waits on database locks (default 5s).
-	BusyTimeout time.Duration `env:"SQLITE_BUSY_TIMEOUT" default:"5s"`
-
-	// CheckpointOnShutdown executes PRAGMA wal_checkpoint(TRUNCATE) during
-	// SIGTERM drain before closing writable handles (ADR-0018).
-	CheckpointOnShutdown bool `env:"SQLITE_CHECKPOINT_ON_SHUTDOWN" default:"true"`
-
 	// BlobEndpoint optionally points to the Azure Blob Storage endpoint used
 	// to hydrate and flush Egg-Reserve and Ejaculation SQLite artifacts
 	// (must use https:// in cloud environments per ADR-0012).
 	BlobEndpoint string `env:"SQLITE_BLOB_ENDPOINT"`
+
+	// BusyTimeout bounds how long SQLite waits on database locks (default 5s).
+	BusyTimeout time.Duration `env:"SQLITE_BUSY_TIMEOUT" default:"5s"`
+
+	// ReadOnly marks the SQLite store as strictly read-only.
+	ReadOnly bool `env:"SQLITE_READ_ONLY" default:"false"`
+
+	// CheckpointOnShutdown executes PRAGMA wal_checkpoint(TRUNCATE) during
+	// SIGTERM drain before closing writable handles (ADR-0018).
+	CheckpointOnShutdown bool `env:"SQLITE_CHECKPOINT_ON_SHUTDOWN" default:"true"`
 }
 
 // Validate checks SQLite paths, PRAGMA enum values, timeout bounds, and URL syntax.
@@ -432,10 +432,6 @@ func (p *EcoModeProfile) UnmarshalText(text []byte) error {
 // EcoModeConfig holds on-demand microservice activation, cooldown, wake SLO,
 // graceful drain, and NATS backlog catch-up thresholds (ADR-0006, ADR-0018).
 type EcoModeConfig struct {
-	// Enabled activates Eco Modus scale-to-zero orchestration (defaults false
-	// for fast local inner-loop development).
-	Enabled bool `env:"ECO_MODE_ENABLED" default:"false"`
-
 	// Profile selects OFF, BALANCED, or DEEP_ECO scaling behavior.
 	Profile EcoModeProfile `env:"ECO_MODE_PROFILE" default:"BALANCED"`
 
@@ -454,6 +450,10 @@ type EcoModeConfig struct {
 	// StatsMaxBacklogLag is the durable JetStream consumer lag high-water mark
 	// that wakes stats-ingestor solo to drain pending events into stats.*.
 	StatsMaxBacklogLag int64 `env:"ECO_STATS_MAX_BACKLOG_LAG" default:"25000"`
+
+	// Enabled activates Eco Modus scale-to-zero orchestration (defaults false
+	// for fast local inner-loop development).
+	Enabled bool `env:"ECO_MODE_ENABLED" default:"false"`
 
 	// PrewarmChatOnLogin pre-warms Tier 3 (chat) upon authenticated PLAYER or
 	// GAME_MASTER sign-in when true.

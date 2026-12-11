@@ -14,8 +14,11 @@ import (
 // Sensitive attributes (email, display_name, password hash) are persisted
 // encrypted at rest using per-user or schema DEKs (ADR-0024, ADR-0025).
 type User struct {
-	// ID is the permanent RFC 9562 UUIDv7 identifier of the user.
-	ID uuid.UserID
+	// CreatedAt is the UTC creation timestamp.
+	CreatedAt time.Time
+
+	// UpdatedAt is the UTC last modification timestamp.
+	UpdatedAt time.Time
 
 	// Email is the normalized email address decrypted strictly at authorized boundaries.
 	Email string
@@ -32,26 +35,23 @@ type User struct {
 	// ErasedAt records when irreversible GDPR Art. 17 erasure completed (non-nil iff Status == DELETED).
 	ErasedAt *time.Time
 
+	// EmailVerifiedAt records when the user verified their email address.
+	EmailVerifiedAt *time.Time
+
+	// LockedUntil records the UTC deadline for an active login lockout.
+	LockedUntil *time.Time
+
+	// ID is the permanent RFC 9562 UUIDv7 identifier of the user.
+	ID uuid.UserID
+
+	// FailedLoginAttempts tracks consecutive failed login attempts for progressive lockout.
+	FailedLoginAttempts int16
+
 	// MustChangePassword requires password rotation prior to full access.
 	MustChangePassword bool
 
 	// MFAEnabled reports whether at least one verified MFA factor is enrolled.
 	MFAEnabled bool
-
-	// EmailVerifiedAt records when the user verified their email address.
-	EmailVerifiedAt *time.Time
-
-	// FailedLoginAttempts tracks consecutive failed login attempts for progressive lockout.
-	FailedLoginAttempts int16
-
-	// LockedUntil records the UTC deadline for an active login lockout.
-	LockedUntil *time.Time
-
-	// CreatedAt is the UTC creation timestamp.
-	CreatedAt time.Time
-
-	// UpdatedAt is the UTC last modification timestamp.
-	UpdatedAt time.Time
 }
 
 // UserErasureKey represents a per-user quantum-safe PII encryption key entry

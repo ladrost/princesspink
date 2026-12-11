@@ -53,6 +53,11 @@ func (c *WebSocketClass) UnmarshalText(text []byte) error {
 // controls, and mandatory cloud wss:// TLS 1.3 / mTLS (ADR-0006, ADR-0012,
 // ADR-0022).
 type WebSocketConfig struct {
+	// AllowedOrigins lists exact allowed browser Origin headers for
+	// USER_FACING WebSockets (comma-separated). Wildcard entries (*) and
+	// plaintext http:// origins are rejected in cloud environments.
+	AllowedOrigins []string `env:"WS_ALLOWED_ORIGINS"`
+
 	// Class declares whether this WebSocket is "user_facing" or
 	// "internal_data_transfer" (ADR-0022).
 	Class WebSocketClass `env:"WS_CLASS" default:"user_facing"`
@@ -61,10 +66,22 @@ type WebSocketConfig struct {
 	// (ws:// or wss://). Plaintext ws:// is rejected in cloud environments.
 	Endpoint string `env:"WS_ENDPOINT"`
 
-	// AllowedOrigins lists exact allowed browser Origin headers for
-	// USER_FACING WebSockets (comma-separated). Wildcard entries (*) and
-	// plaintext http:// origins are rejected in cloud environments.
-	AllowedOrigins []string `env:"WS_ALLOWED_ORIGINS"`
+	// TLSMinVersion sets the minimum TLS protocol version ("1.2" or "1.3";
+	// mandatory "1.3" in cloud).
+	TLSMinVersion string `env:"WS_TLS_MIN_VERSION" default:"1.3"`
+
+	// TLSCertFile is the PEM client/server certificate path for mTLS WebSockets.
+	TLSCertFile string `env:"WS_TLS_CERT_FILE"`
+
+	// TLSKeyFile is the PEM private key path matching TLSCertFile.
+	TLSKeyFile string `env:"WS_TLS_KEY_FILE"`
+
+	// TLSCAFile is the PEM CA bundle path verifying peer certificates.
+	TLSCAFile string `env:"WS_TLS_CA_FILE"`
+
+	// TLSRequirePQ enforces Post-Quantum Hybrid TLS 1.3 key exchange
+	// (TLS_PQ_REQUIRED; nil defaults to true; mandatory true in cloud per ADR-0024).
+	TLSRequirePQ *bool `env:"TLS_PQ_REQUIRED" default:"true"`
 
 	// MaxMessageBytes caps inbound RFC 6455 frame sizes via SetReadLimit
 	// (default 16384 bytes = 16 KiB).
@@ -93,25 +110,8 @@ type WebSocketConfig struct {
 	// internal_data_transfer WebSockets in cloud environments).
 	MTLSEnabled bool `env:"WS_MTLS_ENABLED" default:"false"`
 
-	// TLSMinVersion sets the minimum TLS protocol version ("1.2" or "1.3";
-	// mandatory "1.3" in cloud).
-	TLSMinVersion string `env:"WS_TLS_MIN_VERSION" default:"1.3"`
-
-	// TLSCertFile is the PEM client/server certificate path for mTLS WebSockets.
-	TLSCertFile string `env:"WS_TLS_CERT_FILE"`
-
-	// TLSKeyFile is the PEM private key path matching TLSCertFile.
-	TLSKeyFile string `env:"WS_TLS_KEY_FILE"`
-
-	// TLSCAFile is the PEM CA bundle path verifying peer certificates.
-	TLSCAFile string `env:"WS_TLS_CA_FILE"`
-
 	// TLSInsecureSkipVerify disables TLS verification when true (forbidden in cloud).
 	TLSInsecureSkipVerify bool `env:"WS_TLS_INSECURE_SKIP_VERIFY" default:"false"`
-
-	// TLSRequirePQ enforces Post-Quantum Hybrid TLS 1.3 key exchange
-	// (TLS_PQ_REQUIRED; nil defaults to true; mandatory true in cloud per ADR-0024).
-	TLSRequirePQ *bool `env:"TLS_PQ_REQUIRED" default:"true"`
 
 	// TLSAllowPureMLKEM1024 optionally enables pure FIPS 203 tls.MLKEM1024
 	// alongside hybrid post-quantum key exchanges for internal mTLS links.
@@ -774,12 +774,6 @@ type NATSConfig struct {
 	// CredsFile optionally points to a mounted per-namespace NATS .creds file.
 	CredsFile string `env:"NATS_CREDS_FILE"`
 
-	// TLSEnabled enables TLS transport encryption (mandatory true in cloud).
-	TLSEnabled bool `env:"NATS_TLS_ENABLED" default:"false"`
-
-	// MTLSEnabled enables mutual TLS client authentication (mandatory true in cloud).
-	MTLSEnabled bool `env:"NATS_MTLS_ENABLED" default:"false"`
-
 	// TLSMinVersion sets the minimum TLS protocol version ("1.2" or "1.3";
 	// mandatory "1.3" in cloud).
 	TLSMinVersion string `env:"NATS_TLS_MIN_VERSION" default:"1.3"`
@@ -793,16 +787,9 @@ type NATSConfig struct {
 	// TLSCAFile is the PEM CA bundle path verifying the NATS server certificate.
 	TLSCAFile string `env:"NATS_TLS_CA_FILE"`
 
-	// TLSInsecureSkipVerify disables server certificate checks (forbidden in cloud).
-	TLSInsecureSkipVerify bool `env:"NATS_TLS_INSECURE_SKIP_VERIFY" default:"false"`
-
 	// TLSRequirePQ enforces Post-Quantum Hybrid TLS 1.3 key exchange
 	// (TLS_PQ_REQUIRED; nil defaults to true; mandatory true in cloud per ADR-0024).
 	TLSRequirePQ *bool `env:"TLS_PQ_REQUIRED" default:"true"`
-
-	// TLSAllowPureMLKEM1024 optionally enables pure FIPS 203 tls.MLKEM1024
-	// alongside hybrid post-quantum key exchanges for internal AKS mTLS links.
-	TLSAllowPureMLKEM1024 bool `env:"TLS_ALLOW_PURE_MLKEM1024" default:"false"`
 
 	// ConnectTimeout bounds initial broker connection establishment.
 	ConnectTimeout time.Duration `env:"NATS_CONNECT_TIMEOUT" default:"5s"`
@@ -815,6 +802,19 @@ type NATSConfig struct {
 
 	// DrainTimeout bounds consumer draining during SIGTERM shutdown (ADR-0018).
 	DrainTimeout time.Duration `env:"NATS_DRAIN_TIMEOUT" default:"30s"`
+
+	// TLSEnabled enables TLS transport encryption (mandatory true in cloud).
+	TLSEnabled bool `env:"NATS_TLS_ENABLED" default:"false"`
+
+	// MTLSEnabled enables mutual TLS client authentication (mandatory true in cloud).
+	MTLSEnabled bool `env:"NATS_MTLS_ENABLED" default:"false"`
+
+	// TLSInsecureSkipVerify disables server certificate checks (forbidden in cloud).
+	TLSInsecureSkipVerify bool `env:"NATS_TLS_INSECURE_SKIP_VERIFY" default:"false"`
+
+	// TLSAllowPureMLKEM1024 optionally enables pure FIPS 203 tls.MLKEM1024
+	// alongside hybrid post-quantum key exchanges for internal AKS mTLS links.
+	TLSAllowPureMLKEM1024 bool `env:"TLS_ALLOW_PURE_MLKEM1024" default:"false"`
 }
 
 // Validate checks NATS server URL syntax, timeouts, reconnect bounds, and TLS
@@ -928,17 +928,6 @@ type TelemetryConfig struct {
 	// Leaving it unset in local mode enables a clean no-op trace exporter.
 	OTLPEndpoint string `env:"OTEL_EXPORTER_OTLP_ENDPOINT"`
 
-	// OTLPInsecure enables plaintext OTLP export (otlptracegrpc.WithInsecure).
-	// Strictly forbidden in dev, staging, and prod (ADR-0004, ADR-0012).
-	OTLPInsecure bool `env:"OTEL_EXPORTER_OTLP_INSECURE" default:"false"`
-
-	// OTLPTLSEnabled enables TLS on OTLP/gRPC export (mandatory true in cloud).
-	OTLPTLSEnabled bool `env:"OTEL_EXPORTER_OTLP_TLS_ENABLED" default:"false"`
-
-	// OTLPMTLSEnabled enables mTLS client authentication on OTLP/gRPC export
-	// (mandatory true in cloud).
-	OTLPMTLSEnabled bool `env:"OTEL_EXPORTER_OTLP_MTLS_ENABLED" default:"false"`
-
 	// OTLPTLSMinVersion sets minimum TLS version for OTLP export ("1.2" or "1.3";
 	// mandatory "1.3" in cloud).
 	OTLPTLSMinVersion string `env:"OTEL_EXPORTER_OTLP_TLS_MIN_VERSION" default:"1.3"`
@@ -952,20 +941,37 @@ type TelemetryConfig struct {
 	// OTLPTLSCAFile is the PEM CA bundle path verifying the OTel Collector.
 	OTLPTLSCAFile string `env:"OTEL_EXPORTER_OTLP_TLS_CA_FILE"`
 
-	// OTLPTLSInsecureSkipVerify disables OTLP server verification (forbidden in cloud).
-	OTLPTLSInsecureSkipVerify bool `env:"OTEL_EXPORTER_OTLP_TLS_INSECURE_SKIP_VERIFY" default:"false"`
-
 	// OTLPTLSRequirePQ enforces Post-Quantum Hybrid TLS 1.3 key exchange on
 	// OTLP/gRPC export (TLS_PQ_REQUIRED; nil defaults to true; mandatory true
 	// in cloud per ADR-0024).
 	OTLPTLSRequirePQ *bool `env:"TLS_PQ_REQUIRED" default:"true"`
 
+	// TraceSampleRatio sets the ParentBased(TraceIDRatioBased) sampling ratio in [0.0, 1.0].
+	TraceSampleRatio float64 `env:"OTEL_TRACE_SAMPLE_RATIO" default:"1.0"`
+
+	// AdminPort is the internal port exposing /healthz, /readyz, and /metrics (default 9090).
+	AdminPort int `env:"TELEMETRY_ADMIN_PORT" default:"9090"`
+
+	// ShutdownTimeout bounds graceful OTel exporter flushing on SIGTERM (default 5s).
+	ShutdownTimeout time.Duration `env:"TELEMETRY_SHUTDOWN_TIMEOUT" default:"5s"`
+
+	// OTLPInsecure enables plaintext OTLP export (otlptracegrpc.WithInsecure).
+	// Strictly forbidden in dev, staging, and prod (ADR-0004, ADR-0012).
+	OTLPInsecure bool `env:"OTEL_EXPORTER_OTLP_INSECURE" default:"false"`
+
+	// OTLPTLSEnabled enables TLS on OTLP/gRPC export (mandatory true in cloud).
+	OTLPTLSEnabled bool `env:"OTEL_EXPORTER_OTLP_TLS_ENABLED" default:"false"`
+
+	// OTLPMTLSEnabled enables mTLS client authentication on OTLP/gRPC export
+	// (mandatory true in cloud).
+	OTLPMTLSEnabled bool `env:"OTEL_EXPORTER_OTLP_MTLS_ENABLED" default:"false"`
+
+	// OTLPTLSInsecureSkipVerify disables OTLP server verification (forbidden in cloud).
+	OTLPTLSInsecureSkipVerify bool `env:"OTEL_EXPORTER_OTLP_TLS_INSECURE_SKIP_VERIFY" default:"false"`
+
 	// OTLPTLSAllowPureMLKEM1024 optionally enables pure FIPS 203 tls.MLKEM1024
 	// alongside hybrid post-quantum key exchanges for internal OTLP mTLS links.
 	OTLPTLSAllowPureMLKEM1024 bool `env:"TLS_ALLOW_PURE_MLKEM1024" default:"false"`
-
-	// TraceSampleRatio sets the ParentBased(TraceIDRatioBased) sampling ratio in [0.0, 1.0].
-	TraceSampleRatio float64 `env:"OTEL_TRACE_SAMPLE_RATIO" default:"1.0"`
 
 	// MetricsEnabled controls Prometheus /metrics exposition on AdminPort.
 	MetricsEnabled bool `env:"TELEMETRY_METRICS_ENABLED" default:"true"`
@@ -973,12 +979,6 @@ type TelemetryConfig struct {
 	// MetricsTLSEnabled requires HTTPS / mTLS on the internal /metrics admin
 	// server (mandatory true in cloud whenever MetricsEnabled is true).
 	MetricsTLSEnabled bool `env:"TELEMETRY_METRICS_TLS_ENABLED" default:"false"`
-
-	// AdminPort is the internal port exposing /healthz, /readyz, and /metrics (default 9090).
-	AdminPort int `env:"TELEMETRY_ADMIN_PORT" default:"9090"`
-
-	// ShutdownTimeout bounds graceful OTel exporter flushing on SIGTERM (default 5s).
-	ShutdownTimeout time.Duration `env:"TELEMETRY_SHUTDOWN_TIMEOUT" default:"5s"`
 }
 
 // Validate checks [TelemetryConfig] port, sampling ratio, timeout, endpoint

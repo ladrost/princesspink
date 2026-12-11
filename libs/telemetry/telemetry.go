@@ -70,14 +70,14 @@ type Config struct {
 
 type initOptions struct {
 	spanExporter    sdktrace.SpanExporter
-	syncSpanProc    bool
 	metricReaders   []sdkmetric.Reader
+	validationErrs  []error
 	promRegistry    *prometheus.Registry
-	registerGlobals bool
-	runtimeMetrics  bool
 	logger          *slog.Logger
 	readinessWindow time.Duration
-	validationErrs  []error
+	syncSpanProc    bool
+	registerGlobals bool
+	runtimeMetrics  bool
 }
 
 // Option customizes [Init].

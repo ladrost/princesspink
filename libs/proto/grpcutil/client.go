@@ -97,14 +97,14 @@ func (c ClientConfig) validate(validateFileTLS bool) error {
 
 type clientOptions struct {
 	telemetryRuntime   *telemetry.Runtime
-	statsOpts          []grpctel.Option
 	customTLSConfig    *tls.Config
-	customTLSProvided  bool
 	customCreds        credentials.TransportCredentials
-	customCredsSet     bool
+	statsOpts          []grpctel.Option
 	unaryInterceptors  []grpc.UnaryClientInterceptor
 	streamInterceptors []grpc.StreamClientInterceptor
 	extraDialOpts      []grpc.DialOption
+	customTLSProvided  bool
+	customCredsSet     bool
 }
 
 // ClientOption customizes a gRPC client connection created by [NewClient].

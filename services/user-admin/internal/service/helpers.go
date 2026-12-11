@@ -118,10 +118,7 @@ func computeProgressiveLockoutDuration(failedAttempts, maxAttempts int16, base t
 	if failedAttempts < maxAttempts || base <= 0 {
 		return 0
 	}
-	excess := int(failedAttempts - maxAttempts)
-	if excess > maxProgressiveLockoutShift {
-		excess = maxProgressiveLockoutShift
-	}
+	excess := min(int(failedAttempts-maxAttempts), maxProgressiveLockoutShift)
 	dur := base
 	for range excess {
 		if dur > maxProgressiveLockoutDuration/2 {

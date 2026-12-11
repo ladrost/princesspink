@@ -731,9 +731,9 @@ type FakeCharacterVerifier struct {
 // Compile-time compliance assertion.
 var _ service.CharacterOwnershipVerifier = (*FakeCharacterVerifier)(nil)
 
-// NewFakeCharacterVerifier constructs a [FakeCharacterVerifier] backed by the
+// newFakeCharacterVerifier constructs a [FakeCharacterVerifier] backed by the
 // Phase 1 stub adapter.
-func NewFakeCharacterVerifier() *FakeCharacterVerifier {
+func newFakeCharacterVerifier() *FakeCharacterVerifier {
 	return &FakeCharacterVerifier{
 		delegate: service.NewPhase1CharacterOwnershipVerifierStub(nil),
 	}
