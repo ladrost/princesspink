@@ -54,10 +54,10 @@ github.com/klauspost/compress v1.20.5 h1:rJj5VjH4xQxbnLphg6eqUcDxRFCw1jpMdDY9qXl
 github.com/klauspost/compress v1.20.5/go.mod h1:LUdAzn7YLVvxLpc7y3V1m40wESHTgc1422pwwBSKYuI=
 github.com/klauspost/cpuid/v2 v2.4.0 h1:S6Hrbc7+ywsr0r+RLapfGBHfyefhCTwEh3A0tV913Dw=
 github.com/klauspost/cpuid/v2 v2.4.0/go.mod h1:19jmZ9mjzoF//ddRSUsv0zfBTJWh3QJh9FNxZTMrGxU=
-github.com/ladrost/princesspink/libs/config v0.1.0 h1:hPtoetVo7vQAb8mSTlBl9w1Tav7j39safRYxaUkNWAk=
-github.com/ladrost/princesspink/libs/config v0.1.0/go.mod h1:1J5R2bCyDQuQfcp6noh/mzNLRLxrYdgMiJZinAiURIY=
-github.com/ladrost/princesspink/libs/uuid v0.1.0 h1:NE8S4rpcRgaagUb6Q7H3/kAYs35yM1wKfmlSx/l6dcI=
-github.com/ladrost/princesspink/libs/uuid v0.1.0/go.mod h1:Ye1ByR/cj3v4xVqRcpL2sqi/3xTme1d2138HJXWtFZQ=
+github.com/ladrost/princesspink/libs/config v0.1.1 h1:r0Eimsotr7h49BVtJXz/MC8sBWT8gUPH67vq2Ti39iE=
+github.com/ladrost/princesspink/libs/config v0.1.1/go.mod h1:1J5R2bCyDQuQfcp6noh/mzNLRLxrYdgMiJZinAiURIY=
+github.com/ladrost/princesspink/libs/uuid v0.1.1 h1:8Buqg2jVmc9FqaV86TxQ24J8i8+PyvRVb6bkLgC/yzo=
+github.com/ladrost/princesspink/libs/uuid v0.1.1/go.mod h1:Ye1ByR/cj3v4xVqRcpL2sqi/3xTme1d2138HJXWtFZQ=
 github.com/leodido/go-urn v1.5.0 h1:pLqT2kq1zpHW/1D18QMjMpdtX7cekxqtJJjg5ANyWw0=
 github.com/leodido/go-urn v1.5.0/go.mod h1:9BORnCDhdPBJNDEX+w1bJisa8yOKYi116VeO96s4ifE=
 github.com/mattn/go-isatty v0.0.24 h1:tGZZoVgT/KiqK1c8ocVLeDS8BSWMRd47J3Lbz7vsReI=

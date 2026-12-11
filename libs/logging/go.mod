@@ -4,8 +4,8 @@ go 1.27.5
 
 require (
 	github.com/gin-gonic/gin v1.12.0
-	github.com/ladrost/princesspink/libs/config v0.1.0
-	github.com/ladrost/princesspink/libs/uuid v0.1.0
+	github.com/ladrost/princesspink/libs/config v0.1.1
+	github.com/ladrost/princesspink/libs/uuid v0.1.1
 	github.com/nats-io/nats.go v1.56.0
 	go.opentelemetry.io/otel v1.47.0
 	go.opentelemetry.io/otel/trace v1.47.0
