@@ -3,10 +3,10 @@ module github.com/ladrost/princesspink/libs/proto
 go 1.27.5
 
 require (
-	github.com/ladrost/princesspink/libs/config v0.1.0
-	github.com/ladrost/princesspink/libs/logging v0.1.0
-	github.com/ladrost/princesspink/libs/telemetry v0.1.0
-	github.com/ladrost/princesspink/libs/uuid v0.1.0
+	github.com/ladrost/princesspink/libs/config v0.1.1
+	github.com/ladrost/princesspink/libs/logging v0.1.1
+	github.com/ladrost/princesspink/libs/telemetry v0.1.1
+	github.com/ladrost/princesspink/libs/uuid v0.1.1
 	go.opentelemetry.io/otel v1.47.0
 	go.opentelemetry.io/otel/sdk v1.47.0
 	go.opentelemetry.io/otel/trace v1.47.0
