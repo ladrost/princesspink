@@ -109,6 +109,12 @@ const (
 
 	// SubjectGroupNPCActivated is emitted when a managing GM activates an unowned NPC in a Group.
 	SubjectGroupNPCActivated = "group.npc.activated"
+
+	// SubjectUserConsentUpdated is emitted when a user grants or withdraws an optional Art. 6(1)(a) consent or acknowledges a Privacy Policy revision (ADR-0025).
+	SubjectUserConsentUpdated = "user.consent.updated"
+
+	// SubjectUserGdprExportRequested is emitted when an Art. 15 / Art. 20 personal data export DSR is opened (ADR-0025).
+	SubjectUserGdprExportRequested = "user.gdpr.export.requested"
 )
 
 // enqueueDomainEvent wraps a strictly non-PII Protobuf payload inside

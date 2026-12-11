@@ -32,48 +32,59 @@ type MemoryStore struct {
 	txMu sync.Mutex
 	mu   sync.Mutex
 
-	users        map[uuid.UserID]repository.StoredUser
-	erasureKeys  map[uuid.UserID]uacrypto.UserErasureKeyRecord
-	consents     map[uuid.UserID][]domain.UserConsent
-	verifyTokens map[string]repository.AuthTokenRecord
-	resetTokens  map[uuid.UUID]repository.AuthTokenRecord
-	sessions     map[uuid.UUID]repository.StoredSession
-	mfaCreds     map[uuid.UUID]repository.StoredMFACredential
-	recovery     map[uuid.UserID][]uacrypto.RecoveryCodeRecord
-	audits       []domain.AuditEntry
-	outbox       []domain.OutboxEvent
-	gauges       map[domain.Role]int64
-	groups       map[uuid.GroupID]domain.Group
-	memberships  map[uuid.UUID]domain.GroupMembership
-	invitations  map[uuid.UUID]storedGroupInvitation
-	systemState  *domain.SystemState
-	promotions   map[uuid.UUID]repository.StoredGmPromotionRequest
-	bans         map[uuid.UUID]domain.UserBan
-	ecoPolicy    *domain.EcoModePolicy
+	users             map[uuid.UserID]repository.StoredUser
+	erasureKeys       map[uuid.UserID]uacrypto.UserErasureKeyRecord
+	consents          map[uuid.UserID][]domain.UserConsent
+	verifyTokens      map[string]repository.AuthTokenRecord
+	resetTokens       map[uuid.UUID]repository.AuthTokenRecord
+	emailChangeTokens map[uuid.UUID]repository.EmailChangeTokenRecord
+	sessions          map[uuid.UUID]repository.StoredSession
+	mfaCreds          map[uuid.UUID]repository.StoredMFACredential
+	recovery          map[uuid.UserID][]uacrypto.RecoveryCodeRecord
+	audits            []domain.AuditEntry
+	outbox            []domain.OutboxEvent
+	gauges            map[domain.Role]int64
+	groups            map[uuid.GroupID]domain.Group
+	memberships       map[uuid.UUID]domain.GroupMembership
+	invitations       map[uuid.UUID]storedGroupInvitation
+	systemState       *domain.SystemState
+	promotions        map[uuid.UUID]repository.StoredGmPromotionRequest
+	bans              map[uuid.UUID]domain.UserBan
+	ecoPolicy         *domain.EcoModePolicy
+	gdprRequests      map[uuid.UUID]repository.StoredGdprRequest
+	gdprExports       map[uuid.UUID]repository.StoredGdprExportArtifact
+	gdprAcks          map[uuid.UUID][]domain.GdprRecipientAcknowledgment
 
-	lastVerifyToken string
-	lastResetToken  string
-	verifySentCount int
-	resetSentCount  int
+	lastVerifyToken        string
+	lastResetToken         string
+	lastEmailChangeToken   string
+	verifySentCount        int
+	resetSentCount         int
+	emailChangeSentCount   int
+	emailChangeNoticeCount int
 }
 
 // newMemoryStore allocates an empty [MemoryStore].
 func newMemoryStore() *MemoryStore {
 	return &MemoryStore{
-		users:        make(map[uuid.UserID]repository.StoredUser),
-		erasureKeys:  make(map[uuid.UserID]uacrypto.UserErasureKeyRecord),
-		consents:     make(map[uuid.UserID][]domain.UserConsent),
-		verifyTokens: make(map[string]repository.AuthTokenRecord),
-		resetTokens:  make(map[uuid.UUID]repository.AuthTokenRecord),
-		sessions:     make(map[uuid.UUID]repository.StoredSession),
-		mfaCreds:     make(map[uuid.UUID]repository.StoredMFACredential),
-		recovery:     make(map[uuid.UserID][]uacrypto.RecoveryCodeRecord),
-		gauges:       make(map[domain.Role]int64),
-		groups:       make(map[uuid.GroupID]domain.Group),
-		memberships:  make(map[uuid.UUID]domain.GroupMembership),
-		invitations:  make(map[uuid.UUID]storedGroupInvitation),
-		promotions:   make(map[uuid.UUID]repository.StoredGmPromotionRequest),
-		bans:         make(map[uuid.UUID]domain.UserBan),
+		users:             make(map[uuid.UserID]repository.StoredUser),
+		erasureKeys:       make(map[uuid.UserID]uacrypto.UserErasureKeyRecord),
+		consents:          make(map[uuid.UserID][]domain.UserConsent),
+		verifyTokens:      make(map[string]repository.AuthTokenRecord),
+		resetTokens:       make(map[uuid.UUID]repository.AuthTokenRecord),
+		emailChangeTokens: make(map[uuid.UUID]repository.EmailChangeTokenRecord),
+		sessions:          make(map[uuid.UUID]repository.StoredSession),
+		mfaCreds:          make(map[uuid.UUID]repository.StoredMFACredential),
+		recovery:          make(map[uuid.UserID][]uacrypto.RecoveryCodeRecord),
+		gauges:            make(map[domain.Role]int64),
+		groups:            make(map[uuid.GroupID]domain.Group),
+		memberships:       make(map[uuid.UUID]domain.GroupMembership),
+		invitations:       make(map[uuid.UUID]storedGroupInvitation),
+		promotions:        make(map[uuid.UUID]repository.StoredGmPromotionRequest),
+		bans:              make(map[uuid.UUID]domain.UserBan),
+		gdprRequests:      make(map[uuid.UUID]repository.StoredGdprRequest),
+		gdprExports:       make(map[uuid.UUID]repository.StoredGdprExportArtifact),
+		gdprAcks:          make(map[uuid.UUID][]domain.GdprRecipientAcknowledgment),
 	}
 }
 
@@ -697,19 +708,10 @@ func (m *MemoryStore) DeleteAllRecoveryCodes(_ context.Context, _ repository.DBT
 	return nil
 }
 
-// Record validates zero-PII audit hygiene via [repository.SanitizeAuditMap] and appends entry.
+// Record validates zero-PII audit hygiene via [repository.SanitizeAuditEntry] and appends entry.
 func (m *MemoryStore) Record(_ context.Context, _ repository.DBTX, entry domain.AuditEntry) (uuid.UUID, error) {
-	if err := entry.Validate(); err != nil {
-		return uuid.Nil, err
-	}
-	if _, err := repository.SanitizeAuditMap(entry.OldState); err != nil {
-		return uuid.Nil, fmt.Errorf("audit OldState PII check (%s): %w", entry.Action, err)
-	}
-	if _, err := repository.SanitizeAuditMap(entry.NewState); err != nil {
-		return uuid.Nil, fmt.Errorf("audit NewState PII check (%s): %w", entry.Action, err)
-	}
-	if _, err := repository.SanitizeAuditMap(entry.Metadata); err != nil {
-		return uuid.Nil, fmt.Errorf("audit Metadata PII check (%s): %w", entry.Action, err)
+	if err := repository.SanitizeAuditEntry(entry); err != nil {
+		return uuid.Nil, fmt.Errorf("audit PII check (%s): %w", entry.Action, err)
 	}
 	id, err := uuid.NewV7()
 	if err != nil {
@@ -858,6 +860,9 @@ type Harness struct {
 	// EcoPolicyService is the wired Eco Modus policy and presence reconciliation service.
 	EcoPolicyService *service.EcoPolicyService
 
+	// GdprService is the wired GDPR consent & Art. 15/20 export portability service.
+	GdprService *service.GdprService
+
 	// Challenges exposes the transient MFA/WebAuthn challenge store for prewarming tests.
 	Challenges *service.MemoryChallengeStore
 
@@ -937,7 +942,15 @@ func NewHarness(t *testing.T, kid string, mutateCfg func(*svccfg.Config)) *Harne
 			WebAuthnAllowedOrigins:          []string{"https://princesspink.example"},
 			WebAuthnRequireUserVerification: false,
 		},
-		GDPR: svccfg.GDPRConfig{MinUserAgeYears: 16},
+		GDPR: svccfg.GDPRConfig{
+			MinUserAgeYears:      16,
+			ErasureGracePeriod:   168 * time.Hour,
+			ExportTTL:            72 * time.Hour,
+			ExportCooldown:       24 * time.Hour,
+			SessionRetentionDays: 30,
+			AuditRetentionDays:   730,
+			BanHoldRetentionDays: 365,
+		},
 	}
 	if mutateCfg != nil {
 		mutateCfg(&cfg)
@@ -1048,24 +1061,27 @@ func NewHarness(t *testing.T, kid string, mutateCfg func(*svccfg.Config)) *Harne
 		t.Fatalf("NewAuthService: %v", err)
 	}
 	userSvc, err := service.NewUserService(service.UserServiceDeps{
-		Config:            cfg,
-		ServiceVersion:    "0.1.0-test",
-		Transactor:        h.Store,
-		Users:             h.Store,
-		ErasureKeys:       h.Store,
-		Sessions:          h.Store,
-		MFA:               h.Store,
-		Audit:             h.Store,
-		Outbox:            h.Store,
-		Passwords:         pwHasher,
-		ErasureKeyManager: erasureMgr,
-		JWT:               jwtMgr,
-		TOTP:              totpEngine,
-		WebAuthn:          webAuthnEngine,
-		RecoveryCodes:     recoveryEngine,
-		Challenges:        challenges,
-		Presence:          h.Store,
-		Now:               nowFn,
+		Config:              cfg,
+		ServiceVersion:      "0.1.0-test",
+		Transactor:          h.Store,
+		Users:               h.Store,
+		ErasureKeys:         h.Store,
+		Sessions:            h.Store,
+		MFA:                 h.Store,
+		Audit:               h.Store,
+		Outbox:              h.Store,
+		Passwords:           pwHasher,
+		ErasureKeyManager:   erasureMgr,
+		JWT:                 jwtMgr,
+		TOTP:                totpEngine,
+		WebAuthn:            webAuthnEngine,
+		RecoveryCodes:       recoveryEngine,
+		Challenges:          challenges,
+		EmailChangeTokens:   h.Store,
+		BlindIndex:          bidx,
+		EmailChangeNotifier: h.Store,
+		Presence:            h.Store,
+		Now:                 nowFn,
 	})
 	if err != nil {
 		t.Fatalf("NewUserService: %v", err)
@@ -1130,12 +1146,34 @@ func NewHarness(t *testing.T, kid string, mutateCfg func(*svccfg.Config)) *Harne
 		t.Fatalf("NewEcoPolicyService: %v", err)
 	}
 
+	gdprSvc, err := service.NewGdprService(service.GdprServiceDeps{
+		Config:            cfg,
+		ServiceVersion:    "0.1.0-test",
+		Transactor:        h.Store,
+		Users:             h.Store,
+		ErasureKeys:       h.Store,
+		Consents:          h.Store,
+		Sessions:          h.Store,
+		MFA:               h.Store,
+		Gdpr:              h.Store,
+		Audit:             h.Store,
+		Outbox:            h.Store,
+		Passwords:         pwHasher,
+		TOTP:              totpEngine,
+		ErasureKeyManager: erasureMgr,
+		Now:               nowFn,
+	})
+	if err != nil {
+		t.Fatalf("NewGdprService: %v", err)
+	}
+
 	h.Foundation = foundation
 	h.AuthService = authSvc
 	h.UserService = userSvc
 	h.GroupService = groupSvc
 	h.RoleGovernanceService = govSvc
 	h.EcoPolicyService = ecoSvc
+	h.GdprService = gdprSvc
 	h.Challenges = challenges
 	h.CharacterVerifier = charVerifier
 	h.JWTManager = jwtMgr
@@ -1158,6 +1196,16 @@ func (h *Harness) Advance(d time.Duration) {
 	h.mu.Lock()
 	h.now = h.now.Add(d)
 	h.mu.Unlock()
+}
+
+// PasswordHasher returns the Argon2id password hasher used by h for test fixtures.
+func (h *Harness) PasswordHasher() *uacrypto.PasswordHasher {
+	return h.passwordHasher
+}
+
+// ErasureKeyManager returns the per-user PII DEK manager used by h for test fixtures.
+func (h *Harness) ErasureKeyManager() *uacrypto.UserErasureKeyManager {
+	return h.erasureKeyMgr
 }
 
 // SeedDirectUser inserts an encrypted user and per-user erasure key directly

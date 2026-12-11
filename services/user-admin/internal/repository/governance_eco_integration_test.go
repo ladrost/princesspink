@@ -174,6 +174,8 @@ func TestGovernanceAndEcoPolicyPostgres19Integration(t *testing.T) {
 		Audit:             env.auditStore,
 		Outbox:            env.outboxStore,
 		Passwords:         env.pwHasher,
+		BlindIndex:        env.bidx,
+		EmailChangeTokens: tokenRepo,
 		ErasureKeyManager: env.erasureKeyMgr,
 		JWT:               jwtMgr,
 		TOTP:              totpEngine,

@@ -57,6 +57,9 @@ func (r *AuditRecorder) Record(ctx context.Context, db DBTX, entry domain.AuditE
 	if err := entry.Validate(); err != nil {
 		return uuid.Nil, err
 	}
+	if err := SanitizeAuditEntry(entry); err != nil {
+		return uuid.Nil, err
+	}
 
 	auditID := entry.ID
 	if auditID.IsNil() {

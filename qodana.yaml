@@ -112,6 +112,8 @@ profile:
         - "services/user-admin/internal/service/challenges.go"
         - "services/user-admin/internal/service/eco_policy_service.go"
         - "services/user-admin/internal/service/events.go"
+        - "services/user-admin/internal/service/gdpr_ports.go"
+        - "services/user-admin/internal/service/gdpr_service.go"
         - "services/user-admin/internal/service/governance_ports.go"
         - "services/user-admin/internal/service/governance_service.go"
         - "services/user-admin/internal/service/group_service.go"

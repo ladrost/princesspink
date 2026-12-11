@@ -41,6 +41,8 @@ func ToGRPCError(err error) error {
 		return status.Error(codes.NotFound, "resource not found")
 	case errors.Is(err, domain.ErrConflict):
 		return status.Error(codes.AlreadyExists, "resource conflict")
+	case errors.Is(err, domain.ErrRateLimited):
+		return status.Error(codes.ResourceExhausted, "rate limit or cooldown active")
 	case errors.Is(err, domain.ErrFailedPrecondition),
 		errors.Is(err, domain.ErrSystemAdminRoleImmutable),
 		errors.Is(err, domain.ErrUserDeletedImmutable),

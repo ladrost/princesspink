@@ -366,6 +366,54 @@ func (r *UserRepository) ResetLoginFailuresAndRehash(
 	return nil
 }
 
+// UpdateUserEmail atomically replaces email_enc, email_bidx, bidx_key_version,
+// and email_verified_at on an eligible user account and captures PostgreSQL 19
+// RETURNING OLD, NEW structural snapshots for zero-PII auditing (ADR-0001,
+// ADR-0025).
+func (r *UserRepository) UpdateUserEmail(
+	ctx context.Context,
+	db DBTX,
+	userID uuid.UserID,
+	emailEnc []byte,
+	emailBidx []byte,
+	bidxKeyVersion uint16,
+	verifiedAt time.Time,
+	now time.Time,
+) (UserAuthTransition, error) {
+	if db == nil {
+		db = r.pool
+	}
+	if userID.IsNil() || len(emailEnc) == 0 || len(emailBidx) != 48 || bidxKeyVersion == 0 {
+		return UserAuthTransition{}, fmt.Errorf("%w: invalid email update parameters", domain.ErrInvalidArgument)
+	}
+
+	const updateSQL = `
+		UPDATE user_admin.users
+		SET email_enc = $2,
+		    email_bidx = $3,
+		    bidx_key_version = $4,
+		    email_verified_at = $5,
+		    updated_at = $6
+		WHERE id = $1
+		  AND status NOT IN ('BANNED', 'DELETED', 'SUSPENDED', 'PENDING_VERIFICATION')
+		RETURNING
+			OLD.role, OLD.status, OLD.must_change_password, OLD.mfa_enabled,
+			OLD.email_verified_at, OLD.failed_login_attempts, OLD.locked_until,
+			NEW.role, NEW.status, NEW.must_change_password, NEW.mfa_enabled,
+			NEW.email_verified_at, NEW.failed_login_attempts, NEW.locked_until
+	`
+	return scanUserAuthTransition(db.QueryRow(
+		ctx,
+		updateSQL,
+		userID.String(),
+		emailEnc,
+		emailBidx,
+		bidxKeyVersion,
+		verifiedAt.UTC(),
+		now.UTC(),
+	))
+}
+
 // ActivateVerifiedUser transitions a PENDING_VERIFICATION user to ACTIVE and
 // stamps email_verified_at using PostgreSQL 19 RETURNING OLD, NEW.
 func (r *UserRepository) ActivateVerifiedUser(

@@ -465,3 +465,178 @@ func enqueueSessionRevokedEvent(
 		Reason:        reason,
 	})
 }
+
+type verifiedTOTPUsage struct {
+	credentialID uuid.UUID
+	timestep     int64
+}
+
+func isFreshMFAStepUp(
+	user repository.StoredUser,
+	sess *repository.StoredSession,
+	actor Actor,
+	stepUpMaxAge time.Duration,
+	now time.Time,
+) bool {
+	if !user.MFAEnabled {
+		return false
+	}
+	if stepUpMaxAge <= 0 {
+		stepUpMaxAge = 5 * time.Minute
+	}
+	var mfaAt *time.Time
+	if sess != nil {
+		mfaAt = sess.MFAVerifiedAt
+	} else if actor.MFAVerified {
+		mfaAt = actor.MFAVerifiedAt
+	}
+	if mfaAt == nil {
+		return false
+	}
+	ts := mfaAt.UTC()
+	return !ts.After(now) && now.Sub(ts) <= stepUpMaxAge
+}
+
+type actorUserReader interface {
+	GetUserByID(ctx context.Context, db repository.DBTX, userID uuid.UserID) (repository.StoredUser, error)
+}
+
+type actorSessionReader interface {
+	GetSessionByID(ctx context.Context, db repository.DBTX, sessionID uuid.UUID) (repository.StoredSession, error)
+}
+
+func loadAuthenticatedActor(
+	ctx context.Context,
+	db repository.DBTX,
+	users actorUserReader,
+	sessions actorSessionReader,
+	actor Actor,
+	rejectOnboardingScope bool,
+	now time.Time,
+) (repository.StoredUser, *repository.StoredSession, error) {
+	if actor.UserID.IsNil() {
+		return repository.StoredUser{}, nil, fmt.Errorf("%w: authenticated actor user_id is required", domain.ErrUnauthenticated)
+	}
+	ctx = logging.WithUserID(ctx, actor.UserID)
+
+	storedUser, err := users.GetUserByID(ctx, db, actor.UserID)
+	if err != nil {
+		if errors.Is(err, domain.ErrNotFound) {
+			return repository.StoredUser{}, nil, fmt.Errorf("%w: actor account not found", domain.ErrUnauthenticated)
+		}
+		return repository.StoredUser{}, nil, err
+	}
+	if storedUser.Status == domain.AccountStatusBanned ||
+		storedUser.Status == domain.AccountStatusDeleted ||
+		storedUser.Status == domain.AccountStatusSuspended ||
+		storedUser.Status == domain.AccountStatusPendingVerification {
+		return repository.StoredUser{}, nil, fmt.Errorf("%w: actor account is not active", domain.ErrUnauthenticated)
+	}
+
+	if actor.SessionID.IsNil() {
+		return storedUser, nil, nil
+	}
+	sess, err := sessions.GetSessionByID(ctx, db, actor.SessionID)
+	if err != nil || sess.UserID != actor.UserID || sess.RevokedAt != nil || !sess.ExpiresAt.After(now) {
+		return repository.StoredUser{}, nil, fmt.Errorf("%w: active session required", domain.ErrUnauthenticated)
+	}
+	if rejectOnboardingScope && sess.Scope == domain.SessionScopeBootstrapOnboardingOnly {
+		return repository.StoredUser{}, nil, fmt.Errorf("%w: complete onboarding before accessing GDPR privacy operations", domain.ErrPermissionDenied)
+	}
+	return storedUser, &sess, nil
+}
+
+type totpCredentialReader interface {
+	ListVerifiedMFACredentials(ctx context.Context, db repository.DBTX, userID uuid.UserID) ([]repository.StoredMFACredential, error)
+}
+
+func verifyTOTPForUser(
+	ctx context.Context,
+	db repository.DBTX,
+	mfa totpCredentialReader,
+	totp *uacrypto.TOTPEngine,
+	userID uuid.UserID,
+	code string,
+	now time.Time,
+) (*verifiedTOTPUsage, error) {
+	if mfa == nil || totp == nil {
+		return nil, fmt.Errorf("%w: TOTP verification engine is not initialized", domain.ErrFailedPrecondition)
+	}
+	creds, err := mfa.ListVerifiedMFACredentials(ctx, db, userID)
+	if err != nil {
+		return nil, fmt.Errorf("list verified MFA credentials: %w", err)
+	}
+	for _, cred := range creds {
+		if cred.Method != domain.MFAMethodTOTP || cred.VerifiedAt == nil {
+			continue
+		}
+		step, verErr := totp.VerifyCode(ctx, userID, cred.ID, cred.EncryptedSecret, code, cred.LastUsedTimestep, now)
+		if verErr == nil {
+			return &verifiedTOTPUsage{
+				credentialID: cred.ID,
+				timestep:     step,
+			}, nil
+		}
+	}
+	return nil, fmt.Errorf("%w: invalid TOTP verification code", domain.ErrUnauthenticated)
+}
+
+func verifySensitiveUserReauth(
+	ctx context.Context,
+	db repository.DBTX,
+	passwords *uacrypto.PasswordHasher,
+	mfa totpCredentialReader,
+	totp *uacrypto.TOTPEngine,
+	policy svccfg.AuthPolicyConfig,
+	user repository.StoredUser,
+	sess *repository.StoredSession,
+	actor Actor,
+	currentPassword string,
+	totpCode *string,
+	allowFreshStepUpWithoutPassword bool,
+	now time.Time,
+) (*verifiedTOTPUsage, error) {
+	freshMFA := isFreshMFAStepUp(user, sess, actor, policy.MFAStepUpMaxAge, now)
+	trimmedTOTP := ""
+	if totpCode != nil {
+		trimmedTOTP = strings.TrimSpace(*totpCode)
+	}
+
+	if currentPassword != "" {
+		verRes, err := passwords.VerifyPassword(ctx, user.ID, currentPassword, user.PasswordHashEnc)
+		if err != nil {
+			return nil, fmt.Errorf("verify current password: %w", err)
+		}
+		if !verRes.Matched {
+			return nil, fmt.Errorf("%w: current password is incorrect", domain.ErrUnauthenticated)
+		}
+	} else if !allowFreshStepUpWithoutPassword || !freshMFA {
+		return nil, fmt.Errorf("%w: current password or fresh MFA step-up is required", domain.ErrUnauthenticated)
+	}
+
+	if !user.MFAEnabled {
+		return nil, nil
+	}
+	if trimmedTOTP != "" {
+		return verifyTOTPForUser(ctx, db, mfa, totp, user.ID, trimmedTOTP, now)
+	}
+	if freshMFA {
+		return nil, nil
+	}
+	return nil, fmt.Errorf("%w: fresh MFA step-up or TOTP code is required", domain.ErrUnauthenticated)
+}
+
+func domainConsentPurposeToProto(p domain.ConsentPurpose) useradminv1.ConsentPurpose {
+	switch p {
+	case domain.ConsentPurposePrivacyNoticeAcknowledged:
+		return useradminv1.ConsentPurpose_CONSENT_PURPOSE_PRIVACY_NOTICE_ACKNOWLEDGED
+	case domain.ConsentPurposeAgeThresholdAttested:
+		return useradminv1.ConsentPurpose_CONSENT_PURPOSE_AGE_THRESHOLD_ATTESTED
+	case domain.ConsentPurposeOptionalCommunityDisplay:
+		return useradminv1.ConsentPurpose_CONSENT_PURPOSE_OPTIONAL_COMMUNITY_DISPLAY
+	case domain.ConsentPurposeOptionalProductCommunications:
+		return useradminv1.ConsentPurpose_CONSENT_PURPOSE_OPTIONAL_PRODUCT_COMMUNICATIONS
+	default:
+		return useradminv1.ConsentPurpose_CONSENT_PURPOSE_UNSPECIFIED
+	}
+}

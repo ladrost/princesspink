@@ -7,6 +7,7 @@ import (
 	"net/netip"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/ladrost/princesspink/libs/uuid"
 	"github.com/ladrost/princesspink/services/user-admin/internal/domain"
@@ -142,6 +143,10 @@ var auditForbiddenKeySubstrings = []string{
 	"birthdate",
 	"date_of_birth",
 	"dob",
+	"bidx",
+	"blind_index",
+	"otpauth",
+	"credential_id",
 }
 
 // auditForbiddenExactKeys blocks short ambiguous keys (such as "ip", "name",
@@ -333,31 +338,63 @@ func sanitizeAuditValue(key string, val any, depth int) (any, error) {
 	}
 }
 
+// SanitizeAuditEntry validates structural header fields (action, target_type,
+// service_version) as well as old_state, new_state, and metadata maps against
+// the ADR-0025 §3.1.2 zero-PII audit invariant before persisting into
+// user_admin.audit_logs.
+func SanitizeAuditEntry(entry domain.AuditEntry) error {
+	if err := entry.Validate(); err != nil {
+		return err
+	}
+	if _, err := validateAuditString("action", entry.Action); err != nil {
+		return err
+	}
+	if _, err := validateAuditString("target_type", entry.TargetType); err != nil {
+		return err
+	}
+	if strings.TrimSpace(entry.ServiceVersion) != "" {
+		if _, err := validateAuditString("service_version", entry.ServiceVersion); err != nil {
+			return err
+		}
+	}
+	if _, err := SanitizeAuditMap(entry.OldState); err != nil {
+		return err
+	}
+	if _, err := SanitizeAuditMap(entry.NewState); err != nil {
+		return err
+	}
+	if _, err := SanitizeAuditMap(entry.Metadata); err != nil {
+		return err
+	}
+	return nil
+}
+
 func validateAuditString(key, raw string) (string, error) {
 	if key == "email_changed" || key == "display_name_changed" {
 		return "", fmt.Errorf("%w: key %q must be boolean, not string", domain.ErrAuditPIIDetected, key)
 	}
-	trimmed := strings.TrimSpace(raw)
-	if len(trimmed) > maxAuditStringLen {
+	for _, r := range raw {
+		if unicode.IsControl(r) || unicode.IsSpace(r) {
+			return "", fmt.Errorf("%w: value for key %q must not contain whitespace, control characters, or free-form prose", domain.ErrAuditPIIDetected, key)
+		}
+	}
+	if len(raw) > maxAuditStringLen {
 		return "", fmt.Errorf("%w: value for key %q exceeds max structural token length %d", domain.ErrAuditPIIDetected, key, maxAuditStringLen)
 	}
-	if strings.ContainsRune(trimmed, '@') {
+	if strings.ContainsRune(raw, '@') {
 		return "", fmt.Errorf("%w: value for key %q appears to contain an email address", domain.ErrAuditPIIDetected, key)
 	}
-	if strings.HasPrefix(trimmed, "$argon2") || strings.HasPrefix(trimmed, "$2a$") || strings.HasPrefix(trimmed, "$2b$") {
+	if strings.HasPrefix(raw, "$argon2") || strings.HasPrefix(raw, "$2a$") || strings.HasPrefix(raw, "$2b$") {
 		return "", fmt.Errorf("%w: value for key %q appears to contain a password hash", domain.ErrAuditPIIDetected, key)
 	}
-	if strings.HasPrefix(trimmed, "eyJ") && strings.Count(trimmed, ".") == 2 {
+	if strings.HasPrefix(raw, "eyJ") && strings.Count(raw, ".") == 2 {
 		return "", fmt.Errorf("%w: value for key %q appears to contain a JWT token", domain.ErrAuditPIIDetected, key)
 	}
-	if _, err := netip.ParseAddr(trimmed); err == nil {
+	if _, err := netip.ParseAddr(raw); err == nil {
 		return "", fmt.Errorf("%w: value for key %q appears to contain an IP address", domain.ErrAuditPIIDetected, key)
 	}
-	if _, err := netip.ParsePrefix(trimmed); err == nil {
+	if _, err := netip.ParsePrefix(raw); err == nil {
 		return "", fmt.Errorf("%w: value for key %q appears to contain an IP CIDR prefix", domain.ErrAuditPIIDetected, key)
 	}
-	if strings.ContainsAny(trimmed, "\r\n") {
-		return "", fmt.Errorf("%w: value for key %q must not contain multiline prose", domain.ErrAuditPIIDetected, key)
-	}
-	return trimmed, nil
+	return raw, nil
 }

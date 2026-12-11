@@ -249,6 +249,8 @@ func TestAuthAndUserRepositoriesPostgres19Integration(t *testing.T) {
 		Audit:             auditStore,
 		Outbox:            outboxStore,
 		Passwords:         pwHasher,
+		BlindIndex:        bidx,
+		EmailChangeTokens: tokenRepo,
 		ErasureKeyManager: erasureKeyMgr,
 		JWT:               jwtMgr,
 		TOTP:              totpEngine,

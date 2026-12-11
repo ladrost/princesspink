@@ -238,6 +238,13 @@ type GdprRequest struct {
 	// GroundsCode records a bounded non-PII statutory ground code when applicable.
 	GroundsCode string
 
+	// UserStatement is the decrypted requester statement returned strictly to
+	// the owning user or authorized administrator (empty once scrubbed).
+	UserStatement string
+
+	// ResolutionReason is the decrypted non-PII controller rationale recorded upon resolution.
+	ResolutionReason string
+
 	// LegalHoldBasis records any Art. 17(3) statutory exception applied.
 	LegalHoldBasis *LegalHoldBasis
 
@@ -264,6 +271,9 @@ type GdprRequest struct {
 
 	// UpdatedAt is the UTC last modification timestamp.
 	UpdatedAt time.Time
+
+	// RecipientAcknowledgments lists Art. 19 downstream microservice fulfillment records.
+	RecipientAcknowledgments []GdprRecipientAcknowledgment
 }
 
 // GdprExportArtifact represents an ephemeral encrypted Art. 15/20 JSON export
@@ -283,6 +293,9 @@ type GdprExportArtifact struct {
 
 	// ExportSchemaVersion identifies the export schema version (for example, "princesspink.gdpr.export.v1").
 	ExportSchemaVersion string
+
+	// IncludedContexts lists the bounded contexts bundled in this export (for example, ["user_admin"]).
+	IncludedContexts []string
 
 	// PayloadSHA384 records the SHA-384 integrity digest of the plaintext JSON export.
 	PayloadSHA384 string
