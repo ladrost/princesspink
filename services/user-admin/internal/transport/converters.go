@@ -388,3 +388,174 @@ func GroupInvitationToProto(inv domain.GroupInvitation) *useradminv1.GroupInvita
 	}
 	return out
 }
+
+// GmPromotionStatusToProto converts a [domain.GmPromotionStatus] to its Protobuf enum.
+func GmPromotionStatusToProto(s domain.GmPromotionStatus) useradminv1.GmPromotionStatus {
+	switch s {
+	case domain.GmPromotionStatusPending:
+		return useradminv1.GmPromotionStatus_GM_PROMOTION_STATUS_PENDING
+	case domain.GmPromotionStatusApproved:
+		return useradminv1.GmPromotionStatus_GM_PROMOTION_STATUS_APPROVED
+	case domain.GmPromotionStatusRejected:
+		return useradminv1.GmPromotionStatus_GM_PROMOTION_STATUS_REJECTED
+	case domain.GmPromotionStatusCancelled:
+		return useradminv1.GmPromotionStatus_GM_PROMOTION_STATUS_CANCELLED //nolint:misspell // Generated Protobuf enum value from libs/proto/princesspink/useradmin/v1/governance.proto.
+	case domain.GmPromotionStatusExpired:
+		return useradminv1.GmPromotionStatus_GM_PROMOTION_STATUS_EXPIRED
+	default:
+		return useradminv1.GmPromotionStatus_GM_PROMOTION_STATUS_UNSPECIFIED
+	}
+}
+
+// GmPromotionStatusFromProto converts a Protobuf [useradminv1.GmPromotionStatus]
+// into a [domain.GmPromotionStatus].
+func GmPromotionStatusFromProto(s useradminv1.GmPromotionStatus) (domain.GmPromotionStatus, error) {
+	switch s {
+	case useradminv1.GmPromotionStatus_GM_PROMOTION_STATUS_PENDING:
+		return domain.GmPromotionStatusPending, nil
+	case useradminv1.GmPromotionStatus_GM_PROMOTION_STATUS_APPROVED:
+		return domain.GmPromotionStatusApproved, nil
+	case useradminv1.GmPromotionStatus_GM_PROMOTION_STATUS_REJECTED:
+		return domain.GmPromotionStatusRejected, nil
+	case useradminv1.GmPromotionStatus_GM_PROMOTION_STATUS_CANCELLED: //nolint:misspell // Generated Protobuf enum value from libs/proto/princesspink/useradmin/v1/governance.proto.
+		return domain.GmPromotionStatusCancelled, nil
+	case useradminv1.GmPromotionStatus_GM_PROMOTION_STATUS_EXPIRED:
+		return domain.GmPromotionStatusExpired, nil
+	case useradminv1.GmPromotionStatus_GM_PROMOTION_STATUS_UNSPECIFIED:
+		return "", fmt.Errorf("%w: gm promotion status must be specified", domain.ErrInvalidArgument)
+	default:
+		return "", fmt.Errorf("%w: unrecognized gm promotion status %v", domain.ErrInvalidArgument, s)
+	}
+}
+
+// GmPromotionRequestToProto serializes a [domain.GmPromotionRequest] into its
+// wire [useradminv1.GmPromotionRequestRecord] message.
+func GmPromotionRequestToProto(req domain.GmPromotionRequest) *useradminv1.GmPromotionRequestRecord {
+	out := &useradminv1.GmPromotionRequestRecord{
+		RequestId:       &commonv1.Uuid{Value: req.ID.String()},
+		RequesterUserId: &commonv1.Uuid{Value: req.RequesterUserID.String()},
+		TargetGmUserId:  &commonv1.Uuid{Value: req.TargetGMUserID.String()},
+		Status:          GmPromotionStatusToProto(req.Status),
+		RequestNote:     req.RequestNote,
+		DecisionReason:  req.DecisionReason,
+		ExpiresAt:       timestamppb.New(req.ExpiresAt.UTC()),
+		CreatedAt:       timestamppb.New(req.CreatedAt.UTC()),
+	}
+	if req.DecidedAt != nil {
+		out.DecidedAt = timestamppb.New(req.DecidedAt.UTC())
+	}
+	return out
+}
+
+// UserBanToProto serializes a [domain.UserBan] into its wire
+// [useradminv1.UserBanRecord] message.
+func UserBanToProto(ban domain.UserBan) *useradminv1.UserBanRecord {
+	out := &useradminv1.UserBanRecord{
+		BanId:           &commonv1.Uuid{Value: ban.ID.String()},
+		UserId:          &commonv1.Uuid{Value: ban.UserID.String()},
+		BannedByAdminId: &commonv1.Uuid{Value: ban.BannedByAdminID.String()},
+		PriorRole:       RoleToProto(ban.PriorRole),
+		Reason:          ban.Reason,
+		BannedAt:        timestamppb.New(ban.BannedAt.UTC()),
+		LiftReason:      ban.LiftReason,
+	}
+	if ban.LiftedAt != nil {
+		out.LiftedAt = timestamppb.New(ban.LiftedAt.UTC())
+	}
+	if ban.LiftedByAdminID != nil {
+		out.LiftedByAdminId = &commonv1.Uuid{Value: ban.LiftedByAdminID.String()}
+	}
+	return out
+}
+
+// EcoModeProfileFromProto converts a [commonv1.EcoModeProfile] to [domain.EcoModeProfile].
+func EcoModeProfileFromProto(p commonv1.EcoModeProfile) (domain.EcoModeProfile, error) {
+	switch p {
+	case commonv1.EcoModeProfile_ECO_MODE_PROFILE_OFF:
+		return domain.EcoModeProfileOff, nil
+	case commonv1.EcoModeProfile_ECO_MODE_PROFILE_BALANCED:
+		return domain.EcoModeProfileBalanced, nil
+	case commonv1.EcoModeProfile_ECO_MODE_PROFILE_DEEP_ECO:
+		return domain.EcoModeProfileDeepEco, nil
+	case commonv1.EcoModeProfile_ECO_MODE_PROFILE_UNSPECIFIED:
+		return "", fmt.Errorf("%w: eco mode profile must be specified", domain.ErrInvalidArgument)
+	default:
+		return "", fmt.Errorf("%w: unrecognized eco mode profile %v", domain.ErrInvalidArgument, p)
+	}
+}
+
+// EcoTierFromProto converts a [commonv1.EcoTier] to [domain.EcoTier].
+func EcoTierFromProto(t commonv1.EcoTier) (domain.EcoTier, error) {
+	switch t {
+	case commonv1.EcoTier_ECO_TIER_CORE:
+		return domain.EcoTierCore, nil
+	case commonv1.EcoTier_ECO_TIER_STATISTICS:
+		return domain.EcoTierStatistics, nil
+	case commonv1.EcoTier_ECO_TIER_GAMEPLAY_SHEETS:
+		return domain.EcoTierGameplaySheets, nil
+	case commonv1.EcoTier_ECO_TIER_CHAT:
+		return domain.EcoTierChat, nil
+	case commonv1.EcoTier_ECO_TIER_SIMULATION_CONTROL:
+		return domain.EcoTierSimulationControl, nil
+	case commonv1.EcoTier_ECO_TIER_SIMULATION_WORKERS:
+		return domain.EcoTierSimulationWorkers, nil
+	case commonv1.EcoTier_ECO_TIER_UNSPECIFIED:
+		return "", fmt.Errorf("%w: eco tier must be specified", domain.ErrInvalidArgument)
+	default:
+		return "", fmt.Errorf("%w: unrecognized eco tier %v", domain.ErrInvalidArgument, t)
+	}
+}
+
+// EcoTierOverrideFromProto converts a wire [useradminv1.EcoTierOverride] into
+// a domain [domain.EcoTierOverride].
+func EcoTierOverrideFromProto(pb *useradminv1.EcoTierOverride) (domain.EcoTierOverride, error) {
+	if pb == nil {
+		return domain.EcoTierOverride{}, fmt.Errorf("%w: eco tier override must not be nil", domain.ErrInvalidArgument)
+	}
+	tier, err := EcoTierFromProto(pb.GetTier())
+	if err != nil {
+		return domain.EcoTierOverride{}, err
+	}
+	out := domain.EcoTierOverride{
+		Tier:      tier,
+		PinReason: pb.GetPinReason(),
+	}
+	if d := pb.GetIdleCooldown(); d != nil {
+		if err := d.CheckValid(); err != nil {
+			return domain.EcoTierOverride{}, fmt.Errorf("%w: invalid idle_cooldown", domain.ErrInvalidArgument)
+		}
+		dur := d.AsDuration()
+		out.IdleCooldown = &dur
+	}
+	if d := pb.GetLogoutCooldown(); d != nil {
+		if err := d.CheckValid(); err != nil {
+			return domain.EcoTierOverride{}, fmt.Errorf("%w: invalid logout_cooldown", domain.ErrInvalidArgument)
+		}
+		dur := d.AsDuration()
+		out.LogoutCooldown = &dur
+	}
+	if ts := pb.GetPinAwakeUntil(); ts != nil {
+		if err := ts.CheckValid(); err != nil {
+			return domain.EcoTierOverride{}, fmt.Errorf("%w: invalid pin_awake_until", domain.ErrInvalidArgument)
+		}
+		t := ts.AsTime().UTC()
+		out.PinAwakeUntil = &t
+	}
+	return out, nil
+}
+
+// EcoModePolicyToProto serializes a [domain.EcoModePolicy] into its wire
+// [useradminv1.EcoModePolicy] message.
+func EcoModePolicyToProto(p domain.EcoModePolicy) *useradminv1.EcoModePolicy {
+	return service.EcoModePolicyToProto(p)
+}
+
+// RolePresenceCountToProto serializes a [domain.RolePresenceCount] into its
+// wire [useradminv1.RolePresenceCount] message.
+func RolePresenceCountToProto(c domain.RolePresenceCount) *useradminv1.RolePresenceCount {
+	return &useradminv1.RolePresenceCount{
+		Role:                   RoleToProto(c.Role),
+		ActiveSessionCount:     c.ActiveSessionCount,
+		PrewarmingSessionCount: c.PrewarmingSessionCount,
+	}
+}

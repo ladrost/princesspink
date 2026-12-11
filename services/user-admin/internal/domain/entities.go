@@ -170,6 +170,13 @@ type GmPromotionRequest struct {
 	// Status is the current workflow state of the request.
 	Status GmPromotionStatus
 
+	// RequestNote is the requester's decrypted non-explicit rationale note
+	// (sealed at rest under the requester's per-user PII DEK; empty if shredded).
+	RequestNote string
+
+	// DecisionReason is the reviewing GM's decrypted optional decision rationale.
+	DecisionReason string
+
 	// DecidedAt records when the target GM resolved the request.
 	DecidedAt *time.Time
 
@@ -194,6 +201,9 @@ type UserBan struct {
 	// PriorRole records the user's role immediately prior to banning.
 	PriorRole Role
 
+	// Reason is the decrypted mandatory administrative ban rationale.
+	Reason string
+
 	// BannedAt is the UTC timestamp when the ban took effect.
 	BannedAt time.Time
 
@@ -205,6 +215,9 @@ type UserBan struct {
 
 	// LiftedByAdminID records the SYSTEM_ADMIN who lifted the ban.
 	LiftedByAdminID *uuid.UserID
+
+	// LiftReason is the decrypted administrative rationale for lifting the ban.
+	LiftReason string
 }
 
 // GdprRequest represents a statutory Chapter III Data-Subject Request tracked

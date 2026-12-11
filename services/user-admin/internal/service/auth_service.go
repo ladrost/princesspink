@@ -979,6 +979,7 @@ func (s *AuthService) Login(ctx context.Context, in LoginInput) (LoginOutput, er
 		if putErr := s.challenges.PutMFAChallenge(ctx, PendingMFAChallenge{
 			TokenDigest:   challengeTok.Digest,
 			UserID:        storedUser.ID,
+			Role:          storedUser.Role,
 			TargetScope:   targetScope,
 			UserAgentHash: uaHash,
 			IPPrefix:      normalizedIP,

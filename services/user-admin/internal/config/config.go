@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	sharedcfg "github.com/ladrost/princesspink/libs/config"
 	"github.com/ladrost/princesspink/libs/crypto"
@@ -60,6 +61,14 @@ const (
 
 	// MaxOutboxBatchSize bounds a single transactional outbox poll batch.
 	MaxOutboxBatchSize = 1000
+
+	// MinCloudBootstrapPasswordRunes enforces ADR-0017's >= 20-character
+	// high-entropy temporary bootstrap password requirement in cloud tiers.
+	MinCloudBootstrapPasswordRunes = 20
+
+	// DefaultBreakGlassPresenceTTL is the fallback Eco Modus presence window
+	// used by the minimal `user-admin admin-recover-mfa` CLI Job.
+	DefaultBreakGlassPresenceTTL = 17 * time.Minute
 )
 
 // Argon2Config configures OWASP-compliant Argon2id password hashing and
@@ -501,6 +510,154 @@ type MigrateConfig struct {
 	Log sharedcfg.LogConfig
 }
 
+// BootstrapAdminConfig holds ephemeral first-run SYSTEM_ADMIN setup secrets
+// mounted strictly onto the short-lived `user-admin bootstrap` Job via
+// libs/config *_FILE indirection (ADR-0006, ADR-0017; never mounted on runtime
+// serving pods).
+type BootstrapAdminConfig struct {
+	// EmailFile points to the mounted file containing the initial SYSTEM_ADMIN email.
+	EmailFile string `env:"BOOTSTRAP_ADMIN_EMAIL_FILE"`
+
+	// Email holds the initial SYSTEM_ADMIN email loaded via BOOTSTRAP_ADMIN_EMAIL_FILE
+	// (or BOOTSTRAP_ADMIN_EMAIL in local dev) and unconditionally redacted.
+	Email sharedcfg.Secret `env:"BOOTSTRAP_ADMIN_EMAIL"`
+
+	// PasswordFile points to the mounted file containing the temporary initial
+	// SYSTEM_ADMIN password (mandatory in dev, staging, and prod).
+	PasswordFile string `env:"BOOTSTRAP_ADMIN_PASSWORD_FILE"`
+
+	// Password holds the initial SYSTEM_ADMIN password loaded via
+	// BOOTSTRAP_ADMIN_PASSWORD_FILE and unconditionally redacted.
+	Password sharedcfg.Secret `env:"BOOTSTRAP_ADMIN_PASSWORD"`
+
+	// DisplayName sets the initial SYSTEM_ADMIN display name (default "System Administrator").
+	DisplayName string `env:"BOOTSTRAP_ADMIN_DISPLAY_NAME" default:"System Administrator"`
+
+	// ForcePasswordRotation enforces BOOTSTRAP_ONBOARDING_ONLY password rotation
+	// on first login (nil defaults to true; strictly required true in cloud).
+	ForcePasswordRotation *bool `env:"BOOTSTRAP_FORCE_PASSWORD_ROTATION" default:"true"`
+}
+
+// ForcePasswordRotationEnabled reports whether first-login password rotation is
+// enforced for the bootstrapped SYSTEM_ADMIN (defaulting to true when unset).
+func (c BootstrapAdminConfig) ForcePasswordRotationEnabled() bool {
+	return c.ForcePasswordRotation == nil || *c.ForcePasswordRotation
+}
+
+// LogValue implements [slog.LogValuer], redacting bootstrap credentials while
+// emitting safe file-path and policy metadata.
+func (c BootstrapAdminConfig) LogValue() slog.Value {
+	return slog.GroupValue(
+		slog.String("email_file", c.EmailFile),
+		slog.Any("email", c.Email),
+		slog.String("password_file", c.PasswordFile),
+		slog.Any("password", c.Password),
+		slog.String("display_name", c.DisplayName),
+		slog.Bool("force_password_rotation", c.ForcePasswordRotationEnabled()),
+	)
+}
+
+// Validate checks path hygiene and presence of required bootstrap credentials.
+func (c BootstrapAdminConfig) Validate() error {
+	var errs []error
+	if strings.ContainsRune(c.EmailFile, 0) {
+		errs = append(errs, fmt.Errorf("%w: BOOTSTRAP_ADMIN_EMAIL_FILE must not contain NUL bytes", sharedcfg.ErrInvalidValue))
+	}
+	if strings.ContainsRune(c.PasswordFile, 0) {
+		errs = append(errs, fmt.Errorf("%w: BOOTSTRAP_ADMIN_PASSWORD_FILE must not contain NUL bytes", sharedcfg.ErrInvalidValue))
+	}
+	if c.Email.IsEmpty() {
+		errs = append(errs, fmt.Errorf("%w: BOOTSTRAP_ADMIN_EMAIL_FILE (or BOOTSTRAP_ADMIN_EMAIL) is required", sharedcfg.ErrMissingRequired))
+	}
+	if c.Password.IsEmpty() {
+		errs = append(errs, fmt.Errorf("%w: BOOTSTRAP_ADMIN_PASSWORD_FILE (or BOOTSTRAP_ADMIN_PASSWORD) is required", sharedcfg.ErrMissingRequired))
+	}
+	if strings.TrimSpace(c.DisplayName) == "" {
+		errs = append(errs, fmt.Errorf("%w: BOOTSTRAP_ADMIN_DISPLAY_NAME must not be empty", sharedcfg.ErrInvalidValue))
+	}
+	return errors.Join(errs...)
+}
+
+// ValidateForEnvironment enforces ADR-0017 mandatory *_FILE secret mounts,
+// >= 20-character high-entropy passwords, and forced password rotation across
+// all cloud environments (dev, staging, and prod).
+func (c BootstrapAdminConfig) ValidateForEnvironment(env sharedcfg.Environment) error {
+	if !env.IsCloud() {
+		return nil
+	}
+	var errs []error
+	if strings.TrimSpace(c.EmailFile) == "" {
+		errs = append(errs, fmt.Errorf("%w: BOOTSTRAP_ADMIN_EMAIL_FILE must be mounted via *_FILE in cloud environment %q (ADR-0017)", sharedcfg.ErrInsecureCloudConfig, env))
+	}
+	if strings.TrimSpace(c.PasswordFile) == "" {
+		errs = append(errs, fmt.Errorf("%w: BOOTSTRAP_ADMIN_PASSWORD_FILE must be mounted via *_FILE in cloud environment %q (ADR-0017)", sharedcfg.ErrInsecureCloudConfig, env))
+	}
+	if !c.ForcePasswordRotationEnabled() {
+		errs = append(errs, fmt.Errorf("%w: BOOTSTRAP_FORCE_PASSWORD_ROTATION must be true in cloud environment %q (ADR-0017)", sharedcfg.ErrInsecureCloudConfig, env))
+	}
+	if !c.Password.IsEmpty() && utf8.RuneCountInString(c.Password.Expose()) < MinCloudBootstrapPasswordRunes {
+		errs = append(errs, fmt.Errorf("%w: BOOTSTRAP_ADMIN_PASSWORD must be at least %d characters in cloud environment %q (ADR-0017)", sharedcfg.ErrInvalidValue, MinCloudBootstrapPasswordRunes, env))
+	}
+	return errors.Join(errs...)
+}
+
+// BootstrapConfig is the least-privilege configuration subset required by the
+// ephemeral `user-admin bootstrap` Job (ADR-0017), mounting PostgreSQL app
+// credentials, USER_ADMIN_KEK_FILE, Argon2id settings, and ephemeral
+// BOOTSTRAP_ADMIN_*_FILE secrets without requiring JWT, gRPC server, or NATS
+// credentials.
+type BootstrapConfig struct {
+	// Service identifies service name, namespace, and deployment environment.
+	Service sharedcfg.ServiceInfo
+
+	// Postgres configures PostgreSQL 19+ runtime connectivity.
+	Postgres sharedcfg.PostgresConfig
+
+	// Encryption configures USER_ADMIN_KEK_FILE and blind-index key loading.
+	Encryption sharedcfg.EncryptionConfig `envPrefix:"USER_ADMIN_"`
+
+	// Log configures structured libs/logging output.
+	Log sharedcfg.LogConfig
+
+	// EcoMode supplies the default Eco Modus profile when seeding eco_mode_policies.
+	EcoMode sharedcfg.EcoModeConfig
+
+	// Argon2 configures OWASP-hardened Argon2id hashing for the bootstrap password.
+	Argon2 Argon2Config
+
+	// Bootstrap holds ephemeral first-run SYSTEM_ADMIN *_FILE secrets.
+	Bootstrap BootstrapAdminConfig
+}
+
+// AdminRecoverMFAConfig is the minimal least-privilege configuration subset
+// required by the audited two-person private-cluster `user-admin admin-recover-mfa`
+// break-glass Job (ADR-0017, docs/SETUP.md §5.3).
+type AdminRecoverMFAConfig struct {
+	// Service identifies service name, namespace, and deployment environment.
+	Service sharedcfg.ServiceInfo
+
+	// Postgres configures PostgreSQL 19+ runtime connectivity.
+	Postgres sharedcfg.PostgresConfig
+
+	// Encryption configures USER_ADMIN_KEK_FILE for encrypted audit/outbox writes.
+	Encryption sharedcfg.EncryptionConfig `envPrefix:"USER_ADMIN_"`
+
+	// Log configures structured libs/logging output.
+	Log sharedcfg.LogConfig
+
+	// SessionPresenceTTL optionally overrides the presence window used when
+	// emitting user.session.ended counts for revoked FULL sessions (default 17m).
+	SessionPresenceTTL time.Duration `env:"AUTH_BREAK_GLASS_PRESENCE_TTL" default:"17m"`
+}
+
+// Validate checks positive break-glass presence window bounds.
+func (c AdminRecoverMFAConfig) Validate() error {
+	if c.SessionPresenceTTL <= 0 {
+		return fmt.Errorf("%w: AUTH_BREAK_GLASS_PRESENCE_TTL must be > 0 (got %s)", sharedcfg.ErrInvalidValue, c.SessionPresenceTTL)
+	}
+	return nil
+}
+
 // Load populates and validates [Config] from process environment variables and
 // paired *_FILE secret mounts using libs/config.
 func Load(ctx context.Context, opts ...sharedcfg.Option) (Config, error) {
@@ -511,4 +668,17 @@ func Load(ctx context.Context, opts ...sharedcfg.Option) (Config, error) {
 // subcommand using libs/config.
 func LoadMigrate(ctx context.Context, opts ...sharedcfg.Option) (MigrateConfig, error) {
 	return sharedcfg.LoadWithOptions[MigrateConfig](ctx, opts...)
+}
+
+// LoadBootstrap populates and validates [BootstrapConfig] for the one-time
+// `user-admin bootstrap` subcommand using libs/config (ADR-0017).
+func LoadBootstrap(ctx context.Context, opts ...sharedcfg.Option) (BootstrapConfig, error) {
+	return sharedcfg.LoadWithOptions[BootstrapConfig](ctx, opts...)
+}
+
+// LoadAdminRecoverMFA populates and validates [AdminRecoverMFAConfig] for the
+// break-glass `user-admin admin-recover-mfa` subcommand using libs/config
+// (ADR-0017, docs/SETUP.md §5.3).
+func LoadAdminRecoverMFA(ctx context.Context, opts ...sharedcfg.Option) (AdminRecoverMFAConfig, error) {
+	return sharedcfg.LoadWithOptions[AdminRecoverMFAConfig](ctx, opts...)
 }

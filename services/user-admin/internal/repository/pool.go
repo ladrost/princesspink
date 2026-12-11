@@ -207,7 +207,7 @@ func WithTx(ctx context.Context, pool *pgxpool.Pool, isoLevel pgx.TxIsoLevel, fn
 	}()
 
 	if err := fn(ctx, tx); err != nil {
-		return err
+		return MapPGError(err)
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return fmt.Errorf("commit postgres transaction: %w", MapPGError(err))
@@ -233,6 +233,8 @@ func MapPGError(err error) error {
 	switch pgErr.Code {
 	case "23505": // unique_violation
 		return fmt.Errorf("%w: %s", domain.ErrConflict, pgErr.ConstraintName)
+	case "40001": // serialization_failure (concurrent SERIALIZABLE race)
+		return fmt.Errorf("%w: serialization conflict", domain.ErrConflict)
 	case "23514": // check_violation (including domain seal triggers)
 		msg := strings.ToLower(pgErr.Message)
 		switch {

@@ -54,6 +54,10 @@ func TestSanitizeAuditMapAllowsNonPIIStructuralFields(t *testing.T) {
 		"policy_version":        "v2.1.0",
 		"policy_content_sha384": strings.Repeat("a", 96),
 		"recorded_at":           now,
+		"profile":               domain.EcoModeProfileDeepEco,
+		"tier":                  domain.EcoTierStatistics,
+		"pin_awake_until":       now.Add(2 * time.Hour),
+		"override_count":        2,
 	}
 
 	got, err := repository.SanitizeAuditMap(input)
@@ -186,6 +190,7 @@ func TestDeriveKEKAndMapPGError(t *testing.T) {
 		wantErr error
 	}{
 		{pgErr: &pgconn.PgError{Code: "23505", ConstraintName: "users_email_bidx_key"}, wantErr: domain.ErrConflict},
+		{pgErr: &pgconn.PgError{Code: "40001", Message: "could not serialize access due to read/write dependencies"}, wantErr: domain.ErrConflict},
 		{pgErr: &pgconn.PgError{Code: "23514", Message: "SYSTEM_ADMIN role cannot transition"}, wantErr: domain.ErrSystemAdminRoleImmutable},
 		{pgErr: &pgconn.PgError{Code: "23514", Message: "user is permanently erased (DELETED)"}, wantErr: domain.ErrUserDeletedImmutable},
 		{pgErr: &pgconn.PgError{Code: "23514", Message: "key is permanently SHREDDED"}, wantErr: domain.ErrUserKeyShredded},
