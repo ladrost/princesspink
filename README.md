@@ -93,8 +93,8 @@ For full entity-relationship models, architecture diagrams, SQLite deployment pa
 ```text
 princesspink/
 ├── .github/
-│   ├── dependabot.yml      # Weekly Go module dependency updates across libs/* and services/*
-│   └── workflows/          # Linux-only CI/CD pipelines (ci.yml with Qodana active; release & security planned)
+│   ├── dependabot.yml      # Weekly updates for Go modules, Linux Docker images & SHA-pinned GitHub Actions
+│   └── workflows/          # Linux-only CI/CD pipelines (ci.yml + Qodana, release-service.yml, security.yml)
 ├── deploy/
 │   └── local/              # Local Linux Compose scripts, PG 19+ role init SQL, NATS streams & observability configs
 ├── docs/

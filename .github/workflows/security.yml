@@ -1,0 +1,481 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# Weekly Security & Dependency Hygiene Pipeline (ADR-0009, ADR-0011, ADR-0023).
+#
+# Runs on a weekly Sunday schedule and via manual `workflow_dispatch` on
+# `ubuntu-latest`: executes full-workspace `govulncheck`, CodeQL Go static
+# analysis across all standalone modules under `libs/*` and `services/*`,
+# multi-arch Linux Trivy image scans across `services/*`, and optional Phase 5
+# live ACR image re-scans over keyless Azure OIDC.
+
+name: Security & Dependency Hygiene
+
+on:
+  schedule:
+    # Weekly Sunday 03:30 UTC (ahead of Monday Dependabot PR runs).
+    - cron: '30 3 * * 0'
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: security-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  GO_VERSION: '1.27.5'
+  GOWORK: off
+  CGO_ENABLED: '0'
+  GOOS: linux
+  DEFAULT_REGISTRY: 'princesspink.azurecr.io'
+
+jobs:
+  discover:
+    name: Discover Go Modules & Container Services
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      modules: ${{ steps.scan.outputs.modules }}
+      has_modules: ${{ steps.scan.outputs.has_modules }}
+      services: ${{ steps.scan.outputs.services }}
+      has_services: ${{ steps.scan.outputs.has_services }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Enumerate standalone Go modules and containerized services
+        id: scan
+        run: |
+          set -euo pipefail
+          python3 - <<'PY' >> "${GITHUB_OUTPUT}"
+          import glob
+          import json
+          import os
+
+          modules = sorted(
+              os.path.dirname(p)
+              for p in (glob.glob("libs/*/go.mod") + glob.glob("services/*/go.mod"))
+          )
+          services = sorted(
+              os.path.basename(os.path.dirname(p))
+              for p in glob.glob("services/*/Dockerfile")
+          )
+
+          print(f"modules={json.dumps(modules)}")
+          print(f"has_modules={'true' if modules else 'false'}")
+          print(f"services={json.dumps(services)}")
+          print(f"has_services={'true' if services else 'false'}")
+          PY
+
+  govulncheck:
+    name: Full-Workspace govulncheck
+    needs: discover
+    if: needs.discover.outputs.has_modules == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Go ${{ env.GO_VERSION }}
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: true
+          cache-dependency-path: |
+            libs/*/go.mod
+            libs/*/go.sum
+            services/*/go.mod
+            services/*/go.sum
+
+      - name: Cache Go linter and vulnerability tooling
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/go/bin
+            ~/.cache/golangci-lint
+          key: ci-tools-${{ runner.os }}-go-${{ env.GO_VERSION }}-${{ hashFiles('Makefile') }}
+          restore-keys: |
+            ci-tools-${{ runner.os }}-go-${{ env.GO_VERSION }}-
+
+      - name: Install govulncheck
+        run: |
+          set -euo pipefail
+          mkdir -p "$(go env GOPATH)/bin"
+          if ! command -v govulncheck >/dev/null 2>&1; then
+            go install golang.org/x/vuln/cmd/govulncheck@latest
+          fi
+
+      - name: Run full-workspace govulncheck (GOWORK=off)
+        run: make vuln
+
+      - name: Summarize scanned Go modules
+        env:
+          MODULES_JSON: ${{ needs.discover.outputs.modules }}
+        run: |
+          set -euo pipefail
+          {
+            echo "### Full-Workspace \`govulncheck\` Summary"
+            echo ""
+            echo "Passed reachable-vulnerability scan across all standalone Go modules:"
+            MODULES_JSON="${MODULES_JSON}" python3 - <<'PY'
+          import json
+          import os
+          for mod in json.loads(os.environ["MODULES_JSON"]):
+              print(f"- \`{mod}\`")
+          PY
+          } >> "${GITHUB_STEP_SUMMARY}"
+
+  codeql:
+    name: CodeQL Static Analysis (Go)
+    needs: discover
+    if: needs.discover.outputs.has_modules == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+      actions: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Go ${{ env.GO_VERSION }}
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: true
+          cache-dependency-path: |
+            libs/*/go.mod
+            libs/*/go.sum
+            services/*/go.mod
+            services/*/go.sum
+
+      - name: Pre-download Go dependencies for standalone modules
+        run: make deps
+
+      - name: Initialize CodeQL (Go, manual multi-module extraction)
+        uses: github/codeql-action/init@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        with:
+          languages: go
+          build-mode: manual
+
+      - name: Build all standalone Go modules for CodeQL extraction
+        env:
+          CODEQL_EXTRACTOR_GO_BUILD_TRACING: 'on'
+          MODULES_JSON: ${{ needs.discover.outputs.modules }}
+        run: |
+          set -euo pipefail
+          mapfile -t modules < <(
+            MODULES_JSON="${MODULES_JSON}" python3 - <<'PY'
+          import json
+          import os
+          for mod in json.loads(os.environ["MODULES_JSON"]):
+              print(mod)
+          PY
+          )
+          for mod in "${modules[@]}"; do
+            echo "==> [codeql-build] ${mod}"
+            (cd "${mod}" && go build ./...)
+          done
+
+      - name: Perform CodeQL Analysis
+        uses: github/codeql-action/analyze@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        with:
+          category: '/language:go'
+
+  trivy-services:
+    name: Trivy Multi-Arch Image Scan (${{ matrix.service }})
+    needs: discover
+    if: needs.discover.outputs.has_services == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        service: ${{ fromJson(needs.discover.outputs.services) }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Resolve service metadata and verify Linux-only Dockerfile
+        id: meta
+        env:
+          SERVICE_NAME: ${{ matrix.service }}
+        run: |
+          set -euo pipefail
+          service_dir="services/${SERVICE_NAME}"
+          if grep -Eqi '(GOOS=windows|GOOS=darwin|mcr\.microsoft\.com/windows|nanoserver|\.exe([[:space:]"'\'']|$))' "${service_dir}/Dockerfile"; then
+            echo "::error::${service_dir}/Dockerfile violates ADR-0023 Linux-only binary policy." >&2
+            exit 1
+          fi
+          version="$(tr -d '[:space:]' < "${service_dir}/VERSION")"
+          echo "version=${version}" >> "${GITHUB_OUTPUT}"
+          echo "git_commit=$(git rev-parse --short HEAD)" >> "${GITHUB_OUTPUT}"
+          echo "build_date=$(date -u +'%Y-%m-%dT%H:%M:%SZ')" >> "${GITHUB_OUTPUT}"
+
+      - name: Set up QEMU for Linux arm64 emulation
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        with:
+          platforms: arm64
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Build multi-arch Linux OCI archive for security scan
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: services/${{ matrix.service }}/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          pull: true
+          cache-from: type=gha,scope=buildx-${{ matrix.service }}
+          cache-to: type=gha,mode=max,scope=buildx-${{ matrix.service }}
+          build-args: |
+            SERVICE_NAME=${{ matrix.service }}
+            SERVICE_VERSION=${{ steps.meta.outputs.version }}
+            GIT_COMMIT=${{ steps.meta.outputs.git_commit }}
+            BUILD_DATE=${{ steps.meta.outputs.build_date }}
+          outputs: type=oci,dest=${{ runner.temp }}/${{ matrix.service }}.oci.tar
+
+      - name: Extract OCI archive and verify Linux-only manifests
+        run: |
+          set -euo pipefail
+          oci_dir="${{ runner.temp }}/oci-layout"
+          mkdir -p "${oci_dir}"
+          tar -xf "${{ runner.temp }}/${{ matrix.service }}.oci.tar" -C "${oci_dir}"
+
+          OCI_DIR="${oci_dir}" python3 - <<'PY'
+          import json
+          import os
+          import sys
+
+          oci_dir = os.environ["OCI_DIR"]
+          with open(os.path.join(oci_dir, "index.json"), "r", encoding="utf-8") as fh:
+              top_index = json.load(fh)
+
+          platforms = set()
+          for entry in top_index.get("manifests", []):
+              p = entry.get("platform") or {}
+              if p.get("os") and p.get("architecture") and p.get("os") != "unknown":
+                  platforms.add((p["os"], p["architecture"]))
+              digest = entry["digest"].split(":", 1)[1]
+              blob_path = os.path.join(oci_dir, "blobs", "sha256", digest)
+              if os.path.isfile(blob_path):
+                  with open(blob_path, "r", encoding="utf-8") as bfh:
+                      sub = json.load(bfh)
+                  if "manifests" in sub:
+                      for sub_entry in sub["manifests"]:
+                          sp = sub_entry.get("platform") or {}
+                          if sp.get("os") and sp.get("architecture") and sp.get("os") != "unknown":
+                              platforms.add((sp["os"], sp["architecture"]))
+
+          print(f"Verified OCI platforms: {sorted(platforms)}")
+          required = {("linux", "amd64"), ("linux", "arm64")}
+          if not required.issubset(platforms):
+              print(f"::error::Missing required Linux platforms {sorted(required - platforms)}", file=sys.stderr)
+              sys.exit(1)
+          disallowed = {(os_name, arch) for (os_name, arch) in platforms if os_name != "linux"}
+          if disallowed:
+              print(f"::error::Disallowed non-Linux platforms built (ADR-0023): {sorted(disallowed)}", file=sys.stderr)
+              sys.exit(1)
+          PY
+
+      - name: Generate Trivy SARIF report (linux/amd64)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          TRIVY_PLATFORM: linux/amd64
+        with:
+          scan-type: image
+          input: ${{ runner.temp }}/oci-layout
+          format: sarif
+          output: ${{ runner.temp }}/trivy-${{ matrix.service }}-linux-amd64.sarif
+          ignore-unfixed: 'false'
+          exit-code: '0'
+          version: v0.77.0
+          cache: 'true'
+          cache-dir: ${{ runner.temp }}/trivy-cache
+
+      - name: Upload Trivy SARIF (linux/amd64)
+        if: always()
+        uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        with:
+          sarif_file: ${{ runner.temp }}/trivy-${{ matrix.service }}-linux-amd64.sarif
+          category: security-trivy-${{ matrix.service }}-linux-amd64
+
+      - name: Gate on Trivy HIGH and CRITICAL CVEs (linux/amd64)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          TRIVY_PLATFORM: linux/amd64
+        with:
+          scan-type: image
+          input: ${{ runner.temp }}/oci-layout
+          format: table
+          severity: HIGH,CRITICAL
+          ignore-unfixed: 'false'
+          exit-code: '1'
+          version: v0.77.0
+          cache: 'true'
+          cache-dir: ${{ runner.temp }}/trivy-cache
+
+      - name: Generate Trivy SARIF report (linux/arm64)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          TRIVY_PLATFORM: linux/arm64
+        with:
+          scan-type: image
+          input: ${{ runner.temp }}/oci-layout
+          format: sarif
+          output: ${{ runner.temp }}/trivy-${{ matrix.service }}-linux-arm64.sarif
+          ignore-unfixed: 'false'
+          exit-code: '0'
+          version: v0.77.0
+          cache: 'true'
+          cache-dir: ${{ runner.temp }}/trivy-cache
+
+      - name: Upload Trivy SARIF (linux/arm64)
+        if: always()
+        uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        with:
+          sarif_file: ${{ runner.temp }}/trivy-${{ matrix.service }}-linux-arm64.sarif
+          category: security-trivy-${{ matrix.service }}-linux-arm64
+
+      - name: Gate on Trivy HIGH and CRITICAL CVEs (linux/arm64)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          TRIVY_PLATFORM: linux/arm64
+        with:
+          scan-type: image
+          input: ${{ runner.temp }}/oci-layout
+          format: table
+          severity: HIGH,CRITICAL
+          ignore-unfixed: 'false'
+          exit-code: '1'
+          version: v0.77.0
+          cache: 'true'
+          cache-dir: ${{ runner.temp }}/trivy-cache
+
+  trivy-acr:
+    name: Trivy Active ACR Scan (${{ matrix.service }})
+    needs: discover
+    if: needs.discover.outputs.has_services == 'true' && vars.AZURE_ACR_LOGIN_SERVER != ''
+    runs-on: ubuntu-latest
+    # Keyless OIDC token permission scoped strictly to Phase 5 ACR re-scans.
+    permissions:
+      contents: read
+      id-token: write
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        service: ${{ fromJson(needs.discover.outputs.services) }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Evaluate Azure OIDC credentials readiness
+        id: oidc
+        env:
+          HAS_AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID != '' }}
+          HAS_AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID != '' }}
+          HAS_AZURE_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID != '' }}
+          ACR_LOGIN_SERVER: ${{ vars.AZURE_ACR_LOGIN_SERVER }}
+          SERVICE_NAME: ${{ matrix.service }}
+        run: |
+          set -euo pipefail
+          if [[ "${HAS_AZURE_CLIENT_ID}" == "true" \
+             && "${HAS_AZURE_TENANT_ID}" == "true" \
+             && "${HAS_AZURE_SUBSCRIPTION_ID}" == "true" ]]; then
+            acr_name="${ACR_LOGIN_SERVER%%.*}"
+            version="$(tr -d '[:space:]' < "services/${SERVICE_NAME}/VERSION")"
+            echo "enabled=true" >> "${GITHUB_OUTPUT}"
+            echo "acr_name=${acr_name}" >> "${GITHUB_OUTPUT}"
+            echo "login_server=${ACR_LOGIN_SERVER}" >> "${GITHUB_OUTPUT}"
+            echo "version=${version}" >> "${GITHUB_OUTPUT}"
+            echo "image_ref=${ACR_LOGIN_SERVER}/${SERVICE_NAME}:${version}" >> "${GITHUB_OUTPUT}"
+          else
+            echo "enabled=false" >> "${GITHUB_OUTPUT}"
+            echo "::notice::Azure OIDC secrets not configured; skipping live ACR re-scan."
+          fi
+
+      - name: Azure keyless OIDC login
+        if: steps.oidc.outputs.enabled == 'true'
+        uses: Azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Check ACR image existence and acquire short-lived ACR token
+        if: steps.oidc.outputs.enabled == 'true'
+        id: acr
+        env:
+          ACR_NAME: ${{ steps.oidc.outputs.acr_name }}
+          SERVICE_NAME: ${{ matrix.service }}
+          SERVICE_VERSION: ${{ steps.oidc.outputs.version }}
+        run: |
+          set -euo pipefail
+          if az acr repository show-tags --name "${ACR_NAME}" --repository "${SERVICE_NAME}" --output tsv | grep -Fxq "${SERVICE_VERSION}"; then
+            token="$(az acr login --name "${ACR_NAME}" --expose-token --output tsv --query accessToken)"
+            echo "::add-mask::${token}"
+            echo "present=true" >> "${GITHUB_OUTPUT}"
+            echo "password=${token}" >> "${GITHUB_OUTPUT}"
+          else
+            echo "present=false" >> "${GITHUB_OUTPUT}"
+            echo "::notice::Image '${SERVICE_NAME}:${SERVICE_VERSION}' is not yet published in ACR '${ACR_NAME}'; skipping ACR scan."
+          fi
+
+      - name: Log in to Azure Container Registry
+        if: steps.oidc.outputs.enabled == 'true' && steps.acr.outputs.present == 'true'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ${{ steps.oidc.outputs.login_server }}
+          username: 00000000-0000-0000-0000-000000000000
+          password: ${{ steps.acr.outputs.password }}
+
+      - name: Scan published ACR image (linux/amd64)
+        if: steps.oidc.outputs.enabled == 'true' && steps.acr.outputs.present == 'true'
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          TRIVY_PLATFORM: linux/amd64
+          TRIVY_IMAGE_SRC: remote
+        with:
+          scan-type: image
+          image-ref: ${{ steps.oidc.outputs.image_ref }}
+          format: table
+          severity: HIGH,CRITICAL
+          ignore-unfixed: 'false'
+          exit-code: '1'
+          version: v0.77.0
+          cache: 'true'
+          cache-dir: ${{ runner.temp }}/trivy-cache
+
+      - name: Scan published ACR image (linux/arm64)
+        if: steps.oidc.outputs.enabled == 'true' && steps.acr.outputs.present == 'true'
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          TRIVY_PLATFORM: linux/arm64
+          TRIVY_IMAGE_SRC: remote
+        with:
+          scan-type: image
+          image-ref: ${{ steps.oidc.outputs.image_ref }}
+          format: table
+          severity: HIGH,CRITICAL
+          ignore-unfixed: 'false'
+          exit-code: '1'
+          version: v0.77.0
+          cache: 'true'
+          cache-dir: ${{ runner.temp }}/trivy-cache

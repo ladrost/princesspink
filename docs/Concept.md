@@ -1931,7 +1931,7 @@ princesspink/
 │   ├── architecture/        # System Context (`system-context.md`), C4 Model (`c4-model.md`) & ADRs (`ADR-0001`–`ADR-0024`)
 │   ├── domain/              # Normalized (>=3NF, acyclic) data models & DDD bounded contexts (`data-models.md`)
 │   └── runbooks/            # Operational & incident response runbooks
-└── .github/                 # Linux-only CI/CD workflows (ci.yml + Qodana active), dependabot.yml & templates
+└── .github/                 # Linux-only CI/CD workflows (ci.yml + Qodana, release-service.yml, security.yml), dependabot.yml & templates
 ```
 
 ### 3.4 Inter-Service Communication Patterns
