@@ -1,0 +1,584 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# Scoped Per-Service Release Pipeline (ADR-0008, ADR-0009, ADR-0023, ADR-0024).
+#
+# Triggers strictly on service-scoped Git tags `<service>/v<MAJOR.MINOR.PATCH>`
+# (explicitly excluding `libs/*/v*` Go submodule tags so shared-library releases
+# never initiate container builds) or via manual `workflow_dispatch` dry runs.
+
+name: Release Service
+
+on:
+  push:
+    tags:
+      - '*/v*.*.*'
+      - '!libs/**'
+      - '!libs/*/v*'
+  workflow_dispatch:
+    inputs:
+      service:
+        description: 'Microservice directory name under services/ to dry-run verify, build, scan, and attest (never pushes to ACR)'
+        required: true
+        type: string
+        default: 'user-admin'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-service-${{ inputs.service || github.ref_name }}
+  cancel-in-progress: false
+
+env:
+  GO_VERSION: '1.27.5'
+  GOWORK: off
+  CGO_ENABLED: '0'
+  GOOS: linux
+  DEFAULT_REGISTRY: 'princesspink.azurecr.io'
+
+jobs:
+  verify:
+    name: Verify Tag, Docs & Quality Gate
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      service: ${{ steps.meta.outputs.service }}
+      version: ${{ steps.meta.outputs.version }}
+      git_commit: ${{ steps.meta.outputs.git_commit }}
+      build_date: ${{ steps.meta.outputs.build_date }}
+      release_tag: ${{ steps.meta.outputs.release_tag }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Validate service tag, VERSION, CHANGELOG & Linux-only Dockerfile
+        id: meta
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_SERVICE: ${{ inputs.service }}
+        run: |
+          set -euo pipefail
+
+          if [[ "${EVENT_NAME}" == "push" ]]; then
+            if [[ "${REF_NAME}" == libs/* ]]; then
+              echo "::error::Library Go module tag '${REF_NAME}' must not trigger container release builds." >&2
+              exit 1
+            fi
+            if [[ ! "${REF_NAME}" =~ ^([a-z0-9][a-z0-9-]*)/v((0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*))$ ]]; then
+              echo "::error::Invalid service release tag '${REF_NAME}'. Expected '<service>/vMAJOR.MINOR.PATCH'." >&2
+              exit 1
+            fi
+            service="${BASH_REMATCH[1]}"
+            tag_version="${BASH_REMATCH[2]}"
+          else
+            service="${INPUT_SERVICE}"
+            if [[ -z "${service}" || "${service}" == "libs" || ! "${service}" =~ ^[a-z0-9][a-z0-9-]*$ ]]; then
+              echo "::error::Invalid service name '${service}'." >&2
+              exit 1
+            fi
+            tag_version=""
+          fi
+
+          service_dir="services/${service}"
+          for required in go.mod VERSION CHANGELOG.md README.md LICENSE Dockerfile; do
+            if [[ ! -s "${service_dir}/${required}" ]]; then
+              echo "::error::Missing or empty required release artifact '${service_dir}/${required}'." >&2
+              exit 1
+            fi
+          done
+
+          file_version="$(tr -d '[:space:]' < "${service_dir}/VERSION")"
+          if [[ ! "${file_version}" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            echo "::error::Invalid SemVer '${file_version}' in ${service_dir}/VERSION." >&2
+            exit 1
+          fi
+
+          if [[ -n "${tag_version}" && "${tag_version}" != "${file_version}" ]]; then
+            echo "::error::Release tag version '${tag_version}' does not match ${service_dir}/VERSION '${file_version}'." >&2
+            exit 1
+          fi
+
+          if ! grep -Eq "^## \[(${file_version})\] - [0-9]{4}-[0-9]{2}-[0-9]{2}$" "${service_dir}/CHANGELOG.md"; then
+            echo "::error::${service_dir}/CHANGELOG.md is missing a dated release section '## [${file_version}] - YYYY-MM-DD'." >&2
+            exit 1
+          fi
+
+          if grep -Eq 'github\.com/ladrost/princesspink/libs/[a-z0-9-]+[[:space:]]+v0\.0\.0-[0-9]{14}-[0-9a-f]+' "${service_dir}/go.mod"; then
+            echo "::error::${service_dir}/go.mod must pin tagged SemVer libs/* versions, not commit pseudo-versions (P1-25)." >&2
+            exit 1
+          fi
+
+          # Enforce ADR-0023 Linux-only distroless/static container packaging.
+          if grep -Eqi '(GOOS=windows|GOOS=darwin|mcr\.microsoft\.com/windows|nanoserver|\.exe([[:space:]"'\'']|$))' "${service_dir}/Dockerfile"; then
+            echo "::error::${service_dir}/Dockerfile violates ADR-0023 Linux-only binary policy." >&2
+            exit 1
+          fi
+          if ! grep -Fq 'distroless/static' "${service_dir}/Dockerfile"; then
+            echo "::error::${service_dir}/Dockerfile must target gcr.io/distroless/static runtime." >&2
+            exit 1
+          fi
+
+          git_commit="$(git rev-parse --short HEAD)"
+          build_date="$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
+          echo "service=${service}" >> "${GITHUB_OUTPUT}"
+          echo "version=${file_version}" >> "${GITHUB_OUTPUT}"
+          echo "git_commit=${git_commit}" >> "${GITHUB_OUTPUT}"
+          echo "build_date=${build_date}" >> "${GITHUB_OUTPUT}"
+          echo "release_tag=${service}/v${file_version}" >> "${GITHUB_OUTPUT}"
+
+      - name: Set up Go ${{ env.GO_VERSION }}
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: true
+          cache-dependency-path: |
+            services/*/go.mod
+            services/*/go.sum
+
+      - name: Cache Go linter and vulnerability tooling
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/go/bin
+            ~/.cache/golangci-lint
+          key: ci-tools-${{ runner.os }}-go-${{ env.GO_VERSION }}-${{ hashFiles('Makefile') }}
+          restore-keys: |
+            ci-tools-${{ runner.os }}-go-${{ env.GO_VERSION }}-
+
+      - name: Install pinned Go tooling
+        run: make tools
+
+      - name: Validate independent SemVer alignment
+        run: make versions SERVICE="${{ steps.meta.outputs.service }}"
+
+      - name: Render module documentation and examples
+        run: make doc SERVICE="${{ steps.meta.outputs.service }}"
+
+      - name: Run full scoped CI quality gate
+        run: make check SERVICE="${{ steps.meta.outputs.service }}"
+
+      - name: Build static Linux binary and verify ELF linkage
+        run: |
+          set -euo pipefail
+          make build SERVICE="${{ steps.meta.outputs.service }}"
+          bin_info="$(file "bin/${{ steps.meta.outputs.service }}")"
+          echo "${bin_info}"
+          if [[ "${bin_info}" != *"ELF"* || "${bin_info}" != *"statically linked"* ]]; then
+            echo "::error::Expected statically linked Linux ELF binary for bin/${{ steps.meta.outputs.service }}." >&2
+            exit 1
+          fi
+
+  build-and-scan:
+    name: Build Multi-Arch Linux Image, Trivy Gate & SBOM
+    needs: verify
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up QEMU for Linux arm64 emulation
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        with:
+          platforms: arm64
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Build multi-arch Linux OCI image archive (linux/amd64,linux/arm64)
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: services/${{ needs.verify.outputs.service }}/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          pull: true
+          sbom: true
+          provenance: mode=max
+          cache-from: type=gha,scope=buildx-${{ needs.verify.outputs.service }}
+          cache-to: type=gha,mode=max,scope=buildx-${{ needs.verify.outputs.service }}
+          build-args: |
+            SERVICE_NAME=${{ needs.verify.outputs.service }}
+            SERVICE_VERSION=${{ needs.verify.outputs.version }}
+            GIT_COMMIT=${{ needs.verify.outputs.git_commit }}
+            BUILD_DATE=${{ needs.verify.outputs.build_date }}
+          labels: |
+            org.opencontainers.image.title=${{ needs.verify.outputs.service }}
+            org.opencontainers.image.version=${{ needs.verify.outputs.version }}
+            org.opencontainers.image.revision=${{ needs.verify.outputs.git_commit }}
+            org.opencontainers.image.created=${{ needs.verify.outputs.build_date }}
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.licenses=BSD-3-Clause
+          outputs: type=oci,dest=${{ runner.temp }}/oci-archive/${{ needs.verify.outputs.service }}-${{ needs.verify.outputs.version }}.oci.tar
+
+      - name: Extract OCI archive and verify strictly Linux multi-arch manifests
+        run: |
+          set -euo pipefail
+          oci_tar="${{ runner.temp }}/oci-archive/${{ needs.verify.outputs.service }}-${{ needs.verify.outputs.version }}.oci.tar"
+          oci_dir="${{ runner.temp }}/oci-layout"
+          mkdir -p "${oci_dir}"
+          tar -xf "${oci_tar}" -C "${oci_dir}"
+
+          OCI_DIR="${oci_dir}" python3 - <<'PY'
+          import json
+          import os
+          import sys
+
+          oci_dir = os.environ["OCI_DIR"]
+          with open(os.path.join(oci_dir, "index.json"), "r", encoding="utf-8") as fh:
+              top_index = json.load(fh)
+
+          platforms = set()
+          for entry in top_index.get("manifests", []):
+              p = entry.get("platform") or {}
+              if p.get("os") and p.get("architecture") and p.get("os") != "unknown":
+                  platforms.add((p["os"], p["architecture"]))
+              digest = entry["digest"].split(":", 1)[1]
+              blob_path = os.path.join(oci_dir, "blobs", "sha256", digest)
+              if os.path.isfile(blob_path):
+                  with open(blob_path, "r", encoding="utf-8") as bfh:
+                      sub = json.load(bfh)
+                  if "manifests" in sub:
+                      for sub_entry in sub["manifests"]:
+                          sp = sub_entry.get("platform") or {}
+                          if sp.get("os") and sp.get("architecture") and sp.get("os") != "unknown":
+                              platforms.add((sp["os"], sp["architecture"]))
+
+          print(f"Verified OCI platforms: {sorted(platforms)}")
+          required = {("linux", "amd64"), ("linux", "arm64")}
+          if not required.issubset(platforms):
+              print(f"::error::Missing required Linux platforms {sorted(required - platforms)}", file=sys.stderr)
+              sys.exit(1)
+          disallowed = {(os_name, arch) for (os_name, arch) in platforms if os_name != "linux"}
+          if disallowed:
+              print(f"::error::Disallowed non-Linux platforms built (ADR-0023): {sorted(disallowed)}", file=sys.stderr)
+              sys.exit(1)
+          PY
+
+      - name: Generate Trivy SARIF report (linux/amd64)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          TRIVY_PLATFORM: linux/amd64
+        with:
+          scan-type: image
+          input: ${{ runner.temp }}/oci-layout
+          format: sarif
+          output: ${{ runner.temp }}/trivy-linux-amd64.sarif
+          severity: HIGH,CRITICAL
+          limit-severities-for-sarif: 'true'
+          ignore-unfixed: 'false'
+          exit-code: '0'
+          version: v0.77.0
+          cache: 'true'
+          cache-dir: ${{ runner.temp }}/trivy-cache
+
+      - name: Upload Trivy SARIF (linux/amd64)
+        if: always()
+        uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        with:
+          sarif_file: ${{ runner.temp }}/trivy-linux-amd64.sarif
+          category: trivy-release-${{ needs.verify.outputs.service }}-linux-amd64
+
+      - name: Gate on Trivy HIGH and CRITICAL CVEs (linux/amd64)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          TRIVY_PLATFORM: linux/amd64
+        with:
+          scan-type: image
+          input: ${{ runner.temp }}/oci-layout
+          format: table
+          severity: HIGH,CRITICAL
+          ignore-unfixed: 'false'
+          exit-code: '1'
+          version: v0.77.0
+          cache: 'true'
+          cache-dir: ${{ runner.temp }}/trivy-cache
+
+      - name: Generate Trivy SARIF report (linux/arm64)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          TRIVY_PLATFORM: linux/arm64
+        with:
+          scan-type: image
+          input: ${{ runner.temp }}/oci-layout
+          format: sarif
+          output: ${{ runner.temp }}/trivy-linux-arm64.sarif
+          severity: HIGH,CRITICAL
+          limit-severities-for-sarif: 'true'
+          ignore-unfixed: 'false'
+          exit-code: '0'
+          version: v0.77.0
+          cache: 'true'
+          cache-dir: ${{ runner.temp }}/trivy-cache
+
+      - name: Upload Trivy SARIF (linux/arm64)
+        if: always()
+        uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        with:
+          sarif_file: ${{ runner.temp }}/trivy-linux-arm64.sarif
+          category: trivy-release-${{ needs.verify.outputs.service }}-linux-arm64
+
+      - name: Gate on Trivy HIGH and CRITICAL CVEs (linux/arm64)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          TRIVY_PLATFORM: linux/arm64
+        with:
+          scan-type: image
+          input: ${{ runner.temp }}/oci-layout
+          format: table
+          severity: HIGH,CRITICAL
+          ignore-unfixed: 'false'
+          exit-code: '1'
+          version: v0.77.0
+          cache: 'true'
+          cache-dir: ${{ runner.temp }}/trivy-cache
+
+      - name: Generate SPDX JSON SBOM (linux/amd64)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          TRIVY_PLATFORM: linux/amd64
+        with:
+          scan-type: image
+          input: ${{ runner.temp }}/oci-layout
+          format: spdx-json
+          output: ${{ runner.temp }}/sbom/${{ needs.verify.outputs.service }}-v${{ needs.verify.outputs.version }}-linux-amd64.spdx.json
+          version: v0.77.0
+          cache: 'true'
+          cache-dir: ${{ runner.temp }}/trivy-cache
+
+      - name: Generate SPDX JSON SBOM (linux/arm64)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          TRIVY_PLATFORM: linux/arm64
+        with:
+          scan-type: image
+          input: ${{ runner.temp }}/oci-layout
+          format: spdx-json
+          output: ${{ runner.temp }}/sbom/${{ needs.verify.outputs.service }}-v${{ needs.verify.outputs.version }}-linux-arm64.spdx.json
+          version: v0.77.0
+          cache: 'true'
+          cache-dir: ${{ runner.temp }}/trivy-cache
+
+      - name: Upload verified multi-arch OCI archive
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ needs.verify.outputs.service }}-v${{ needs.verify.outputs.version }}-oci
+          path: ${{ runner.temp }}/oci-archive/${{ needs.verify.outputs.service }}-${{ needs.verify.outputs.version }}.oci.tar
+          retention-days: 14
+          if-no-files-found: error
+
+      - name: Upload SPDX JSON SBOMs
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ needs.verify.outputs.service }}-v${{ needs.verify.outputs.version }}-sbom
+          path: ${{ runner.temp }}/sbom/*.spdx.json
+          retention-days: 14
+          if-no-files-found: error
+
+  publish:
+    name: Attest Provenance/SBOM & Keyless ACR Push
+    needs:
+      - verify
+      - build-and-scan
+    runs-on: ubuntu-latest
+    # Keyless OIDC token permission is scoped strictly to this publish job (ADR-0009).
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download verified OCI archive and SPDX SBOMs
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: ${{ runner.temp }}/artifacts
+          merge-multiple: true
+
+      - name: Verify downloaded artifacts and evaluate Azure OIDC ACR readiness
+        id: oidc
+        env:
+          SERVICE_NAME: ${{ needs.verify.outputs.service }}
+          SERVICE_VERSION: ${{ needs.verify.outputs.version }}
+          EVENT_NAME: ${{ github.event_name }}
+          HAS_AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID != '' }}
+          HAS_AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID != '' }}
+          HAS_AZURE_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID != '' }}
+          ACR_LOGIN_SERVER: ${{ vars.AZURE_ACR_LOGIN_SERVER || '' }}
+        run: |
+          set -euo pipefail
+          artifacts_dir="${{ runner.temp }}/artifacts"
+          for required in \
+            "${artifacts_dir}/${SERVICE_NAME}-${SERVICE_VERSION}.oci.tar" \
+            "${artifacts_dir}/${SERVICE_NAME}-v${SERVICE_VERSION}-linux-amd64.spdx.json" \
+            "${artifacts_dir}/${SERVICE_NAME}-v${SERVICE_VERSION}-linux-arm64.spdx.json"; do
+            if [[ ! -s "${required}" ]]; then
+              echo "::error::Missing or empty release artifact '${required}'." >&2
+              exit 1
+            fi
+          done
+
+          if [[ "${EVENT_NAME}" == "push" \
+             && "${HAS_AZURE_CLIENT_ID}" == "true" \
+             && "${HAS_AZURE_TENANT_ID}" == "true" \
+             && "${HAS_AZURE_SUBSCRIPTION_ID}" == "true" \
+             && -n "${ACR_LOGIN_SERVER}" ]]; then
+            acr_name="${ACR_LOGIN_SERVER%%.*}"
+            if [[ ! "${ACR_LOGIN_SERVER}" =~ ^[a-z0-9.-]+$ || ! "${acr_name}" =~ ^[a-z0-9]{5,50}$ ]]; then
+              echo "::error::Invalid vars.AZURE_ACR_LOGIN_SERVER '${ACR_LOGIN_SERVER}'." >&2
+              exit 1
+            fi
+            echo "push_enabled=true" >> "${GITHUB_OUTPUT}"
+            echo "login_server=${ACR_LOGIN_SERVER}" >> "${GITHUB_OUTPUT}"
+            echo "acr_name=${acr_name}" >> "${GITHUB_OUTPUT}"
+            echo "::notice::Azure OIDC credentials and vars.AZURE_ACR_LOGIN_SERVER are configured; live ACR push enabled."
+          else
+            echo "push_enabled=false" >> "${GITHUB_OUTPUT}"
+            echo "login_server=${ACR_LOGIN_SERVER:-${DEFAULT_REGISTRY}}" >> "${GITHUB_OUTPUT}"
+            echo "acr_name=dryrun" >> "${GITHUB_OUTPUT}"
+            if [[ "${EVENT_NAME}" == "workflow_dispatch" ]]; then
+              echo "::notice::Dry-run workflow_dispatch execution; skipping Azure ACR push and running Sigstore artifact attestations."
+            else
+              echo "::notice::Azure ACR/OIDC not provisioned yet (Phase 5); skipping ACR push and running Sigstore dry-run attestations."
+            fi
+          fi
+
+      - name: Azure keyless OIDC login
+        if: steps.oidc.outputs.push_enabled == 'true'
+        uses: Azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Acquire short-lived ACR access token via OIDC
+        if: steps.oidc.outputs.push_enabled == 'true'
+        id: acr-token
+        env:
+          ACR_NAME: ${{ steps.oidc.outputs.acr_name }}
+        run: |
+          set -euo pipefail
+          token="$(az acr login --name "${ACR_NAME}" --expose-token --output tsv --query accessToken)"
+          echo "::add-mask::${token}"
+          echo "password=${token}" >> "${GITHUB_OUTPUT}"
+
+      - name: Log in to Azure Container Registry
+        if: steps.oidc.outputs.push_enabled == 'true'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ${{ steps.oidc.outputs.login_server }}
+          username: 00000000-0000-0000-0000-000000000000
+          password: ${{ steps.acr-token.outputs.password }}
+
+      - name: Set up QEMU for multi-arch ACR publish
+        if: steps.oidc.outputs.push_enabled == 'true'
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        with:
+          platforms: arm64
+
+      - name: Set up Docker Buildx for ACR publish
+        if: steps.oidc.outputs.push_enabled == 'true'
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Push multi-arch Linux image to Azure Container Registry
+        if: steps.oidc.outputs.push_enabled == 'true'
+        id: push-acr
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: services/${{ needs.verify.outputs.service }}/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          sbom: true
+          provenance: mode=max
+          cache-from: type=gha,scope=buildx-${{ needs.verify.outputs.service }}
+          build-args: |
+            SERVICE_NAME=${{ needs.verify.outputs.service }}
+            SERVICE_VERSION=${{ needs.verify.outputs.version }}
+            GIT_COMMIT=${{ needs.verify.outputs.git_commit }}
+            BUILD_DATE=${{ needs.verify.outputs.build_date }}
+          labels: |
+            org.opencontainers.image.title=${{ needs.verify.outputs.service }}
+            org.opencontainers.image.version=${{ needs.verify.outputs.version }}
+            org.opencontainers.image.revision=${{ needs.verify.outputs.git_commit }}
+            org.opencontainers.image.created=${{ needs.verify.outputs.build_date }}
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.licenses=BSD-3-Clause
+          tags: ${{ steps.oidc.outputs.login_server }}/${{ needs.verify.outputs.service }}:${{ needs.verify.outputs.version }}
+
+      - name: Attest ACR image SLSA build provenance
+        if: steps.oidc.outputs.push_enabled == 'true'
+        id: attest-provenance-acr
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ steps.oidc.outputs.login_server }}/${{ needs.verify.outputs.service }}
+          subject-digest: ${{ steps.push-acr.outputs.digest }}
+          subject-version: ${{ needs.verify.outputs.version }}
+          push-to-registry: true
+
+      - name: Attest ACR image SPDX SBOM
+        if: steps.oidc.outputs.push_enabled == 'true'
+        id: attest-sbom-acr
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ steps.oidc.outputs.login_server }}/${{ needs.verify.outputs.service }}
+          subject-digest: ${{ steps.push-acr.outputs.digest }}
+          subject-version: ${{ needs.verify.outputs.version }}
+          sbom-path: ${{ runner.temp }}/artifacts/${{ needs.verify.outputs.service }}-v${{ needs.verify.outputs.version }}-linux-amd64.spdx.json
+          push-to-registry: true
+
+      - name: Attest OCI archive SLSA build provenance (dry-run)
+        if: steps.oidc.outputs.push_enabled != 'true'
+        id: attest-provenance-dryrun
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: ${{ runner.temp }}/artifacts/${{ needs.verify.outputs.service }}-${{ needs.verify.outputs.version }}.oci.tar
+
+      - name: Attest OCI archive SPDX SBOM (dry-run)
+        if: steps.oidc.outputs.push_enabled != 'true'
+        id: attest-sbom-dryrun
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: ${{ runner.temp }}/artifacts/${{ needs.verify.outputs.service }}-${{ needs.verify.outputs.version }}.oci.tar
+          sbom-path: ${{ runner.temp }}/artifacts/${{ needs.verify.outputs.service }}-v${{ needs.verify.outputs.version }}-linux-amd64.spdx.json
+
+      - name: Write release summary
+        env:
+          SERVICE_NAME: ${{ needs.verify.outputs.service }}
+          SERVICE_VERSION: ${{ needs.verify.outputs.version }}
+          RELEASE_TAG: ${{ needs.verify.outputs.release_tag }}
+          PUSH_ENABLED: ${{ steps.oidc.outputs.push_enabled }}
+          LOGIN_SERVER: ${{ steps.oidc.outputs.login_server }}
+          IMAGE_DIGEST: ${{ steps.push-acr.outputs.digest }}
+          PROV_URL_ACR: ${{ steps.attest-provenance-acr.outputs.attestation-url }}
+          SBOM_URL_ACR: ${{ steps.attest-sbom-acr.outputs.attestation-url }}
+          PROV_URL_DRY: ${{ steps.attest-provenance-dryrun.outputs.attestation-url }}
+          SBOM_URL_DRY: ${{ steps.attest-sbom-dryrun.outputs.attestation-url }}
+        run: |
+          set -euo pipefail
+          {
+            echo "### Release Pipeline Summary — \`${SERVICE_NAME}\` (\`v${SERVICE_VERSION}\`)"
+            echo ""
+            echo "- **Release Tag:** \`${RELEASE_TAG}\`"
+            echo "- **Platforms:** \`linux/amd64\`, \`linux/arm64\` (Linux-only \`distroless/static\`, ADR-0023)"
+            echo "- **Trivy Gate:** Passed (\`HIGH,CRITICAL\`, \`exit-code: 1\` on both architectures)"
+            if [[ "${PUSH_ENABLED}" == "true" ]]; then
+              echo "- **ACR Image:** \`${LOGIN_SERVER}/${SERVICE_NAME}:${SERVICE_VERSION}@${IMAGE_DIGEST}\`"
+              echo "- **Provenance Attestation:** ${PROV_URL_ACR}"
+              echo "- **SBOM Attestation:** ${SBOM_URL_ACR}"
+            else
+              echo "- **ACR Push:** Skipped (dry-run mode until Phase 5 ACR + OIDC secrets are configured)"
+              echo "- **Provenance Attestation (dry-run):** ${PROV_URL_DRY}"
+              echo "- **SBOM Attestation (dry-run):** ${SBOM_URL_DRY}"
+            fi
+          } >> "${GITHUB_STEP_SUMMARY}"
