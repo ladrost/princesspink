@@ -16,9 +16,10 @@ import (
 )
 
 var (
-	_ service.EmailChangeTokenStore = (*MemoryStore)(nil)
-	_ service.EmailChangeNotifier   = (*MemoryStore)(nil)
-	_ service.GdprStore             = (*MemoryStore)(nil)
+	_ service.EmailChangeTokenStore  = (*MemoryStore)(nil)
+	_ service.EmailChangeNotifier    = (*MemoryStore)(nil)
+	_ service.GdprStore              = (*MemoryStore)(nil)
+	_ service.GdprSweepDryRunCounter = (*MemoryStore)(nil)
 )
 
 // ListConsentsNewestFirst returns all append-only consent rows for userID
@@ -636,6 +637,74 @@ func (m *MemoryStore) CollectGdprSLAMetrics(_ context.Context, _ repository.DBTX
 // WithSweepAdvisoryLock executes fn inside MemoryStore's serialized transaction lock.
 func (m *MemoryStore) WithSweepAdvisoryLock(ctx context.Context, _ int64, fn func(ctx context.Context) error) (bool, error) {
 	return true, fn(ctx)
+}
+
+// CountPendingSweepCandidates inspects pending GDPR retention and scheduled
+// erasure work read-only in MemoryStore without mutating any state.
+func (m *MemoryStore) CountPendingSweepCandidates(_ context.Context, _ repository.DBTX, cutoffs repository.GdprSweepCutoffs) (repository.GdprSweepCandidateCounts, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	now := cutoffs.Now.UTC()
+	tokCutoff := cutoffs.TokenCutoff.UTC()
+	sessCutoff := cutoffs.SessionCutoff.UTC()
+	noteCutoff := cutoffs.NoteCutoff.UTC()
+
+	var counts repository.GdprSweepCandidateCounts
+	for _, req := range m.gdprRequests {
+		if req.Type == domain.GdprRequestTypeErasure && req.Status == domain.GdprRequestStatusGracePeriod &&
+			req.ExecuteAfter != nil && !req.ExecuteAfter.After(now) {
+			counts.DueErasures++
+		}
+	}
+	for _, art := range m.gdprExports {
+		if art.PurgedAt == nil && !art.ExpiresAt.After(now) {
+			counts.ExpiredExportArtifacts++
+		}
+	}
+	for _, rec := range m.verifyTokens {
+		if !rec.ExpiresAt.After(tokCutoff) {
+			counts.ExpiredTokens++
+		}
+	}
+	for _, rec := range m.resetTokens {
+		if !rec.ExpiresAt.After(tokCutoff) {
+			counts.ExpiredTokens++
+		}
+	}
+	for _, rec := range m.emailChangeTokens {
+		if !rec.ExpiresAt.After(tokCutoff) {
+			counts.ExpiredTokens++
+		}
+	}
+	for _, s := range m.sessions {
+		if (s.RevokedAt != nil && !s.RevokedAt.After(sessCutoff)) || (s.RevokedAt == nil && !s.ExpiresAt.After(sessCutoff)) {
+			counts.ExpiredSessions++
+		}
+	}
+	for _, inv := range m.invitations {
+		if inv.inv.Status == domain.InvitationStatusPending && !inv.inv.ExpiresAt.After(now) {
+			counts.StaleInvitations++
+		}
+	}
+	for _, p := range m.promotions {
+		if p.Status == domain.GmPromotionStatusPending {
+			continue
+		}
+		ref := p.ExpiresAt
+		if p.DecidedAt != nil {
+			ref = *p.DecidedAt
+		}
+		if !ref.After(noteCutoff) && (len(p.RequestNoteEnc) > 0 || p.DecisionReason != "") {
+			counts.ExpiredPromotionNotes++
+		}
+	}
+	for _, b := range m.bans {
+		if b.RetentionExpiresAt != nil && !b.RetentionExpiresAt.After(now) {
+			counts.ExpiredBanHolds++
+		}
+	}
+	return counts, nil
 }
 
 // GetExportArtifactByRequestID fetches the 1:1 export artifact associated with requestID.

@@ -3,6 +3,8 @@
 #
 # Usage:
 #   make dev-up                                    # Start PostgreSQL 19+, AES-256 encrypted NATS JetStream & USERS_GOVERNANCE
+#   make setup-local                               # Idempotently migrate, seal SYSTEM_ADMIN bootstrap, and start user-admin
+#   make setup-verify                              # Run non-destructive Phase 1 Stage 8 verification & gdpr-sweep --dry-run
 #   COMPOSE_PROFILES=observability make dev-up     # Also start local OpenTelemetry Collector & Prometheus
 #   make dev-down                                  # Stop containers while preserving persistent volumes
 #
@@ -159,6 +161,127 @@ services:
     networks:
       - princesspink-local
 
+  user-admin-secrets:
+    image: alpine:latest
+    profiles:
+      - services
+    read_only: true
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+    security_opt:
+      - no-new-privileges:true
+    entrypoint:
+      - "/bin/sh"
+      - "-ec"
+      - |
+        mkdir -p /run/pp-secrets/runtime /run/pp-secrets/jobs
+        chown 65532:65532 /run/pp-secrets/runtime /run/pp-secrets/jobs
+        chmod 0700 /run/pp-secrets/runtime /run/pp-secrets/jobs
+        for f in user-admin-app-password kek-user-admin user-admin-bidx-key jwt-signing-key; do
+          tr -d '\r' < "/run/secrets/$${f}" > "/run/pp-secrets/runtime/$${f}"
+          chown 65532:65532 "/run/pp-secrets/runtime/$${f}"
+          chmod 0400 "/run/pp-secrets/runtime/$${f}"
+        done
+        for f in user-admin-migrator-password bootstrap-admin-email bootstrap-admin-password; do
+          tr -d '\r' < "/run/secrets/$${f}" > "/run/pp-secrets/jobs/$${f}"
+          chown 65532:65532 "/run/pp-secrets/jobs/$${f}"
+          chmod 0400 "/run/pp-secrets/jobs/$${f}"
+        done
+    secrets:
+      - source: user_admin_app_password
+        target: user-admin-app-password
+      - source: user_admin_migrator_password
+        target: user-admin-migrator-password
+      - source: kek_user_admin
+        target: kek-user-admin
+      - source: user_admin_bidx_key
+        target: user-admin-bidx-key
+      - source: jwt_signing_key
+        target: jwt-signing-key
+      - source: bootstrap_admin_email
+        target: bootstrap-admin-email
+      - source: bootstrap_admin_password
+        target: bootstrap-admin-password
+    volumes:
+      - user_admin_runtime_secrets:/run/pp-secrets/runtime
+      - user_admin_job_secrets:/run/pp-secrets/jobs
+    restart: "no"
+    networks:
+      - princesspink-local
+
+  user-admin:
+    image: ${REGISTRY:-princesspink.azurecr.io}/user-admin:${USER_ADMIN_VERSION:-0.1.0}
+    profiles:
+      - services
+    build:
+      context: .
+      dockerfile: services/user-admin/Dockerfile
+      args:
+        SERVICE_NAME: user-admin
+        SERVICE_VERSION: ${USER_ADMIN_VERSION:-0.1.0}
+        GIT_COMMIT: ${GIT_COMMIT:-local}
+        BUILD_DATE: ${BUILD_DATE:-1970-01-01T00:00:00Z}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      nats:
+        condition: service_healthy
+      nats-init:
+        condition: service_completed_successfully
+      user-admin-secrets:
+        condition: service_completed_successfully
+    user: "65532:65532"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=16m
+    ports:
+      - "127.0.0.1:${USER_ADMIN_GRPC_PORT:-50051}:50051"
+      - "127.0.0.1:${USER_ADMIN_ADMIN_PORT:-9090}:9090"
+    environment:
+      SERVICE_NAME: user-admin
+      SERVICE_NAMESPACE: user-admin
+      ENVIRONMENT: local
+      SERVER_HOST: 0.0.0.0
+      SERVER_GRPC_PORT: "50051"
+      SERVER_ADMIN_PORT: "9090"
+      TELEMETRY_ADMIN_PORT: "9090"
+      DB_HOST: postgres
+      DB_PORT: "5432"
+      DB_NAME: princesspink
+      DB_USER: user_admin_app
+      DB_PASSWORD_FILE: /run/pp-secrets/runtime/user-admin-app-password
+      DB_SSLMODE: disable
+      USER_ADMIN_KEK_FILE: /run/pp-secrets/runtime/kek-user-admin
+      USER_ADMIN_BIDX_KEY_FILE: /run/pp-secrets/runtime/user-admin-bidx-key
+      JWT_SIGNING_KEY_FILE: /run/pp-secrets/runtime/jwt-signing-key
+      NATS_URL: nats://nats:4222
+      LOG_FORMAT: json
+      LOG_LEVEL: info
+      REQUIRE_ADMIN_MFA: "true"
+      REQUIRE_GM_MFA: "false"
+      REQUIRE_SCIENTIST_MFA: "false"
+      REQUIRE_EMAIL_VERIFICATION: "false"
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${USER_ADMIN_OTEL_ENDPOINT:-}
+    volumes:
+      - user_admin_runtime_secrets:/run/pp-secrets/runtime:ro
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/user-admin", "healthcheck"]
+      interval: 5s
+      timeout: 5s
+      retries: 15
+      start_period: 5s
+    restart: unless-stopped
+    networks:
+      - princesspink-local
+
 secrets:
   pg_superuser_password:
     file: ./.local/secrets/pg-superuser-password
@@ -168,11 +291,23 @@ secrets:
     file: ./.local/secrets/user-admin-app-password
   nats_js_key:
     file: ./.local/secrets/nats-js-key
+  kek_user_admin:
+    file: ./.local/secrets/kek-user-admin
+  user_admin_bidx_key:
+    file: ./.local/secrets/user-admin-bidx-key
+  jwt_signing_key:
+    file: ./.local/secrets/jwt-signing-key
+  bootstrap_admin_email:
+    file: ./.local/secrets/bootstrap-admin-email
+  bootstrap_admin_password:
+    file: ./.local/secrets/bootstrap-admin-password
 
 volumes:
   postgres_data:
   nats_data:
   prometheus_data:
+  user_admin_runtime_secrets:
+  user_admin_job_secrets:
 
 networks:
   princesspink-local:

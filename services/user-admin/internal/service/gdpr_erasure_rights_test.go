@@ -852,16 +852,26 @@ func TestGdprRestrictionObjectionRectificationAdminOversightAndSweeper(t *testin
 	}
 
 	h.Advance(65 * 24 * time.Hour)
+
+	// Dry-run inspection must report exact pending candidates without mutating state.
+	drySweep, err := h.GdprSweeper.DryRunOnce(ctx)
+	if err != nil {
+		t.Fatalf("GdprSweeper.DryRunOnce: %v", err)
+	}
+	if !drySweep.AdvisoryLockAcquired ||
+		drySweep.PurgedExportArtifacts == 0 ||
+		drySweep.PurgedExpiredTokens == 0 ||
+		drySweep.PurgedExpiredSessions == 0 ||
+		drySweep.OverdueRequests == 0 {
+		t.Fatalf("unexpected GdprSweeper.DryRunOnce report: %+v", drySweep)
+	}
+
 	sweep1, err := h.GdprSweeper.RunOnce(ctx)
 	if err != nil {
 		t.Fatalf("GdprSweeper.RunOnce(1): %v", err)
 	}
-	if !sweep1.AdvisoryLockAcquired ||
-		sweep1.PurgedExportArtifacts == 0 ||
-		sweep1.PurgedExpiredTokens == 0 ||
-		sweep1.PurgedExpiredSessions == 0 ||
-		sweep1.OverdueRequests == 0 {
-		t.Fatalf("unexpected GdprSweeper report: %+v", sweep1)
+	if sweep1 != drySweep {
+		t.Fatalf("RunOnce report %+v != DryRunOnce report %+v", sweep1, drySweep)
 	}
 
 	// Second immediate sweep is strictly idempotent (0 additional mutations).

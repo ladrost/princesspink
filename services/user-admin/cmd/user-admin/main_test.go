@@ -6,7 +6,9 @@ import (
 	"bytes"
 	"context"
 	"io"
+	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/signal"
 	"runtime"
@@ -90,6 +92,88 @@ func TestParseAdminRecoverMFAArgs(t *testing.T) {
 	} {
 		if _, badErr := parseAdminRecoverMFAArgs(tc.args); badErr == nil {
 			t.Fatalf("%s: expected parse error, got nil", tc.name)
+		}
+	}
+}
+
+func TestParseGdprSweepArgs(t *testing.T) {
+	t.Parallel()
+
+	def, err := parseGdprSweepArgs(nil)
+	if err != nil {
+		t.Fatalf("parseGdprSweepArgs(nil) error: %v", err)
+	}
+	if !def.Once || def.DryRun {
+		t.Fatalf("default gdprSweepFlags = %+v, want {Once:true DryRun:false}", def)
+	}
+
+	dry, err := parseGdprSweepArgs([]string{"--dry-run"})
+	if err != nil {
+		t.Fatalf("parseGdprSweepArgs(--dry-run) error: %v", err)
+	}
+	if !dry.Once || !dry.DryRun {
+		t.Fatalf("--dry-run gdprSweepFlags = %+v, want {Once:true DryRun:true}", dry)
+	}
+
+	daemon, err := parseGdprSweepArgs([]string{"--once=false"})
+	if err != nil {
+		t.Fatalf("parseGdprSweepArgs(--once=false) error: %v", err)
+	}
+	if daemon.Once || daemon.DryRun {
+		t.Fatalf("--once=false gdprSweepFlags = %+v, want {Once:false DryRun:false}", daemon)
+	}
+
+	for _, bad := range [][]string{
+		{"--dry-run", "--once=false"},
+		{"--unknown"},
+		{"extra"},
+	} {
+		if _, badErr := parseGdprSweepArgs(bad); badErr == nil {
+			t.Fatalf("expected parseGdprSweepArgs(%v) to fail", bad)
+		}
+	}
+}
+
+func TestRunHealthcheck(t *testing.T) {
+	t.Parallel()
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/readyz" {
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer srv.Close()
+
+	_, portStr, err := net.SplitHostPort(strings.TrimPrefix(srv.URL, "http://"))
+	if err != nil {
+		t.Fatalf("SplitHostPort: %v", err)
+	}
+	var out bytes.Buffer
+	if runErr := run(context.Background(), []string{"healthcheck", "--port=" + portStr}, &out); runErr != nil {
+		t.Fatalf("run(healthcheck 200) unexpected error: %v", runErr)
+	}
+
+	unready := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer unready.Close()
+	_, badPort, err := net.SplitHostPort(strings.TrimPrefix(unready.URL, "http://"))
+	if err != nil {
+		t.Fatalf("SplitHostPort(unready): %v", err)
+	}
+	if badErr := run(context.Background(), []string{"healthcheck", "--port=" + badPort}, &out); badErr == nil {
+		t.Fatal("expected run(healthcheck 503) to fail")
+	}
+
+	for _, args := range [][]string{
+		{"healthcheck", "--port=0"},
+		{"healthcheck", "--timeout=0s"},
+		{"healthcheck", "extra"},
+	} {
+		if badErr := run(context.Background(), args, &out); badErr == nil {
+			t.Fatalf("expected %v to fail", args)
 		}
 	}
 }

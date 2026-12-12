@@ -19,6 +19,8 @@
 //     SYSTEM_ADMIN MFA reset (--admin-uuid, --reason; docs/SETUP.md §5.3).
 //   - gdpr-sweep: executes one replica-safe GDPR Art. 5(1)(e) retention and
 //     due scheduled Art. 17 erasure sweep (advisory lock + FOR UPDATE SKIP LOCKED).
+//   - healthcheck: probes the local loopback /readyz HTTP endpoint for
+//     shell-less distroless container healthchecks.
 //   - version: prints embedded semantic build metadata.
 package main
 
@@ -30,8 +32,11 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -95,11 +100,67 @@ func run(ctx context.Context, args []string, stdout io.Writer) error {
 		return runAdminRecoverMFA(ctx, subArgs, stdout, buildInfo)
 	case "gdpr-sweep":
 		return runGdprSweep(ctx, subArgs, stdout, buildInfo)
+	case "healthcheck":
+		return runHealthcheck(ctx, subArgs)
 	case "serve":
 		return runServe(ctx, buildInfo)
 	default:
-		return fmt.Errorf("unknown subcommand %q (expected one of: serve, migrate, bootstrap, admin-recover-mfa, gdpr-sweep, version)", subcmd)
+		return fmt.Errorf("unknown subcommand %q (expected one of: serve, migrate, bootstrap, admin-recover-mfa, gdpr-sweep, healthcheck, version)", subcmd)
 	}
+}
+
+func runHealthcheck(ctx context.Context, args []string) error {
+	fs := flag.NewFlagSet("healthcheck", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	var (
+		port    int
+		timeout time.Duration
+	)
+	fs.IntVar(&port, "port", 9090, "Loopback admin port serving /readyz")
+	fs.DurationVar(&timeout, "timeout", 3*time.Second, "Healthcheck HTTP probe timeout")
+	if err := fs.Parse(args); err != nil {
+		return fmt.Errorf("parse healthcheck flags: %w", err)
+	}
+	if fs.NArg() > 0 {
+		return fmt.Errorf("healthcheck does not accept unexpected positional arguments: %v", fs.Args())
+	}
+	if port < 1 || port > 65535 {
+		return fmt.Errorf("invalid healthcheck port %d", port)
+	}
+	if timeout <= 0 {
+		return fmt.Errorf("healthcheck timeout %s must be positive", timeout)
+	}
+
+	probeCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	target := url.URL{
+		Scheme: "http",
+		Host:   net.JoinHostPort("127.0.0.1", strconv.Itoa(port)),
+		Path:   "/readyz",
+	}
+	req, err := http.NewRequestWithContext(probeCtx, http.MethodGet, target.String(), http.NoBody)
+	if err != nil {
+		return fmt.Errorf("build healthcheck request: %w", err)
+	}
+	client := &http.Client{Timeout: timeout}
+	defer client.CloseIdleConnections()
+
+	resp, err := client.Do(req)
+	if err != nil {
+		return fmt.Errorf("probe %s: %w", target.String(), err)
+	}
+	if _, drainErr := io.Copy(io.Discard, resp.Body); drainErr != nil {
+		_ = resp.Body.Close() //nolint:errcheck // best-effort close after body read failure
+		return fmt.Errorf("drain healthcheck response body: %w", drainErr)
+	}
+	if closeErr := resp.Body.Close(); closeErr != nil {
+		return fmt.Errorf("close healthcheck response body: %w", closeErr)
+	}
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("healthcheck %s returned status %d", target.String(), resp.StatusCode)
+	}
+	return nil
 }
 
 type cliStorage struct {
@@ -378,17 +439,43 @@ func runAdminRecoverMFA(ctx context.Context, args []string, stdout io.Writer, bu
 	return err
 }
 
-func runGdprSweep(ctx context.Context, args []string, stdout io.Writer, buildInfo sharedcfg.BuildInfo) error {
+type gdprSweepFlags struct {
+	Once   bool
+	DryRun bool
+}
+
+func parseGdprSweepArgs(args []string) (gdprSweepFlags, error) {
 	fs := flag.NewFlagSet("gdpr-sweep", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
-	var once bool
+	var (
+		once   bool
+		dryRun bool
+	)
 	fs.BoolVar(&once, "once", true, "Execute a single advisory-locked GDPR retention sweep cycle and exit")
+	fs.BoolVar(&dryRun, "dry-run", false, "Inspect pending GDPR retention/erasure candidates without mutating any records")
 	if err := fs.Parse(args); err != nil {
-		return fmt.Errorf("parse gdpr-sweep flags: %w", err)
+		return gdprSweepFlags{}, fmt.Errorf("parse gdpr-sweep flags: %w", err)
 	}
 	if fs.NArg() > 0 {
-		return fmt.Errorf("gdpr-sweep does not accept unexpected positional arguments: %v", fs.Args())
+		return gdprSweepFlags{}, fmt.Errorf("gdpr-sweep does not accept unexpected positional arguments: %v", fs.Args())
 	}
+	if dryRun && !once {
+		return gdprSweepFlags{}, errors.New("gdpr-sweep --dry-run requires --once=true")
+	}
+	return gdprSweepFlags{Once: once, DryRun: dryRun}, nil
+}
+
+func runGdprSweep(ctx context.Context, args []string, stdout io.Writer, buildInfo sharedcfg.BuildInfo) error {
+	return runGdprSweepWithClock(ctx, args, stdout, buildInfo, nil)
+}
+
+func runGdprSweepWithClock(ctx context.Context, args []string, stdout io.Writer, buildInfo sharedcfg.BuildInfo, nowFn func() time.Time) error {
+	parsed, err := parseGdprSweepArgs(args)
+	if err != nil {
+		return err
+	}
+	once := parsed.Once
+	dryRun := parsed.DryRun
 
 	cfg, err := svccfg.LoadGDPRSweep(ctx)
 	if err != nil {
@@ -482,6 +569,7 @@ func runGdprSweep(ctx context.Context, args []string, stdout io.Writer, buildInf
 		TOTP:              totpEngine,
 		ErasureKeyManager: erasureKeyMgr,
 		Logger:            store.logger,
+		Now:               nowFn,
 	})
 	if err != nil {
 		return fmt.Errorf("initialize gdpr service: %w", err)
@@ -498,6 +586,7 @@ func runGdprSweep(ctx context.Context, args []string, stdout io.Writer, buildInf
 		Groups:      groupRepo,
 		Governance:  governanceRepo,
 		Logger:      store.logger,
+		Now:         nowFn,
 	})
 	if err != nil {
 		return fmt.Errorf("initialize gdpr sweeper: %w", err)
@@ -511,14 +600,23 @@ func runGdprSweep(ctx context.Context, args []string, stdout io.Writer, buildInf
 		return sweeper.Shutdown(shutCtx)
 	}
 
-	report, err := sweeper.RunOnce(ctx)
-	if err != nil {
-		return fmt.Errorf("execute gdpr-sweep cycle: %w", err)
+	var (
+		report   service.GdprSweepReport
+		sweepErr error
+	)
+	if dryRun {
+		report, sweepErr = sweeper.DryRunOnce(ctx)
+	} else {
+		report, sweepErr = sweeper.RunOnce(ctx)
+	}
+	if sweepErr != nil {
+		return fmt.Errorf("execute gdpr-sweep cycle: %w", sweepErr)
 	}
 
 	_, err = fmt.Fprintf(
 		stdout,
-		"user-admin gdpr-sweep completed lock_acquired=%t executed_erasures=%d purged_exports=%d purged_tokens=%d purged_sessions=%d expired_invitations=%d scrubbed_notes=%d cleared_ban_holds=%d overdue_requests=%d\n",
+		"user-admin gdpr-sweep completed dry_run=%t lock_acquired=%t executed_erasures=%d purged_exports=%d purged_tokens=%d purged_sessions=%d expired_invitations=%d scrubbed_notes=%d cleared_ban_holds=%d overdue_requests=%d\n",
+		dryRun,
 		report.AdvisoryLockAcquired,
 		report.ExecutedErasures,
 		report.PurgedExportArtifacts,
@@ -566,7 +664,18 @@ func runMigrate(ctx context.Context, buildInfo sharedcfg.BuildInfo) error {
 	return nil
 }
 
+type serveHooks struct {
+	Clock               func() time.Time
+	Notifications       service.NotificationDispatcher
+	EmailChangeNotifier service.EmailChangeNotifier
+	OnReady             func(adminAddr, grpcAddr string)
+}
+
 func runServe(ctx context.Context, buildInfo sharedcfg.BuildInfo) error {
+	return runServeWithHooks(ctx, buildInfo, serveHooks{})
+}
+
+func runServeWithHooks(ctx context.Context, buildInfo sharedcfg.BuildInfo, hooks serveHooks) error {
 	cfg, err := svccfg.Load(ctx)
 	if err != nil {
 		return fmt.Errorf("load service configuration: %w", err)
@@ -703,7 +812,11 @@ func runServe(ctx context.Context, buildInfo sharedcfg.BuildInfo) error {
 		return fmt.Errorf("initialize password hasher: %w", err)
 	}
 
-	jwtMgr, err := uacrypto.NewJWTManagerFromConfig(cfg.JWT)
+	var jwtOpts []uacrypto.JWTOption
+	if hooks.Clock != nil {
+		jwtOpts = append(jwtOpts, uacrypto.WithJWTClock(hooks.Clock))
+	}
+	jwtMgr, err := uacrypto.NewJWTManagerFromConfig(cfg.JWT, jwtOpts...)
 	if err != nil {
 		return fmt.Errorf("initialize jwt manager: %w", err)
 	}
@@ -763,34 +876,38 @@ func runServe(ctx context.Context, buildInfo sharedcfg.BuildInfo) error {
 		RecoveryCodes:     recoveryEngine,
 		Challenges:        challengeStore,
 		Presence:          presenceRecorder,
+		Notifications:     hooks.Notifications,
 		Logger:            logger,
+		Now:               hooks.Clock,
 	})
 	if err != nil {
 		return fmt.Errorf("initialize auth service: %w", err)
 	}
 
 	userSvc, err := service.NewUserService(service.UserServiceDeps{
-		Config:            cfg,
-		ServiceVersion:    buildInfo.Version,
-		ReadDB:            pool,
-		Transactor:        foundation.Transactor(),
-		Users:             userRepo,
-		ErasureKeys:       erasureKeyRepo,
-		Sessions:          sessionRepo,
-		MFA:               mfaRepo,
-		Audit:             auditRecorder,
-		Outbox:            outboxStore,
-		Passwords:         passwordHasher,
-		ErasureKeyManager: erasureKeyMgr,
-		JWT:               jwtMgr,
-		TOTP:              totpEngine,
-		WebAuthn:          webAuthnEngine,
-		RecoveryCodes:     recoveryEngine,
-		Challenges:        challengeStore,
-		EmailChangeTokens: tokenRepo,
-		BlindIndex:        blindIndexer,
-		Presence:          presenceRecorder,
-		Logger:            logger,
+		Config:              cfg,
+		ServiceVersion:      buildInfo.Version,
+		ReadDB:              pool,
+		Transactor:          foundation.Transactor(),
+		Users:               userRepo,
+		ErasureKeys:         erasureKeyRepo,
+		Sessions:            sessionRepo,
+		MFA:                 mfaRepo,
+		Audit:               auditRecorder,
+		Outbox:              outboxStore,
+		Passwords:           passwordHasher,
+		ErasureKeyManager:   erasureKeyMgr,
+		JWT:                 jwtMgr,
+		TOTP:                totpEngine,
+		WebAuthn:            webAuthnEngine,
+		RecoveryCodes:       recoveryEngine,
+		Challenges:          challengeStore,
+		EmailChangeTokens:   tokenRepo,
+		BlindIndex:          blindIndexer,
+		Presence:            presenceRecorder,
+		EmailChangeNotifier: hooks.EmailChangeNotifier,
+		Logger:              logger,
+		Now:                 hooks.Clock,
 	})
 	if err != nil {
 		return fmt.Errorf("initialize user service: %w", err)
@@ -809,6 +926,7 @@ func runServe(ctx context.Context, buildInfo sharedcfg.BuildInfo) error {
 		Outbox:            outboxStore,
 		CharacterVerifier: charVerifier,
 		Logger:            logger,
+		Now:               hooks.Clock,
 	})
 	if err != nil {
 		return fmt.Errorf("initialize group service: %w", err)
@@ -844,6 +962,7 @@ func runServe(ctx context.Context, buildInfo sharedcfg.BuildInfo) error {
 		CharacterVerifier: charVerifier,
 		Presence:          presenceRecorder,
 		Logger:            logger,
+		Now:               hooks.Clock,
 	})
 	if err != nil {
 		return fmt.Errorf("initialize role governance service: %w", err)
@@ -862,6 +981,7 @@ func runServe(ctx context.Context, buildInfo sharedcfg.BuildInfo) error {
 		Audit:          auditRecorder,
 		Outbox:         outboxStore,
 		Logger:         logger,
+		Now:            hooks.Clock,
 	})
 	if err != nil {
 		return fmt.Errorf("initialize eco policy service: %w", err)
@@ -893,6 +1013,7 @@ func runServe(ctx context.Context, buildInfo sharedcfg.BuildInfo) error {
 		TOTP:              totpEngine,
 		ErasureKeyManager: erasureKeyMgr,
 		Logger:            logger,
+		Now:               hooks.Clock,
 	})
 	if err != nil {
 		return fmt.Errorf("initialize gdpr service: %w", err)
@@ -909,6 +1030,7 @@ func runServe(ctx context.Context, buildInfo sharedcfg.BuildInfo) error {
 		Governance:  governanceRepo,
 		SLAMetrics:  gdprSLAMetrics,
 		Logger:      logger,
+		Now:         hooks.Clock,
 	})
 	if err != nil {
 		return fmt.Errorf("initialize gdpr sweeper: %w", err)
@@ -922,6 +1044,7 @@ func runServe(ctx context.Context, buildInfo sharedcfg.BuildInfo) error {
 		Sessions:       sessionRepo,
 		Groups:         groupRepo,
 		Logger:         logger,
+		Now:            hooks.Clock,
 	})
 	if err != nil {
 		return fmt.Errorf("initialize authorization service: %w", err)
@@ -990,6 +1113,7 @@ func runServe(ctx context.Context, buildInfo sharedcfg.BuildInfo) error {
 		ShutdownTimeout:  cfg.Server.ShutdownTimeout,
 		OutboxStreamName: cfg.Outbox.StreamName,
 		Logger:           logger,
+		OnReady:          hooks.OnReady,
 	})
 }
 

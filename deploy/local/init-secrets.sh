@@ -53,6 +53,30 @@ ensure_secret_file() {
     CREATED_COUNT=$((CREATED_COUNT + 1))
 }
 
+ensure_literal_secret_file() {
+    local filename="$1"
+    local value="$2"
+    local target="${SECRETS_DIR}/${filename}"
+
+    if [ -s "${target}" ]; then
+        chmod 0600 "${target}"
+        return 0
+    fi
+
+    local tmp_file
+    tmp_file="$(mktemp "${SECRETS_DIR}/.${filename}.XXXXXX")"
+    chmod 0600 "${tmp_file}"
+    printf '%s' "${value}" > "${tmp_file}"
+    if [ ! -s "${tmp_file}" ]; then
+        rm -f "${tmp_file}"
+        echo "Error: failed to write non-empty local secret '${filename}'." >&2
+        exit 1
+    fi
+    mv -f "${tmp_file}" "${target}"
+    chmod 0600 "${target}"
+    CREATED_COUNT=$((CREATED_COUNT + 1))
+}
+
 CREATED_COUNT=0
 
 # Local PostgreSQL 19+ superuser and least-privilege user_admin role passwords
@@ -64,6 +88,25 @@ ensure_secret_file "user-admin-app-password" 32
 # Local NATS JetStream native AES-256 disk encryption key (256-bit CSPRNG hex;
 # ADR-0024).
 ensure_secret_file "nats-js-key" 32
+
+# Local user-admin HMAC-SHA-384 blind-index key (512-bit hex) and ephemeral
+# first-run bootstrap SYSTEM_ADMIN credentials (ADR-0017, ADR-0024).
+ensure_secret_file "user-admin-bidx-key" 64
+ensure_literal_secret_file "bootstrap-admin-email" "admin@princesspink.local"
+ensure_secret_file "bootstrap-admin-password" 24
+
+# Local FIPS 204 ML-DSA-65 JWT signing key PEM (ADR-0010, ADR-0024).
+JWT_KEY_PATH="${SECRETS_DIR}/jwt-signing-key"
+if [ -s "${JWT_KEY_PATH}" ]; then
+    chmod 0600 "${JWT_KEY_PATH}"
+elif command -v go >/dev/null 2>&1; then
+    (cd "${REPO_ROOT}/services/user-admin" && GOWORK=off go run ./cmd/localsetup init-jwt-key --out "${JWT_KEY_PATH}" >/dev/null)
+    chmod 0600 "${JWT_KEY_PATH}"
+    CREATED_COUNT=$((CREATED_COUNT + 1))
+else
+    echo "Error: go toolchain is required to initialize '${JWT_KEY_PATH}' (ML-DSA-65 PEM)." >&2
+    exit 1
+fi
 
 # Isolated per-bounded-context synthetic Root KEK files for ADR-0024 parity
 # (512-bit CSPRNG hex, strictly 1 per PostgreSQL schema + 1 for SQLite gametes).

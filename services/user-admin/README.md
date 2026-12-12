@@ -16,7 +16,8 @@
 
 | Package | Responsibility |
 | :--- | :--- |
-| **`cmd/user-admin`** | CLI entrypoint dispatching `serve`, `migrate`, `bootstrap` (sealed `SERIALIZABLE` first-run `SYSTEM_ADMIN` setup), `admin-recover-mfa` (two-person break-glass MFA reset), `gdpr-sweep` (advisory-locked Art. 5(1)(e) retention and due scheduled erasure CronJob), and `version` with `-ldflags` build metadata and ordered Eco Modus `SIGTERM` graceful drain. |
+| **`cmd/user-admin`** | CLI entrypoint dispatching `serve`, `migrate`, `bootstrap` (sealed `SERIALIZABLE` first-run `SYSTEM_ADMIN` setup), `admin-recover-mfa` (two-person break-glass MFA reset), `gdpr-sweep` (advisory-locked Art. 5(1)(e) retention and due scheduled erasure CronJob with `--dry-run`), `healthcheck` (loopback `/readyz` probe for `distroless/static` containers), and `version` with `-ldflags` build metadata and ordered Eco Modus `SIGTERM` graceful drain. |
+| **`cmd/localsetup`** | Local-only helper CLI (`init-jwt-key`, `verify`) supporting `make setup-local` and `make setup-verify` without bundling dev-only keygen or test probes into the production `distroless/static` container image. |
 | **`internal/config`** | Typed operational config embedding `libs/config` (`PostgresConfig`, `EncryptionConfig` prefixed with `USER_ADMIN_`, `NATSConfig`, `TelemetryConfig`, `LogConfig`, `ServerConfig`, `EcoModeConfig`) plus OWASP Argon2id, `ML-DSA-65` JWT, role/MFA policy, outbox, EU GDPR retention/sweep settings, and minimal CLI job subsets (`LoadMigrate`, `LoadBootstrap` with `BOOTSTRAP_ADMIN_*_FILE`, `LoadAdminRecoverMFA`, `LoadGDPRSweep`). |
 | **`internal/crypto`** | Quantum-safe domain cryptography engine built on `libs/crypto` with strict zero-PII redaction: OWASP Argon2id + `ppenc1` AEAD password hasher with concurrency semaphore & dummy-hash equalization, per-user HPKE `ML-KEM-1024+P-384` PII DEK crypto-shredding manager (`user_erasure_keys`, `ErrUserKeyShredded`), `ML-DSA-65` (+ transitional `EdDSA`) JWT signer/verifier with overlapping `kid` rotation & `GetJwks`, 256-bit `crypto/rand` `SHA-384` opaque tokens & `HMAC-SHA-384` blind indexes (incl. Art. 17 48-byte CSPRNG replacement), and RFC 6238 TOTP / pure-Go WebAuthn / single-use recovery-code MFA engines. |
 | **`internal/domain`** | Pure, zero-I/O domain entities, enumerations (`Role`, `AccountStatus`, `SessionScope`, `GroupStatus`, `GmPromotionStatus`, `EcoModeProfile`, `EcoTier`, `ConsentPurpose`, `GdprRequestType`, `GdprRequestStatus`, `AuthorizationAction`, `SimulationScope`), `SimDate` (`dd/MM/YYYY`), bounded `SimulationConfig`, `EcoModePolicy` & `[15m, 24h]` wake-pin validators, email/password/cloud-bootstrap-password/zero-violence-zero-nudity display & Group-name validators, GDPR policy validators, invariants, and sentinel errors. |
@@ -65,8 +66,12 @@ user-admin admin-recover-mfa --admin-uuid=<system-admin-uuidv7> --reason="INC-20
 # Start the internal gRPC server, /healthz /readyz /metrics admin server, outbox relay, and background gdpr-sweep worker
 user-admin serve
 
-# Execute one replica-safe Art. 5(1)(e) retention and due scheduled erasure sweep (CronJob mode)
+# Execute one replica-safe Art. 5(1)(e) retention and due scheduled erasure sweep (CronJob mode, or --dry-run)
 user-admin gdpr-sweep --once
+user-admin gdpr-sweep --once --dry-run
+
+# Probe local loopback /readyz endpoint inside distroless containers
+user-admin healthcheck
 
 # Print embedded semantic version, Git commit, and UTC build timestamp
 user-admin version

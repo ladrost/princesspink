@@ -198,13 +198,21 @@ type GdprSLAMetricsRecorder interface {
 	SetOverdueRequests(ctx context.Context, overdue int64)
 }
 
+// GdprSweepDryRunCounter counts pending GDPR retention and erasure work in
+// read-only dry-run mode without modifying any database rows (ADR-0025).
+type GdprSweepDryRunCounter interface {
+	// CountPendingSweepCandidates inspects pending sweep counts as of cutoffs.
+	CountPendingSweepCandidates(ctx context.Context, db repository.DBTX, cutoffs repository.GdprSweepCutoffs) (repository.GdprSweepCandidateCounts, error)
+}
+
 // Compile-time assertions that PostgreSQL repositories satisfy [GdprService] ports.
 var (
-	_ GdprUserStore       = (*repository.UserRepository)(nil)
-	_ GdprSessionStore    = (*repository.SessionRepository)(nil)
-	_ GdprMFAStore        = (*repository.MFARepository)(nil)
-	_ GdprTokenStore      = (*repository.AuthTokenRepository)(nil)
-	_ GdprGroupStore      = (*repository.GroupRepository)(nil)
-	_ GdprGovernanceStore = (*repository.GovernanceRepository)(nil)
-	_ GdprStore           = (*repository.GdprRepository)(nil)
+	_ GdprUserStore          = (*repository.UserRepository)(nil)
+	_ GdprSessionStore       = (*repository.SessionRepository)(nil)
+	_ GdprMFAStore           = (*repository.MFARepository)(nil)
+	_ GdprTokenStore         = (*repository.AuthTokenRepository)(nil)
+	_ GdprGroupStore         = (*repository.GroupRepository)(nil)
+	_ GdprGovernanceStore    = (*repository.GovernanceRepository)(nil)
+	_ GdprStore              = (*repository.GdprRepository)(nil)
+	_ GdprSweepDryRunCounter = (*repository.GdprRepository)(nil)
 )
