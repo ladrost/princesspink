@@ -1,7 +1,7 @@
 # `libs/telemetry` — Shared OpenTelemetry, Prometheus & Eco Modus Probe Runtime
 
 - **Module Path:** `github.com/ladrost/princesspink/libs/telemetry`
-- **Module Version:** [`VERSION`](VERSION) (`0.1.1`, Go module tag format `libs/telemetry/v<VERSION>`)
+- **Module Version:** [`VERSION`](VERSION) (`0.1.2`, Go module tag format `libs/telemetry/v<VERSION>`)
 - **Go Baseline:** Go 1.27.5+ (standalone Go module verified with `GOWORK=off` in CI; optional local gitignored `go.work`; Linux-only per [`ADR-0023`](../../docs/architecture/ADR-0023-linux-binaries-only-for-dev-test-and-prod.md))
 - **License:** [BSD-3-Clause](../../LICENSE)
 - **Governing Specifications:** [`docs/Concept.md`](../../docs/Concept.md) (§6.1, §6.3, §6.5, §7.1), [`ADR-0003`](../../docs/architecture/ADR-0003-shared-logging-library.md), [`ADR-0004`](../../docs/architecture/ADR-0004-shared-opentelemetry-observability.md), [`ADR-0005`](../../docs/architecture/ADR-0005-shared-grpc-protobuf-contracts.md), [`ADR-0006`](../../docs/architecture/ADR-0006-shared-configuration-library.md), [`ADR-0012`](../../docs/architecture/ADR-0012-private-subnet-isolation-and-encrypted-cloud-communication.md), [`ADR-0014`](../../docs/architecture/ADR-0014-compulsory-go-and-open-source-source-code-documentation.md), [`ADR-0018`](../../docs/architecture/ADR-0018-eco-modus-on-demand-microservice-activation.md), [`ADR-0022`](../../docs/architecture/ADR-0022-websocket-website-ui-counterparts-and-internal-data-transfer.md), [`ADR-0024`](../../docs/architecture/ADR-0024-quantum-safe-cryptography-encryption-at-rest-and-column-field-encryption.md)
