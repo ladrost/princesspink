@@ -8,6 +8,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 <!-- Move entries into a dated release section when bumping libs/uuid/VERSION. -->
 
+## [0.1.2] - 2026-12-12
+
+### Fixed
+
+- Added standardized README.md and CHANGELOG.md
+
 ## [0.1.1] - 2026-12-11
 
 ### Fixed

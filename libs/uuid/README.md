@@ -1,7 +1,7 @@
 # `libs/uuid` — Shared RFC 9562 UUIDv7 Utilities
 
 - **Module Path:** `github.com/ladrost/princesspink/libs/uuid`
-- **Module Version:** [`VERSION`](VERSION) (`0.1.1`, Go module tag format `libs/uuid/v<VERSION>`)
+- **Module Version:** [`VERSION`](VERSION) (`0.1.2`, Go module tag format `libs/uuid/v<VERSION>`)
 - **Changelog:** [`CHANGELOG.md`](CHANGELOG.md)
 - **Go Baseline:** Go 1.27.5+ (standalone Go module verified with `GOWORK=off` in CI; optional local gitignored `go.work`; Linux-only per [`ADR-0023`](../../docs/architecture/ADR-0023-linux-binaries-only-for-dev-test-and-prod.md))
 - **License:** [BSD-3-Clause](LICENSE)
