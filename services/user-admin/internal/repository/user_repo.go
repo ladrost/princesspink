@@ -714,6 +714,156 @@ func (r *UserRepository) ResetAdminMFAForBreakGlass(
 	return scanUserAuthTransition(db.QueryRow(ctx, updateSQL, userID.String(), now.UTC()))
 }
 
+// LockActiveUsersByRole locks and returns UUIDv7 identifiers of all ACTIVE
+// accounts holding role ordered deterministically by ID (used to enforce the
+// GDPR Art. 17(3)(b) sole-SYSTEM_ADMIN non-erasure invariant under concurrency).
+func (r *UserRepository) LockActiveUsersByRole(
+	ctx context.Context,
+	db DBTX,
+	role domain.Role,
+) ([]uuid.UserID, error) {
+	if db == nil {
+		db = r.pool
+	}
+	if !role.IsValid() {
+		return nil, fmt.Errorf("%w: invalid role %q", domain.ErrInvalidArgument, role)
+	}
+	const lockSQL = `
+		SELECT id
+		FROM user_admin.users
+		WHERE role = $1
+		  AND status = 'ACTIVE'
+		ORDER BY id ASC
+		FOR UPDATE
+	`
+	rows, err := db.Query(ctx, lockSQL, string(role))
+	if err != nil {
+		return nil, fmt.Errorf("lock active users by role: %w", MapPGError(err))
+	}
+	defer rows.Close()
+
+	ids := make([]uuid.UserID, 0)
+	for rows.Next() {
+		var rawID string
+		if scanErr := rows.Scan(&rawID); scanErr != nil {
+			return nil, fmt.Errorf("scan locked active user id: %w", scanErr)
+		}
+		parsedID, parseErr := uuid.ParseUserID(rawID)
+		if parseErr != nil {
+			return nil, fmt.Errorf("parse locked active user id: %w", parseErr)
+		}
+		ids = append(ids, parsedID)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate locked active users: %w", err)
+	}
+	return ids, nil
+}
+
+// SetAccountGDPRStatus atomically transitions userID.status from one of
+// allowedFrom to targetStatus (never mutating DELETED accounts) and returns
+// PostgreSQL 19 RETURNING OLD, NEW snapshots (ADR-0025).
+func (r *UserRepository) SetAccountGDPRStatus(
+	ctx context.Context,
+	db DBTX,
+	userID uuid.UserID,
+	allowedFrom []domain.AccountStatus,
+	targetStatus domain.AccountStatus,
+	now time.Time,
+) (UserAuthTransition, error) {
+	if db == nil {
+		db = r.pool
+	}
+	if userID.IsNil() || len(allowedFrom) == 0 || !targetStatus.IsValid() || targetStatus == domain.AccountStatusDeleted {
+		return UserAuthTransition{}, fmt.Errorf("%w: invalid account GDPR status transition arguments", domain.ErrInvalidArgument)
+	}
+	allowedStrings := make([]string, len(allowedFrom))
+	for i, st := range allowedFrom {
+		if !st.IsValid() {
+			return UserAuthTransition{}, fmt.Errorf("%w: invalid source account status %q", domain.ErrInvalidArgument, st)
+		}
+		allowedStrings[i] = st.String()
+	}
+
+	const updateSQL = `
+		UPDATE user_admin.users
+		SET status = $3,
+		    failed_login_attempts = CASE WHEN $3 = 'ACTIVE' THEN 0 ELSE failed_login_attempts END,
+		    locked_until = CASE WHEN $3 = 'ACTIVE' THEN NULL ELSE locked_until END,
+		    updated_at = $4
+		WHERE id = $1
+		  AND status = ANY($2::text[])
+		  AND status <> 'DELETED'
+		RETURNING
+			OLD.role, OLD.status, OLD.must_change_password, OLD.mfa_enabled,
+			OLD.email_verified_at, OLD.failed_login_attempts, OLD.locked_until,
+			NEW.role, NEW.status, NEW.must_change_password, NEW.mfa_enabled,
+			NEW.email_verified_at, NEW.failed_login_attempts, NEW.locked_until
+	`
+	return scanUserAuthTransition(db.QueryRow(ctx, updateSQL, userID.String(), allowedStrings, targetStatus.String(), now.UTC()))
+}
+
+// SealDeletedUserTombstone atomically overwrites userID with irreversible GDPR
+// Art. 17 tombstone fields (status = 'DELETED', non-nil erased_at, random
+// 48-byte email_bidx freeing the original email address, tombstone email/display
+// bytes, unmatchable password_hash_enc, and cleared MFA/lockout flags) using
+// PostgreSQL 19 RETURNING OLD, NEW (ADR-0025).
+func (r *UserRepository) SealDeletedUserTombstone(
+	ctx context.Context,
+	db DBTX,
+	userID uuid.UserID,
+	tombstoneEmailEnc []byte,
+	randomEmailBidx []byte,
+	tombstoneDisplayNameEnc []byte,
+	tombstonePasswordHashEnc []byte,
+	erasedAt time.Time,
+) (UserAuthTransition, error) {
+	if db == nil {
+		db = r.pool
+	}
+	if userID.IsNil() || len(tombstoneEmailEnc) == 0 || len(randomEmailBidx) != 48 ||
+		len(tombstoneDisplayNameEnc) == 0 || len(tombstonePasswordHashEnc) == 0 {
+		return UserAuthTransition{}, fmt.Errorf("%w: invalid deleted tombstone arguments", domain.ErrInvalidArgument)
+	}
+	ts := erasedAt.UTC()
+	if ts.IsZero() {
+		ts = time.Now().UTC()
+	}
+
+	const updateSQL = `
+		UPDATE user_admin.users
+		SET email_enc = $2,
+		    email_bidx = $3,
+		    display_name_enc = $4,
+		    password_hash_enc = $5,
+		    must_change_password = FALSE,
+		    mfa_enabled = FALSE,
+		    email_verified_at = NULL,
+		    failed_login_attempts = 0,
+		    locked_until = NULL,
+		    status = 'DELETED',
+		    erased_at = $6,
+		    updated_at = $6
+		WHERE id = $1
+		  AND status <> 'DELETED'
+		RETURNING
+			OLD.role, OLD.status, OLD.must_change_password, OLD.mfa_enabled,
+			OLD.email_verified_at, OLD.failed_login_attempts, OLD.locked_until,
+			NEW.role, NEW.status, NEW.must_change_password, NEW.mfa_enabled,
+			NEW.email_verified_at, NEW.failed_login_attempts, NEW.locked_until
+	`
+	return scanUserAuthTransition(db.QueryRow(
+		ctx,
+		updateSQL,
+		userID.String(),
+		tombstoneEmailEnc,
+		randomEmailBidx,
+		tombstoneDisplayNameEnc,
+		tombstonePasswordHashEnc,
+		ts,
+	))
+}
+
 func scanStoredUser(row pgx.Row) (StoredUser, error) {
 	var (
 		rawID     string

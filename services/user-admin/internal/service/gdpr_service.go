@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -18,6 +19,7 @@ import (
 	"golang.org/x/sync/errgroup"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	sharedcfg "github.com/ladrost/princesspink/libs/config"
 	commonv1 "github.com/ladrost/princesspink/libs/proto/gen/go/princesspink/common/v1"
 	useradminv1 "github.com/ladrost/princesspink/libs/proto/gen/go/princesspink/useradmin/v1"
 	"github.com/ladrost/princesspink/libs/uuid"
@@ -31,9 +33,25 @@ const (
 	gdprExportFormatJSONV1           = "JSON_V1"
 	gdprExportSchemaVersionV1        = "princesspink.gdpr.export.v1"
 	gdprRequestDueDuration           = 30 * 24 * time.Hour
+	gdprMaxExtendedDuration          = 90 * 24 * time.Hour
 	defaultExportCollectorTimeout    = 10 * time.Second
 	defaultExportCollectorMaxWorkers = 4
 )
+
+// CanonicalGdprRecipientServices lists every downstream bounded context tracked
+// in user_admin.gdpr_recipient_acknowledgments for GDPR Art. 19 notification
+// fulfillment (ADR-0025).
+var CanonicalGdprRecipientServices = []string{
+	"character-registry",
+	"chat-service",
+	"gamification-service",
+	"stats-aggregator",
+	"website-service",
+}
+
+func isCanonicalGdprRecipientService(name string) bool {
+	return slices.Contains(CanonicalGdprRecipientServices, name)
+}
 
 // ListConsentsInput carries parameters for [GdprService.ListConsents].
 type ListConsentsInput struct {
@@ -219,16 +237,31 @@ type GdprServiceDeps struct {
 	// Gdpr manages gdpr_requests, gdpr_export_artifacts, and sanitized snapshots.
 	Gdpr GdprStore
 
+	// Tokens hard-deletes verification, password-reset, and email-change tokens on erasure.
+	Tokens GdprTokenStore
+
+	// Groups pauses GM-managed Groups (PAUSED_NO_GM) and cancels open invitations.
+	Groups GdprGroupStore
+
+	// Governance cancels open promotion requests and manages bounded Art. 17(3)(e) ban holds.
+	Governance GdprGovernanceStore
+
 	// Audit records zero-PII encrypted accountability logs.
 	Audit AuditWriter
 
 	// Outbox enqueues encrypted USERS_GOVERNANCE events.
 	Outbox OutboxEnqueuer
 
-	// Passwords verifies current passwords during export re-authentication.
+	// Presence optionally updates bounded Eco Modus active-session gauges.
+	Presence PresenceRecorder
+
+	// SLAMetrics optionally records low-cardinality GDPR DSR SLA Prometheus metrics.
+	SLAMetrics GdprSLAMetricsRecorder
+
+	// Passwords verifies current passwords and seals irreversible password tombstones.
 	Passwords *uacrypto.PasswordHasher
 
-	// TOTP verifies RFC 6238 codes during export re-authentication.
+	// TOTP verifies RFC 6238 codes during export and erasure re-authentication.
 	TOTP *uacrypto.TOTPEngine
 
 	// ErasureKeyManager seals and opens per-user PII fields and export bundles.
@@ -244,9 +277,11 @@ type GdprServiceDeps struct {
 	Now func() time.Time
 }
 
-// GdprService implements European GDPR (Regulation (EU) 2016/679) Art. 7
-// consent governance and Art. 15/20 machine-readable personal data portability
-// inside services/user-admin (ADR-0024, ADR-0025).
+// GdprService implements European GDPR (Regulation (EU) 2016/679) Chapter III
+// Data-Subject Rights (Art. 7 consents, Art. 15/20 exports, Art. 16 contested
+// reviews, Art. 17 cryptographic erasure, Art. 18 restriction, Art. 19
+// recipient acks, Art. 21 objections) and SYSTEM_ADMIN oversight inside
+// services/user-admin (ADR-0024, ADR-0025).
 type GdprService struct {
 	cfg              svccfg.Config
 	version          string
@@ -257,9 +292,14 @@ type GdprService struct {
 	consents         ConsentStore
 	sessions         GdprSessionStore
 	mfa              GdprMFAStore
+	tokens           GdprTokenStore
+	groups           GdprGroupStore
+	governance       GdprGovernanceStore
 	gdpr             GdprStore
 	audit            AuditWriter
 	outbox           OutboxEnqueuer
+	presence         PresenceRecorder
+	slaMetrics       GdprSLAMetricsRecorder
 	passwords        *uacrypto.PasswordHasher
 	totp             *uacrypto.TOTPEngine
 	erasureKeyMgr    *uacrypto.UserErasureKeyManager
@@ -311,9 +351,14 @@ func NewGdprService(deps GdprServiceDeps) (*GdprService, error) {
 		consents:         deps.Consents,
 		sessions:         deps.Sessions,
 		mfa:              deps.MFA,
+		tokens:           deps.Tokens,
+		groups:           deps.Groups,
+		governance:       deps.Governance,
 		gdpr:             deps.Gdpr,
 		audit:            deps.Audit,
 		outbox:           deps.Outbox,
+		presence:         deps.Presence,
+		slaMetrics:       deps.SLAMetrics,
 		passwords:        deps.Passwords,
 		totp:             deps.TOTP,
 		erasureKeyMgr:    deps.ErasureKeyManager,
@@ -332,6 +377,54 @@ func (s *GdprService) exportTTL() time.Duration {
 		return s.cfg.GDPR.ExportTTL
 	}
 	return 72 * time.Hour
+}
+
+func (s *GdprService) presenceTTL() time.Duration {
+	if s.cfg.AuthPolicy.SessionPresenceGrace > 0 {
+		return s.cfg.AuthPolicy.SessionPresenceGrace
+	}
+	return 2 * time.Minute
+}
+
+func (s *GdprService) banHoldRetentionDuration() time.Duration {
+	days := s.cfg.GDPR.BanHoldRetentionDays
+	if days <= 0 {
+		days = 365
+	}
+	return time.Duration(days) * 24 * time.Hour
+}
+
+func (s *GdprService) allowImmediateLocalDevErasure() bool {
+	if s.cfg.GDPR.ErasureGracePeriod != 0 {
+		return false
+	}
+	env := s.cfg.Service.Environment
+	return env == "" || env == sharedcfg.EnvironmentLocal || env == sharedcfg.EnvironmentDev
+}
+
+func (s *GdprService) recordSLAMetric(ctx context.Context, reqType domain.GdprRequestType, status domain.GdprRequestStatus) {
+	if s.slaMetrics == nil {
+		return
+	}
+	s.slaMetrics.RecordRequestTransition(ctx, reqType, status)
+	counts, err := s.gdpr.CollectGdprSLAMetrics(ctx, s.readDB, s.now())
+	if err != nil {
+		s.logger.WarnContext(ctx, "failed to refresh overdue gdpr metric", slog.String("error", err.Error()))
+		return
+	}
+	s.slaMetrics.SetOverdueRequests(ctx, counts.OverdueCount)
+}
+
+func (s *GdprService) refreshPresenceBestEffort(ctx context.Context, now time.Time, role domain.Role) {
+	if s.presence == nil || !role.IsValid() {
+		return
+	}
+	cnt, err := s.sessions.CountActivePresenceByRole(ctx, s.readDB, role, now.Add(-s.presenceTTL()), now)
+	if err != nil {
+		s.logger.WarnContext(ctx, "failed to refresh role presence gauge", slog.String("role", role.String()), slog.String("error", err.Error()))
+		return
+	}
+	s.presence.SetActiveSessions(ctx, role, cnt)
 }
 
 // ListConsents reads the caller's (or, for MFA-verified ACTIVE SYSTEM_ADMIN in
@@ -751,6 +844,8 @@ func (s *GdprService) RequestDataExport(ctx context.Context, in RequestDataExpor
 	if err != nil {
 		return RequestDataExportOutput{}, err
 	}
+
+	s.recordSLAMetric(ctx, domain.GdprRequestTypeAccessExport, persistedReq.Status)
 
 	reqDomain, err := s.toDomainGdprRequest(ctx, s.readDB, persistedReq)
 	if err != nil {

@@ -63,6 +63,14 @@ func TestPG19GDPRConsentsEmailRectificationAndDataExport(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewMFARepository: %v", err)
 	}
+	groupRepo, err := repository.NewGroupRepository(appPool, env.keyRing)
+	if err != nil {
+		t.Fatalf("NewGroupRepository: %v", err)
+	}
+	govRepo, err := repository.NewGovernanceRepository(appPool, env.keyRing)
+	if err != nil {
+		t.Fatalf("NewGovernanceRepository: %v", err)
+	}
 	gdprRepo, err := repository.NewGdprRepository(appPool, env.keyRing)
 	if err != nil {
 		t.Fatalf("NewGdprRepository: %v", err)
@@ -192,6 +200,9 @@ func TestPG19GDPRConsentsEmailRectificationAndDataExport(t *testing.T) {
 		Consents:          consentRepo,
 		Sessions:          env.sessionRepo,
 		MFA:               mfaRepo,
+		Tokens:            tokenRepo,
+		Groups:            groupRepo,
+		Governance:        govRepo,
 		Gdpr:              gdprRepo,
 		Audit:             env.auditStore,
 		Outbox:            env.outboxStore,
@@ -295,5 +306,159 @@ func TestPG19GDPRConsentsEmailRectificationAndDataExport(t *testing.T) {
 		CurrentPassword: &goodPass,
 	}); !errors.Is(err, domain.ErrRateLimited) {
 		t.Fatalf("expected cooldown ErrRateLimited, got %v", err)
+	}
+
+	// 4. Art. 18 processing restriction + self-lift against real PG19.
+	restrOut, err := gdprSvc.RestrictProcessing(ctx, service.RestrictProcessingInput{
+		Actor:     actor,
+		Ground:    domain.ProcessingRestrictionGroundLegalClaimsRetention,
+		Statement: "PG19 restriction statement",
+	})
+	if err != nil || restrOut.AccountStatus != domain.AccountStatusRestricted {
+		t.Fatalf("RestrictProcessing = (%+v, %v)", restrOut, err)
+	}
+	privLogin, err := authSvc.Login(ctx, service.LoginInput{
+		Email:    "pg19.rectified@example.org",
+		Password: "Postgres19GdprPass!",
+	})
+	if err != nil || privLogin.Tokens.Scope != domain.SessionScopePrivacyOnly {
+		t.Fatalf("Login(RESTRICTED) = (%+v, %v), want PRIVACY_ONLY", privLogin, err)
+	}
+	privActor := service.Actor{UserID: regOut.User.ID, Role: domain.RolePlayer, SessionID: privLogin.Tokens.SessionID}
+	if _, err := gdprSvc.LiftProcessingRestriction(ctx, service.LiftProcessingRestrictionInput{
+		Actor: privActor,
+	}); err != nil {
+		t.Fatalf("LiftProcessingRestriction(self): %v", err)
+	}
+
+	// 5. Art. 21 objection + Art. 17 grace-period cancellation -> re-request -> concurrent PG19 GdprSweeper race.
+	if _, err := gdprSvc.SubmitProcessingObjection(ctx, service.SubmitProcessingObjectionInput{
+		Actor:     privActor,
+		Scope:     domain.ObjectionScopeSessionSecurityMetadata,
+		Statement: "PG19 Art. 21 objection",
+	}); err != nil {
+		t.Fatalf("SubmitProcessingObjection: %v", err)
+	}
+
+	erase1, err := gdprSvc.RequestAccountErasure(ctx, service.RequestAccountErasureInput{
+		Actor:               privActor,
+		CurrentPassword:     "Postgres19GdprPass!",
+		ConfirmIrreversible: true,
+	})
+	if err != nil || erase1.AccountStatus != domain.AccountStatusErasurePending {
+		t.Fatalf("RequestAccountErasure(1) = (%+v, %v)", erase1, err)
+	}
+	if _, err := gdprSvc.CancelAccountErasure(ctx, service.CancelAccountErasureInput{
+		Actor:     privActor,
+		RequestID: &erase1.Request.ID,
+	}); err != nil {
+		t.Fatalf("CancelAccountErasure: %v", err)
+	}
+
+	loginActive2, err := authSvc.Login(ctx, service.LoginInput{
+		Email:    "pg19.rectified@example.org",
+		Password: "Postgres19GdprPass!",
+	})
+	if err != nil {
+		t.Fatalf("Login(active2): %v", err)
+	}
+	erase2, err := gdprSvc.RequestAccountErasure(ctx, service.RequestAccountErasureInput{
+		Actor:               service.Actor{UserID: regOut.User.ID, Role: domain.RolePlayer, SessionID: loginActive2.Tokens.SessionID},
+		CurrentPassword:     "Postgres19GdprPass!",
+		ConfirmIrreversible: true,
+	})
+	if err != nil {
+		t.Fatalf("RequestAccountErasure(2): %v", err)
+	}
+
+	// Save encrypted export artifact bytes before erasure so we verify post-shred undecryptability in PG19.
+	artBefore, err := gdprRepo.GetExportArtifactByRequestID(ctx, appPool, expOut.Request.ID)
+	if err != nil {
+		t.Fatalf("GetExportArtifactByRequestID(before): %v", err)
+	}
+	savedPayloadEnc := append([]byte(nil), artBefore.PayloadEnc...)
+
+	sweeper, err := service.NewGdprSweeper(service.GdprSweeperDeps{
+		Config:      cfg.GDPR,
+		ReadDB:      appPool,
+		Transactor:  txRunner,
+		GdprService: gdprSvc,
+		Gdpr:        gdprRepo,
+		Sessions:    env.sessionRepo,
+		Tokens:      tokenRepo,
+		Groups:      groupRepo,
+		Governance:  govRepo,
+		Now:         nowFn,
+	})
+	if err != nil {
+		t.Fatalf("NewGdprSweeper: %v", err)
+	}
+
+	// Advance past 7d grace period + race 3 concurrent GdprSweeper workers against PG19 advisory lock + SKIP LOCKED.
+	advance(8 * 24 * time.Hour)
+	var (
+		wg          sync.WaitGroup
+		mu          sync.Mutex
+		totalExec   int64
+		totalPurged int64
+	)
+	for i := 0; i < 3; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			rep, runErr := sweeper.RunOnce(ctx)
+			if runErr != nil {
+				t.Errorf("concurrent GdprSweeper.RunOnce error: %v", runErr)
+				return
+			}
+			mu.Lock()
+			totalExec += rep.ExecutedErasures
+			totalPurged += rep.PurgedExportArtifacts
+			mu.Unlock()
+		}()
+	}
+	wg.Wait()
+	if totalExec != 1 {
+		t.Fatalf("concurrent GdprSweeper ExecutedErasures sum = %d, want 1", totalExec)
+	}
+	_ = totalPurged
+
+	// Verify PG19 user_erasure_keys SHREDDED, users DELETED, ciphertext undecryptable, and email reusable.
+	keyAfter, err := env.erasureKeyRepo.Get(ctx, appPool, regOut.User.ID)
+	if err != nil || keyAfter.Status != domain.ErasureKeyStatusShredded || len(keyAfter.WrappedUserDEK) != 0 {
+		t.Fatalf("PG19 user_erasure_keys = (%+v, %v), want SHREDDED", keyAfter, err)
+	}
+	if _, decErr := env.erasureKeyMgr.OpenUserPII(ctx, regOut.User.ID, uacrypto.PIIColumnGdprExportPayload, artBefore.ID, savedPayloadEnc); !errors.Is(decErr, uacrypto.ErrUserKeyShredded) {
+		t.Fatalf("OpenUserPII after PG19 shred err = %v, want ErrUserKeyShredded", decErr)
+	}
+	deletedRow, err := env.userRepo.GetUserByID(ctx, appPool, regOut.User.ID)
+	if err != nil || deletedRow.Status != domain.AccountStatusDeleted || deletedRow.ErasedAt == nil {
+		t.Fatalf("PG19 deleted user = (%+v, %v), want DELETED", deletedRow, err)
+	}
+
+	// Verify Art. 19 recipient acknowledgment update in PG19.
+	ackOut, err := gdprSvc.RecordRecipientErasureAck(ctx, service.RecordRecipientErasureAckInput{
+		RequestID:               erase2.Request.ID,
+		UserID:                  regOut.User.ID,
+		RecipientService:        "website-service",
+		Status:                  domain.GdprRecipientAckStatusAcknowledged,
+		RecipientServiceVersion: "0.2.0",
+	})
+	if err != nil || ackOut.Acknowledgment.Status != domain.GdprRecipientAckStatusAcknowledged {
+		t.Fatalf("PG19 RecordRecipientErasureAck = (%+v, %v)", ackOut, err)
+	}
+
+	// Freed email_bidx permits clean re-registration in PG19.
+	reReg, err := authSvc.Register(ctx, service.RegisterInput{
+		Email:                      "pg19.rectified@example.org",
+		Password:                   "Postgres19RebornPass!",
+		DisplayName:                "PG19 Reborn Player",
+		Role:                       domain.RolePlayer,
+		PrivacyPolicyVersion:       "2026.12-v1",
+		PrivacyPolicyContentSHA384: policyDigest,
+		AgeThresholdAttested:       true,
+	})
+	if err != nil || reReg.User.ID == regOut.User.ID {
+		t.Fatalf("PG19 re-registration = (%+v, %v)", reReg, err)
 	}
 }

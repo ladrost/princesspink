@@ -59,6 +59,19 @@ const (
 	// Caps Art. 17(3)(e) banned-user legal holds (3 years max).
 	maxGDPRBanHoldRetentionDays = 1095
 
+	// Default expired auth token retention before gdpr-sweep purge (ADR-0025).
+	defaultGDPRExpiredTokenRetentionDays = 7
+
+	// Default terminal GM promotion/invitation note retention before gdpr-sweep scrub (ADR-0025).
+	defaultGDPRTerminalNoteRetentionDays = 90
+
+	// Default background gdpr-sweep polling interval in `user-admin serve`.
+	defaultGDPRSweepInterval = 5 * time.Minute
+
+	// Default and upper bound for per-batch FOR UPDATE SKIP LOCKED gdpr-sweep operations.
+	defaultGDPRSweepBatchSize = 100
+	maxGDPRSweepBatchSize     = 1000
+
 	// Bounds a single transactional outbox poll batch.
 	maxOutboxBatchSize = 1000
 
@@ -383,6 +396,60 @@ type GDPRConfig struct {
 	// BanHoldRetentionDays bounds Art. 17(3)(e) anti-evasion retention after a
 	// banned user invokes Art. 17 erasure (default 365 days; max 1095 days).
 	BanHoldRetentionDays int `env:"GDPR_BAN_HOLD_RETENTION_DAYS" default:"365"`
+
+	// ExpiredTokenRetentionDays sets how many days expired authentication
+	// verification, password-reset, and email-change tokens are retained before
+	// gdpr-sweep hard-deletes them (default 7 days).
+	ExpiredTokenRetentionDays int `env:"GDPR_EXPIRED_TOKEN_RETENTION_DAYS" default:"7"`
+
+	// TerminalNoteRetentionDays sets how many days after resolution/expiry
+	// terminal GM promotion notes are retained before gdpr-sweep scrubs them
+	// (default 90 days).
+	TerminalNoteRetentionDays int `env:"GDPR_TERMINAL_NOTE_RETENTION_DAYS" default:"90"`
+
+	// SweepInterval controls how frequently the background gdpr-sweep worker runs
+	// inside `user-admin serve` (default 5m).
+	SweepInterval time.Duration `env:"GDPR_SWEEP_INTERVAL" default:"5m"`
+
+	// SweepBatchSize caps rows claimed per FOR UPDATE SKIP LOCKED gdpr-sweep batch
+	// (default 100; max 1000).
+	SweepBatchSize int `env:"GDPR_SWEEP_BATCH_SIZE" default:"100"`
+}
+
+// EffectiveExpiredTokenRetentionDays returns the configured expired-token
+// retention window in days, defaulting to 7 days when unset.
+func (c GDPRConfig) EffectiveExpiredTokenRetentionDays() int {
+	if c.ExpiredTokenRetentionDays <= 0 {
+		return defaultGDPRExpiredTokenRetentionDays
+	}
+	return c.ExpiredTokenRetentionDays
+}
+
+// EffectiveTerminalNoteRetentionDays returns the configured terminal-note
+// retention window in days, defaulting to 90 days when unset.
+func (c GDPRConfig) EffectiveTerminalNoteRetentionDays() int {
+	if c.TerminalNoteRetentionDays <= 0 {
+		return defaultGDPRTerminalNoteRetentionDays
+	}
+	return c.TerminalNoteRetentionDays
+}
+
+// EffectiveSweepInterval returns the configured background gdpr-sweep interval,
+// defaulting to 5 minutes when unset.
+func (c GDPRConfig) EffectiveSweepInterval() time.Duration {
+	if c.SweepInterval <= 0 {
+		return defaultGDPRSweepInterval
+	}
+	return c.SweepInterval
+}
+
+// EffectiveSweepBatchSize returns the configured gdpr-sweep batch size,
+// defaulting to 100 rows when unset.
+func (c GDPRConfig) EffectiveSweepBatchSize() int {
+	if c.SweepBatchSize <= 0 {
+		return defaultGDPRSweepBatchSize
+	}
+	return c.SweepBatchSize
 }
 
 // Validate enforces statutory GDPR bounds on age thresholds, grace periods,
@@ -409,6 +476,18 @@ func (c GDPRConfig) Validate() error {
 	}
 	if c.BanHoldRetentionDays < 1 || c.BanHoldRetentionDays > maxGDPRBanHoldRetentionDays {
 		errs = append(errs, fmt.Errorf("%w: GDPR_BAN_HOLD_RETENTION_DAYS must be in [1, %d] (got %d)", sharedcfg.ErrInvalidValue, maxGDPRBanHoldRetentionDays, c.BanHoldRetentionDays))
+	}
+	if c.ExpiredTokenRetentionDays < 0 {
+		errs = append(errs, fmt.Errorf("%w: GDPR_EXPIRED_TOKEN_RETENTION_DAYS must be >= 0 (got %d)", sharedcfg.ErrInvalidValue, c.ExpiredTokenRetentionDays))
+	}
+	if c.TerminalNoteRetentionDays < 0 {
+		errs = append(errs, fmt.Errorf("%w: GDPR_TERMINAL_NOTE_RETENTION_DAYS must be >= 0 (got %d)", sharedcfg.ErrInvalidValue, c.TerminalNoteRetentionDays))
+	}
+	if c.SweepInterval < 0 {
+		errs = append(errs, fmt.Errorf("%w: GDPR_SWEEP_INTERVAL must be >= 0s (got %s)", sharedcfg.ErrInvalidValue, c.SweepInterval))
+	}
+	if c.SweepBatchSize < 0 || c.SweepBatchSize > maxGDPRSweepBatchSize {
+		errs = append(errs, fmt.Errorf("%w: GDPR_SWEEP_BATCH_SIZE must be in [0, %d] (got %d)", sharedcfg.ErrInvalidValue, maxGDPRSweepBatchSize, c.SweepBatchSize))
 	}
 	return errors.Join(errs...)
 }
@@ -676,9 +755,44 @@ func LoadBootstrap(ctx context.Context, opts ...sharedcfg.Option) (BootstrapConf
 	return sharedcfg.LoadWithOptions[BootstrapConfig](ctx, opts...)
 }
 
+// GDPRSweepConfig is the least-privilege configuration subset required by the
+// standalone `user-admin gdpr-sweep` Art. 5(1)(e) retention-enforcement Job
+// (ADR-0025), mounting PostgreSQL app credentials, USER_ADMIN_KEK_FILE, Argon2
+// tombstone sealing params, and GDPR retention windows without requiring JWT
+// signing keys, gRPC server listeners, or NATS credentials.
+type GDPRSweepConfig struct {
+	// Service identifies service name, namespace, and deployment environment.
+	Service sharedcfg.ServiceInfo
+
+	// Postgres configures PostgreSQL 19+ runtime connectivity.
+	Postgres sharedcfg.PostgresConfig
+
+	// Encryption configures USER_ADMIN_KEK_FILE for schema/per-user encryption operations.
+	Encryption sharedcfg.EncryptionConfig `envPrefix:"USER_ADMIN_"`
+
+	// Log configures structured libs/logging output.
+	Log sharedcfg.LogConfig
+
+	// AuthPolicy supplies SessionPresenceGrace and policy bounds for revocation counts.
+	AuthPolicy AuthPolicyConfig
+
+	// GDPR configures retention windows, grace period, and sweep batch limits.
+	GDPR GDPRConfig
+
+	// Argon2 configures password tombstone sealing parameters on Phase B erasure.
+	Argon2 Argon2Config
+}
+
 // LoadAdminRecoverMFA populates and validates [AdminRecoverMFAConfig] for the
 // break-glass `user-admin admin-recover-mfa` subcommand using libs/config
 // (ADR-0017, docs/SETUP.md §5.3).
 func LoadAdminRecoverMFA(ctx context.Context, opts ...sharedcfg.Option) (AdminRecoverMFAConfig, error) {
 	return sharedcfg.LoadWithOptions[AdminRecoverMFAConfig](ctx, opts...)
+}
+
+// LoadGDPRSweep populates and validates [GDPRSweepConfig] for the automated
+// `user-admin gdpr-sweep` retention-enforcement CronJob using libs/config
+// (ADR-0025).
+func LoadGDPRSweep(ctx context.Context, opts ...sharedcfg.Option) (GDPRSweepConfig, error) {
+	return sharedcfg.LoadWithOptions[GDPRSweepConfig](ctx, opts...)
 }

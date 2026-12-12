@@ -362,6 +362,96 @@ func (m *MemoryStore) LiftActiveUserBan(_ context.Context, _ repository.DBTX, us
 	return repository.UserBanTransition{}, domain.ErrNotFound
 }
 
+// ScrubPromotionNotesForUser clears request_note_enc on all promotions authored by userID.
+func (m *MemoryStore) ScrubPromotionNotesForUser(_ context.Context, _ repository.DBTX, userID uuid.UserID) (int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var scrubbed int64
+	for id, req := range m.promotions {
+		if req.RequesterUserID == userID && len(req.RequestNoteEnc) > 0 {
+			req.RequestNoteEnc = nil
+			m.promotions[id] = req
+			scrubbed++
+		}
+	}
+	return scrubbed, nil
+}
+
+// ScrubExpiredTerminalPromotionNotes clears notes on up to limit terminal promotions older than cutoff.
+func (m *MemoryStore) ScrubExpiredTerminalPromotionNotes(_ context.Context, _ repository.DBTX, cutoff time.Time, limit int) (int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	ts := cutoff.UTC()
+	var scrubbed int64
+	for id, req := range m.promotions {
+		if int(scrubbed) >= limit {
+			break
+		}
+		if req.Status == domain.GmPromotionStatusPending {
+			continue
+		}
+		ref := req.ExpiresAt
+		if req.DecidedAt != nil {
+			ref = *req.DecidedAt
+		}
+		if !ref.After(ts) && (len(req.RequestNoteEnc) > 0 || req.DecisionReason != "") {
+			req.RequestNoteEnc = nil
+			req.DecisionReason = ""
+			m.promotions[id] = req
+			scrubbed++
+		}
+	}
+	return scrubbed, nil
+}
+
+// HasActiveBanForUserForUpdate reports whether userID has an un-lifted ban.
+func (m *MemoryStore) HasActiveBanForUserForUpdate(_ context.Context, _ repository.DBTX, userID uuid.UserID) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, b := range m.bans {
+		if b.UserID == userID && b.LiftedAt == nil {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// SetActiveBanRetentionExpiry stamps retention_expires_at on userID's active ban.
+func (m *MemoryStore) SetActiveBanRetentionExpiry(_ context.Context, _ repository.DBTX, userID uuid.UserID, retentionExpiresAt time.Time) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	ts := retentionExpiresAt.UTC()
+	for id, b := range m.bans {
+		if b.UserID == userID && b.LiftedAt == nil {
+			b.RetentionExpiresAt = &ts
+			m.bans[id] = b
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// ScrubExpiredBanHolds clears up to limit expired Art. 17(3)(e) user_bans holds.
+func (m *MemoryStore) ScrubExpiredBanHolds(_ context.Context, _ repository.DBTX, now time.Time, limit int) (int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	ts := now.UTC()
+	var cleared int64
+	for id, b := range m.bans {
+		if int(cleared) >= limit {
+			break
+		}
+		if b.RetentionExpiresAt != nil && !b.RetentionExpiresAt.After(ts) {
+			b.Reason = "ART_17_3_E_HOLD_EXPIRED"
+			b.LiftReason = ""
+			b.RetentionExpiresAt = nil
+			m.bans[id] = b
+			cleared++
+		}
+	}
+	return cleared, nil
+}
+
 // GetEcoModePolicy reads singleton eco_mode_policies (id = 1).
 func (m *MemoryStore) GetEcoModePolicy(_ context.Context, _ repository.DBTX) (domain.EcoModePolicy, error) {
 	m.mu.Lock()

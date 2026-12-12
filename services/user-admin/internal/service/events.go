@@ -115,6 +115,27 @@ const (
 
 	// SubjectUserGdprExportRequested is emitted when an Art. 15 / Art. 20 personal data export DSR is opened (ADR-0025).
 	SubjectUserGdprExportRequested = "user.gdpr.export.requested"
+
+	// SubjectUserGdprProcessingRestricted is emitted when GDPR Art. 18 restriction activates (ADR-0025).
+	SubjectUserGdprProcessingRestricted = "user.gdpr.processing_restricted"
+
+	// SubjectUserGdprProcessingRestrictionLifted is emitted when GDPR Art. 18 restriction ends (ADR-0025).
+	SubjectUserGdprProcessingRestrictionLifted = "user.gdpr.processing_restriction_lifted"
+
+	// SubjectUserGdprErasureRequested is emitted when a user enters Art. 17 ERASURE_PENDING grace period (ADR-0025).
+	SubjectUserGdprErasureRequested = "user.gdpr.erasure.requested"
+
+	// SubjectUserGdprErasureCancelled is emitted when a user cancels scheduled erasure before execute_after (ADR-0025).
+	SubjectUserGdprErasureCancelled = "user.gdpr.erasure.cancelled"
+
+	// SubjectUserGdprErasureCompleted is emitted when irreversible Phase B crypto-shredding completes (ADR-0025).
+	SubjectUserGdprErasureCompleted = "user.gdpr.erasure.completed"
+
+	// SubjectUserGdprObjectionSubmitted is emitted when a user submits a GDPR Art. 21 objection (ADR-0025).
+	SubjectUserGdprObjectionSubmitted = "user.gdpr.objection.submitted"
+
+	// SubjectUserGdprRequestResolved is emitted when an MFA-verified SYSTEM_ADMIN resolves a tracked DSR (ADR-0025).
+	SubjectUserGdprRequestResolved = "user.gdpr.request.resolved"
 )
 
 // enqueueDomainEvent wraps a strictly non-PII Protobuf payload inside

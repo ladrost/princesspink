@@ -696,6 +696,43 @@ func (m *MemoryStore) RevokePendingInvitationsForGroup(_ context.Context, _ repo
 	return count, nil
 }
 
+// CancelPendingInvitationsForUser revokes PENDING invitations sent by or to userID.
+func (m *MemoryStore) CancelPendingInvitationsForUser(_ context.Context, _ repository.DBTX, userID uuid.UserID) (int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var count int64
+	for id, rec := range m.invitations {
+		if rec.inv.Status != domain.InvitationStatusPending {
+			continue
+		}
+		if rec.inv.InvitedByUserID == userID || (rec.inv.InviteeUserID != nil && *rec.inv.InviteeUserID == userID) {
+			rec.inv.Status = domain.InvitationStatusRevoked
+			m.invitations[id] = rec
+			count++
+		}
+	}
+	return count, nil
+}
+
+// ExpireStalePendingInvitations transitions up to limit expired PENDING invitations to EXPIRED.
+func (m *MemoryStore) ExpireStalePendingInvitations(_ context.Context, _ repository.DBTX, now time.Time, limit int) (int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	ts := now.UTC()
+	var count int64
+	for id, rec := range m.invitations {
+		if int(count) >= limit {
+			break
+		}
+		if rec.inv.Status == domain.InvitationStatusPending && !rec.inv.ExpiresAt.After(ts) {
+			rec.inv.Status = domain.InvitationStatusExpired
+			m.invitations[id] = rec
+			count++
+		}
+	}
+	return count, nil
+}
+
 // SealCall records a single invocation of [FakeCharacterVerifier.SealGroupTransfersIrreversible].
 type SealCall struct {
 	// GroupID is the archived Group UUIDv7.

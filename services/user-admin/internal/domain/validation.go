@@ -65,6 +65,23 @@ const (
 
 	// Bounds serialized client IP/CIDR prefix strings.
 	maxIPPrefixLength = 64
+
+	// MaxGdprRestrictionStatementLength bounds Art. 18 restriction statements (gdpr.proto).
+	MaxGdprRestrictionStatementLength = 1000
+
+	// MaxGdprStatementLength bounds Art. 21 objection and Art. 16 contested-review statements.
+	MaxGdprStatementLength = 2000
+
+	// MaxGdprRationaleLength bounds administrative GDPR extension, resolution,
+	// and Art. 18(3) prior-notice rationales.
+	MaxGdprRationaleLength = 1000
+
+	// MaxVerificationReferenceLength bounds non-PII offline verification ticket references.
+	MaxVerificationReferenceLength = 128
+
+	// Bounds contested governance record category tokens (e.g., "user_bans").
+	minContestedFieldLength = 2
+	maxContestedFieldLength = 64
 )
 
 // disallowedDisplayNameTokens enumerates prohibited violence, gore, weapon,
@@ -292,6 +309,25 @@ func ValidatePolicyVersionAndDigest(version, sha384Hex string) (cleanVersion, cl
 		return "", "", fmt.Errorf("%w: privacy_policy_content_sha384 must be valid hexadecimal", ErrInvalidArgument)
 	}
 	return cleanVersion, cleanDigest, nil
+}
+
+// ValidateContestedField validates the bounded non-PII record category string
+// targeted by [GdprService.RequestRectificationReview] (for example,
+// "user_bans" or "role_history"), rejecting whitespace, control characters, and
+// HTML/PII-style prose.
+func ValidateContestedField(raw string) (string, error) {
+	trimmed := strings.TrimSpace(raw)
+	runeCount := utf8.RuneCountInString(trimmed)
+	if runeCount < minContestedFieldLength || runeCount > maxContestedFieldLength {
+		return "", fmt.Errorf("%w: contested_field must be in [%d, %d] characters", ErrInvalidArgument, minContestedFieldLength, maxContestedFieldLength)
+	}
+	for _, r := range trimmed {
+		isAlphaNum := (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9')
+		if !isAlphaNum && r != '_' && r != '-' && r != '.' {
+			return "", fmt.Errorf("%w: contested_field contains invalid character %q", ErrInvalidArgument, r)
+		}
+	}
+	return strings.ToLower(trimmed), nil
 }
 
 // NormalizeAndValidateIPPrefix validates an optional anonymized client IP

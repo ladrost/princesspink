@@ -615,6 +615,74 @@ func (s GdprRecipientAckStatus) String() string {
 	return string(s)
 }
 
+// ProcessingRestrictionGround enumerates the statutory GDPR Art. 18(1) bases
+// for restricting processing of an account (ADR-0025).
+type ProcessingRestrictionGround string
+
+const (
+	// ProcessingRestrictionGroundAccuracyContested corresponds to Art. 18(1)(a).
+	ProcessingRestrictionGroundAccuracyContested ProcessingRestrictionGround = "ACCURACY_CONTESTED"
+
+	// ProcessingRestrictionGroundUnlawfulProcessingOpposedErasure corresponds to Art. 18(1)(b).
+	ProcessingRestrictionGroundUnlawfulProcessingOpposedErasure ProcessingRestrictionGround = "UNLAWFUL_PROCESSING_OPPOSED_ERASURE"
+
+	// ProcessingRestrictionGroundLegalClaimsRetention corresponds to Art. 18(1)(c).
+	ProcessingRestrictionGroundLegalClaimsRetention ProcessingRestrictionGround = "LEGAL_CLAIMS_RETENTION"
+
+	// ProcessingRestrictionGroundPendingObjectionVerification corresponds to Art. 18(1)(d).
+	ProcessingRestrictionGroundPendingObjectionVerification ProcessingRestrictionGround = "PENDING_OBJECTION_VERIFICATION"
+)
+
+// IsValid reports whether g is a defined [ProcessingRestrictionGround].
+func (g ProcessingRestrictionGround) IsValid() bool {
+	switch g {
+	case ProcessingRestrictionGroundAccuracyContested,
+		ProcessingRestrictionGroundUnlawfulProcessingOpposedErasure,
+		ProcessingRestrictionGroundLegalClaimsRetention,
+		ProcessingRestrictionGroundPendingObjectionVerification:
+		return true
+	default:
+		return false
+	}
+}
+
+// String returns the canonical uppercase SQL/audit identifier for g.
+func (g ProcessingRestrictionGround) String() string {
+	return string(g)
+}
+
+// ObjectionScope enumerates the Art. 6(1)(f) legitimate-interest processing
+// categories subject to a data subject's Art. 21 Right to Object (ADR-0025).
+type ObjectionScope string
+
+const (
+	// ObjectionScopeSessionSecurityMetadata covers truncated IP / user-agent security telemetry.
+	ObjectionScopeSessionSecurityMetadata ObjectionScope = "SESSION_SECURITY_METADATA"
+
+	// ObjectionScopeCommunityAlmanacAttribution covers optional community attribution display.
+	ObjectionScopeCommunityAlmanacAttribution ObjectionScope = "COMMUNITY_ALMANAC_ATTRIBUTION"
+
+	// ObjectionScopeGovernanceAuditInterest covers non-PII governance/anti-abuse accountability records.
+	ObjectionScopeGovernanceAuditInterest ObjectionScope = "GOVERNANCE_AUDIT_INTEREST"
+)
+
+// IsValid reports whether o is a defined [ObjectionScope].
+func (o ObjectionScope) IsValid() bool {
+	switch o {
+	case ObjectionScopeSessionSecurityMetadata,
+		ObjectionScopeCommunityAlmanacAttribution,
+		ObjectionScopeGovernanceAuditInterest:
+		return true
+	default:
+		return false
+	}
+}
+
+// String returns the canonical uppercase SQL/audit identifier for o.
+func (o ObjectionScope) String() string {
+	return string(o)
+}
+
 // MFAMethod enumerates multi-factor authentication credential types persisted
 // in user_admin.mfa_credentials (ADR-0010).
 type MFAMethod string
