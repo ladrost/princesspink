@@ -152,11 +152,12 @@ func actorFromProto(ctx context.Context, pb *commonv1.ActorContext) (service.Act
 	}
 
 	actor := service.Actor{
-		UserID:        uid,
-		Role:          roleFromProto(pb.GetRole()),
-		SessionID:     sessionID,
-		MFAVerified:   pb.GetMfaVerified(),
-		CorrelationID: corrID,
+		UserID:                  uid,
+		Role:                    roleFromProto(pb.GetRole()),
+		SessionID:               sessionID,
+		MFAVerified:             pb.GetMfaVerified(),
+		BootstrapOnboardingOnly: pb.GetBootstrapOnboardingOnly(),
+		CorrelationID:           corrID,
 	}
 	if ts := pb.GetMfaVerifiedAt(); ts != nil {
 		t := ts.AsTime().UTC()
@@ -954,4 +955,83 @@ func parseGdprPageRequest(page *commonv1.PageRequest) (int32, *uuid.UUID, error)
 		cursor = &parsed
 	}
 	return page.GetPageSize(), cursor, nil
+}
+
+func authorizationActionFromProto(a useradminv1.AuthorizationAction) (domain.AuthorizationAction, error) {
+	switch a {
+	case useradminv1.AuthorizationAction_AUTHORIZATION_ACTION_WEBSITE_READ_CUSTOM_PAGE:
+		return domain.AuthActionWebsiteReadCustomPage, nil
+	case useradminv1.AuthorizationAction_AUTHORIZATION_ACTION_WEBSITE_ADMIN_MUTATE:
+		return domain.AuthActionWebsiteAdminMutate, nil
+	case useradminv1.AuthorizationAction_AUTHORIZATION_ACTION_PORTAL_VIEW_WORLDS:
+		return domain.AuthActionPortalViewWorlds, nil
+	case useradminv1.AuthorizationAction_AUTHORIZATION_ACTION_PORTAL_VIEW_STATISTICS:
+		return domain.AuthActionPortalViewStatistics, nil
+	case useradminv1.AuthorizationAction_AUTHORIZATION_ACTION_PORTAL_VIEW_ALMANACS:
+		return domain.AuthActionPortalViewAlmanacs, nil
+	case useradminv1.AuthorizationAction_AUTHORIZATION_ACTION_PORTAL_VIEW_STATUS:
+		return domain.AuthActionPortalViewStatus, nil
+	case useradminv1.AuthorizationAction_AUTHORIZATION_ACTION_STATS_READ_OBSERVATORY:
+		return domain.AuthActionStatsReadObservatory, nil
+	case useradminv1.AuthorizationAction_AUTHORIZATION_ACTION_STATS_EXPORT_AGGREGATE:
+		return domain.AuthActionStatsExportAggregate, nil
+	case useradminv1.AuthorizationAction_AUTHORIZATION_ACTION_SHEET_READ_CHARACTER:
+		return domain.AuthActionSheetReadCharacter, nil
+	case useradminv1.AuthorizationAction_AUTHORIZATION_ACTION_LINEAGE_READ_OWNED:
+		return domain.AuthActionLineageReadOwned, nil
+	case useradminv1.AuthorizationAction_AUTHORIZATION_ACTION_LINEAGE_READ_GROUP:
+		return domain.AuthActionLineageReadGroup, nil
+	case useradminv1.AuthorizationAction_AUTHORIZATION_ACTION_CHARACTER_TRANSFER_MUTATE:
+		return domain.AuthActionCharacterTransferMutate, nil
+	case useradminv1.AuthorizationAction_AUTHORIZATION_ACTION_CHARACTER_TRANSFER_REVERT:
+		return domain.AuthActionCharacterTransferRevert, nil
+	case useradminv1.AuthorizationAction_AUTHORIZATION_ACTION_PROGRESSION_ACCESS:
+		return domain.AuthActionProgressionAccess, nil
+	case useradminv1.AuthorizationAction_AUTHORIZATION_ACTION_GM_CAMPAIGN_MANAGE:
+		return domain.AuthActionGMCampaignManage, nil
+	case useradminv1.AuthorizationAction_AUTHORIZATION_ACTION_CHAT_PARTICIPATE:
+		return domain.AuthActionChatParticipate, nil
+	case useradminv1.AuthorizationAction_AUTHORIZATION_ACTION_CHAT_MODERATE_GROUP:
+		return domain.AuthActionChatModerateGroup, nil
+	case useradminv1.AuthorizationAction_AUTHORIZATION_ACTION_SYSADMIN_EXECUTE_ACTION:
+		return domain.AuthActionSysAdminExecuteAction, nil
+	case useradminv1.AuthorizationAction_AUTHORIZATION_ACTION_SYSADMIN_EXECUTE_HIGH_IMPACT:
+		return domain.AuthActionSysAdminExecuteHighImpact, nil
+	case useradminv1.AuthorizationAction_AUTHORIZATION_ACTION_SHEET_MUTATE:
+		return domain.AuthActionSheetMutate, nil
+	case useradminv1.AuthorizationAction_AUTHORIZATION_ACTION_ECO_STATUS_VIEW:
+		return domain.AuthActionEcoStatusView, nil
+	case useradminv1.AuthorizationAction_AUTHORIZATION_ACTION_GM_PROMOTION_MANAGE:
+		return domain.AuthActionGMPromotionManage, nil
+	case useradminv1.AuthorizationAction_AUTHORIZATION_ACTION_ADMIN_USERS_MANAGE:
+		return domain.AuthActionAdminUsersManage, nil
+	case useradminv1.AuthorizationAction_AUTHORIZATION_ACTION_GDPR_SELF_SERVICE:
+		return domain.AuthActionGdprSelfService, nil
+	case useradminv1.AuthorizationAction_AUTHORIZATION_ACTION_GDPR_ADMIN_MANAGE:
+		return domain.AuthActionGdprAdminManage, nil
+	case useradminv1.AuthorizationAction_AUTHORIZATION_ACTION_UNSPECIFIED:
+		return "", fmt.Errorf("%w: authorization action must be specified", domain.ErrInvalidArgument)
+	default:
+		return "", fmt.Errorf("%w: unrecognized authorization action %v", domain.ErrInvalidArgument, a)
+	}
+}
+
+func simulationScopeFromProto(s commonv1.SimulationScope) (domain.SimulationScope, error) {
+	switch s {
+	case commonv1.SimulationScope_SIMULATION_SCOPE_GROUP:
+		return domain.SimulationScopeGroup, nil
+	case commonv1.SimulationScope_SIMULATION_SCOPE_PLAYER_STANDALONE:
+		return domain.SimulationScopePlayerStandalone, nil
+	case commonv1.SimulationScope_SIMULATION_SCOPE_UNSPECIFIED:
+		return "", fmt.Errorf("%w: simulation scope must be specified", domain.ErrInvalidArgument)
+	default:
+		return "", fmt.Errorf("%w: unrecognized simulation scope %v", domain.ErrInvalidArgument, s)
+	}
+}
+
+func optionalGroupStatusToProto(s domain.GroupStatus) useradminv1.GroupStatus {
+	if s == "" {
+		return useradminv1.GroupStatus_GROUP_STATUS_UNSPECIFIED
+	}
+	return groupStatusToProto(s)
 }

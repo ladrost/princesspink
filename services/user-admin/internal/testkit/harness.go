@@ -1069,6 +1069,10 @@ type Harness struct {
 	// GdprSweeper executes replica-safe GDPR Art. 5(1)(e) retention sweeps in tests.
 	GdprSweeper *service.GdprSweeper
 
+	// AuthorizationService is the wired synchronous defense-in-depth RBAC and
+	// Concept §2.10 simulation-start authorization service.
+	AuthorizationService *service.AuthorizationService
+
 	// SLAMetrics captures low-cardinality GDPR SLA counter and gauge updates in tests.
 	SLAMetrics *RecordingGdprMetrics
 
@@ -1396,6 +1400,17 @@ func NewHarness(t *testing.T, kid string, mutateCfg func(*svccfg.Config)) *Harne
 	if err != nil {
 		t.Fatalf("NewGdprSweeper: %v", err)
 	}
+	authzSvc, err := service.NewAuthorizationService(service.AuthorizationServiceDeps{
+		Config:         cfg,
+		ServiceVersion: "0.1.0-test",
+		Users:          h.Store,
+		Sessions:       h.Store,
+		Groups:         h.Store,
+		Now:            nowFn,
+	})
+	if err != nil {
+		t.Fatalf("NewAuthorizationService: %v", err)
+	}
 
 	h.Foundation = foundation
 	h.AuthService = authSvc
@@ -1405,6 +1420,7 @@ func NewHarness(t *testing.T, kid string, mutateCfg func(*svccfg.Config)) *Harne
 	h.EcoPolicyService = ecoSvc
 	h.GdprService = gdprSvc
 	h.GdprSweeper = gdprSweeper
+	h.AuthorizationService = authzSvc
 	h.SLAMetrics = slaMetrics
 	h.Challenges = challenges
 	h.CharacterVerifier = charVerifier

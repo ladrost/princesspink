@@ -5,10 +5,34 @@ package main
 import (
 	"bytes"
 	"context"
+	"io"
+	"net/http"
+	"os"
+	"os/signal"
+	"runtime"
 	"strings"
+	"sync"
+	"sync/atomic"
+	"syscall"
 	"testing"
+	"time"
 
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials/insecure"
+	healthpb "google.golang.org/grpc/health/grpc_health_v1"
+
+	sharedcfg "github.com/ladrost/princesspink/libs/config"
+	commonv1 "github.com/ladrost/princesspink/libs/proto/gen/go/princesspink/common/v1"
+	useradminv1 "github.com/ladrost/princesspink/libs/proto/gen/go/princesspink/useradmin/v1"
+	"github.com/ladrost/princesspink/libs/telemetry"
 	"github.com/ladrost/princesspink/libs/uuid"
+	svccfg "github.com/ladrost/princesspink/services/user-admin/internal/config"
+	"github.com/ladrost/princesspink/services/user-admin/internal/domain"
+	"github.com/ladrost/princesspink/services/user-admin/internal/outbox"
+	"github.com/ladrost/princesspink/services/user-admin/internal/repository"
+	"github.com/ladrost/princesspink/services/user-admin/internal/service"
+	"github.com/ladrost/princesspink/services/user-admin/internal/testkit"
+	"github.com/ladrost/princesspink/services/user-admin/internal/transport"
 )
 
 func TestRunVersionAndUnknownSubcommand(t *testing.T) {
@@ -68,4 +92,325 @@ func TestParseAdminRecoverMFAArgs(t *testing.T) {
 			t.Fatalf("%s: expected parse error, got nil", tc.name)
 		}
 	}
+}
+
+type memoryRelayBatchStore struct {
+	mu      sync.Mutex
+	pending []domain.OutboxEvent
+}
+
+func (s *memoryRelayBatchStore) enqueue(ev domain.OutboxEvent) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.pending = append(s.pending, ev)
+}
+
+func (s *memoryRelayBatchStore) RelayBatch(ctx context.Context, limit int, publishFn func(ctx context.Context, event domain.OutboxEvent) error) (int, error) {
+	s.mu.Lock()
+	if len(s.pending) == 0 {
+		s.mu.Unlock()
+		return 0, nil
+	}
+	n := min(limit, len(s.pending))
+	batch := append([]domain.OutboxEvent(nil), s.pending[:n]...)
+	s.mu.Unlock()
+
+	published := 0
+	for _, ev := range batch {
+		if err := publishFn(ctx, ev); err != nil {
+			return published, err
+		}
+		published++
+	}
+
+	s.mu.Lock()
+	s.pending = s.pending[published:]
+	s.mu.Unlock()
+	return published, nil
+}
+
+type recordingOutboxPublisher struct {
+	mu        sync.Mutex
+	published []domain.OutboxEvent
+}
+
+func (p *recordingOutboxPublisher) Publish(_ context.Context, event domain.OutboxEvent) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.published = append(p.published, event)
+	return nil
+}
+
+func (p *recordingOutboxPublisher) count() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return len(p.published)
+}
+
+func TestServeLifecycleAllSevenServicesAndSIGTERMDrainZeroLeaks(t *testing.T) {
+	// Not parallel: measures process goroutines and sends real SIGTERM to os.Getpid().
+	h := testkit.NewHarness(t, "", func(cfg *svccfg.Config) {
+		cfg.Server.Host = "127.0.0.1"
+		cfg.Server.GRPCPort = 0
+		cfg.Server.AdminPort = 0
+		cfg.Server.ShutdownTimeout = 5 * time.Second
+		cfg.Telemetry = sharedcfg.TelemetryConfig{
+			MetricsEnabled:   true,
+			TraceSampleRatio: 1.0,
+			ShutdownTimeout:  5 * time.Second,
+		}
+		cfg.GDPR.SweepInterval = time.Hour
+	})
+
+	buildInfo := sharedcfg.NewBuildInfo("0.1.0-lifecycle", "deadbeef", "2026-12-12T00:00:00Z")
+	playerID, err := uuid.NewUserID()
+	if err != nil {
+		t.Fatalf("NewUserID: %v", err)
+	}
+	now := h.Now()
+	bidx := make([]byte, 48)
+	copy(bidx, playerID.String())
+	if createErr := h.Store.CreateUser(context.Background(), nil, repository.StoredUser{
+		ID:              playerID,
+		EmailEnc:        []byte("enc:lifecycle-player@example.org"),
+		EmailBidx:       bidx,
+		BidxKeyVersion:  1,
+		DisplayNameEnc:  []byte("enc:Lifecycle"),
+		Role:            domain.RolePlayer,
+		Status:          domain.AccountStatusActive,
+		PasswordHashEnc: []byte("ppenc1:test-hash"),
+		EmailVerifiedAt: &now,
+		CreatedAt:       now,
+		UpdatedAt:       now,
+	}); createErr != nil {
+		t.Fatalf("CreateUser: %v", createErr)
+	}
+
+	// Register SIGTERM handler before capturing baseline goroutines so Go's
+	// process-wide singleton os/signal.loop() is already accounted for.
+	sigCtx, stopSig := signal.NotifyContext(context.Background(), syscall.SIGTERM)
+	defer stopSig()
+
+	runtime.GC()
+	baselineGoroutines := runtime.NumGoroutine()
+
+	rt, err := telemetry.Init(
+		context.Background(),
+		telemetry.Config{
+			Service:   h.Config.Service,
+			Telemetry: h.Config.Telemetry,
+			Server:    h.Config.Server,
+		},
+		buildInfo,
+		telemetry.WithRegisterGlobals(false),
+		telemetry.WithRuntimeMetrics(false),
+	)
+	if err != nil {
+		t.Fatalf("telemetry.Init: %v", err)
+	}
+
+	var readyCount atomic.Int32
+	if regErr := service.RegisterReadinessChecks(rt, service.ReadinessDependencies{
+		PostgresPing: func(_ context.Context) error {
+			readyCount.Add(1)
+			return nil
+		},
+		NATSPing:     func(_ context.Context) error { return nil },
+		KeyRingCheck: func(_ context.Context) error { return nil },
+	}); regErr != nil {
+		t.Fatalf("RegisterReadinessChecks: %v", regErr)
+	}
+
+	adminSrv, err := rt.NewAdminServer(telemetry.WithAdminAddr("127.0.0.1", 0))
+	if err != nil {
+		t.Fatalf("rt.NewAdminServer: %v", err)
+	}
+
+	svcOpts, err := transport.AllServiceOptions(transport.ServiceSet{
+		Auth:           h.AuthService,
+		User:           h.UserService,
+		Group:          h.GroupService,
+		RoleGovernance: h.RoleGovernanceService,
+		EcoPolicy:      h.EcoPolicyService,
+		Gdpr:           h.GdprService,
+		Authorization:  h.AuthorizationService,
+	})
+	if err != nil {
+		t.Fatalf("AllServiceOptions: %v", err)
+	}
+
+	grpcSrv, err := transport.NewGRPCServer(
+		h.Config,
+		buildInfo,
+		h.Foundation,
+		nil,
+		rt,
+		svcOpts...,
+	)
+	if err != nil {
+		t.Fatalf("NewGRPCServer: %v", err)
+	}
+
+	batchStore := &memoryRelayBatchStore{}
+	outboxPub := &recordingOutboxPublisher{}
+	relay, err := outbox.NewRelay(batchStore, outboxPub, svccfg.OutboxConfig{
+		PollInterval:   time.Hour,
+		BatchSize:      10,
+		PublishTimeout: 2 * time.Second,
+		StreamName:     outbox.DefaultGovernanceStreamName,
+	}, nil, rt)
+	if err != nil {
+		t.Fatalf("outbox.NewRelay: %v", err)
+	}
+
+	var natsDrained atomic.Bool
+
+	type addrs struct {
+		admin string
+		grpc  string
+	}
+	readyCh := make(chan addrs, 1)
+	doneCh := make(chan error, 1)
+
+	go func() {
+		doneCh <- runServeLifecycle(sigCtx, serveLifecycleConfig{
+			Runtime:          rt,
+			AdminServer:      adminSrv,
+			GRPCServer:       grpcSrv,
+			OutboxRelay:      relay,
+			GdprSweeper:      h.GdprSweeper,
+			DrainNATS:        func() error { natsDrained.Store(true); return nil },
+			ShutdownTimeout:  h.Config.Server.ShutdownTimeout,
+			OutboxStreamName: outbox.DefaultGovernanceStreamName,
+			OnReady: func(adminAddr, grpcAddr string) {
+				readyCh <- addrs{admin: adminAddr, grpc: grpcAddr}
+			},
+		})
+	}()
+
+	bound := <-readyCh
+
+	// Verify HTTP /healthz, /readyz, and /metrics while running.
+	httpClient := &http.Client{Timeout: 3 * time.Second}
+	for _, tc := range []struct {
+		path string
+		want int
+	}{
+		{path: "/healthz", want: http.StatusOK},
+		{path: "/readyz", want: http.StatusOK},
+		{path: "/metrics", want: http.StatusOK},
+	} {
+		req, reqErr := http.NewRequestWithContext(context.Background(), http.MethodGet, "http://"+bound.admin+tc.path, http.NoBody)
+		if reqErr != nil {
+			t.Fatalf("NewRequest(%s): %v", tc.path, reqErr)
+		}
+		resp, doErr := httpClient.Do(req)
+		if doErr != nil {
+			t.Fatalf("GET %s error: %v", tc.path, doErr)
+		}
+		_, readErr := io.Copy(io.Discard, resp.Body)
+		closeErr := resp.Body.Close()
+		if readErr != nil {
+			t.Fatalf("read %s response body: %v", tc.path, readErr)
+		}
+		if closeErr != nil {
+			t.Fatalf("close %s response body: %v", tc.path, closeErr)
+		}
+		if resp.StatusCode != tc.want {
+			t.Fatalf("GET %s = %d, want %d", tc.path, resp.StatusCode, tc.want)
+		}
+	}
+	if readyCount.Load() == 0 {
+		t.Fatal("expected /readyz to invoke readiness dependency checks")
+	}
+
+	// Verify all 7 gRPC services are SERVING and AuthorizationService responds cleanly.
+	conn, err := grpc.NewClient(bound.grpc, grpc.WithTransportCredentials(insecure.NewCredentials()))
+	if err != nil {
+		t.Fatalf("grpc.NewClient: %v", err)
+	}
+	healthClient := healthpb.NewHealthClient(conn)
+	for _, svcName := range []string{
+		useradminv1.AuthService_ServiceDesc.ServiceName,
+		useradminv1.UserService_ServiceDesc.ServiceName,
+		useradminv1.GroupService_ServiceDesc.ServiceName,
+		useradminv1.RoleGovernanceService_ServiceDesc.ServiceName,
+		useradminv1.EcoPolicyService_ServiceDesc.ServiceName,
+		useradminv1.GdprService_ServiceDesc.ServiceName,
+		useradminv1.AuthorizationService_ServiceDesc.ServiceName,
+	} {
+		hc, hcErr := healthClient.Check(context.Background(), &healthpb.HealthCheckRequest{Service: svcName})
+		if hcErr != nil || hc.GetStatus() != healthpb.HealthCheckResponse_SERVING {
+			t.Fatalf("Health.Check(%q) = (%v, %v), want SERVING", svcName, hc, hcErr)
+		}
+	}
+
+	authzClient := useradminv1.NewAuthorizationServiceClient(conn)
+	authzResp, err := authzClient.AuthorizeAction(context.Background(), &useradminv1.AuthorizeActionRequest{
+		Actor:  &commonv1.ActorContext{UserId: &commonv1.Uuid{Value: playerID.String()}},
+		Action: useradminv1.AuthorizationAction_AUTHORIZATION_ACTION_PORTAL_VIEW_STATUS,
+	})
+	if err != nil || !authzResp.GetAllowed() {
+		t.Fatalf("AuthorizeAction over lifecycle server = (%+v, %v), want allowed", authzResp, err)
+	}
+	if closeErr := conn.Close(); closeErr != nil {
+		t.Fatalf("conn.Close: %v", closeErr)
+	}
+
+	// Enqueue one pending outbox event and verify graceful drain flushes it on SIGTERM.
+	evID, err := uuid.NewV7()
+	if err != nil {
+		t.Fatalf("NewV7 outbox event: %v", err)
+	}
+	batchStore.enqueue(domain.OutboxEvent{
+		ID:        evID,
+		Subject:   "user.lifecycle.checked",
+		Payload:   []byte(`{"ok":true}`),
+		CreatedAt: time.Now().UTC(),
+	})
+
+	if killErr := syscall.Kill(os.Getpid(), syscall.SIGTERM); killErr != nil {
+		t.Fatalf("syscall.Kill(SIGTERM): %v", killErr)
+	}
+
+	select {
+	case lifecycleErr := <-doneCh:
+		if lifecycleErr != nil {
+			t.Fatalf("runServeLifecycle returned error: %v", lifecycleErr)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("timed out waiting for SIGTERM graceful drain")
+	}
+
+	if rt.Probes().IsReady() {
+		t.Fatal("expected Telemetry Runtime probes to be marked not ready after SIGTERM drain")
+	}
+	if grpcSrv.IsServing() {
+		t.Fatal("expected gRPC server health to be marked NOT_SERVING after SIGTERM drain")
+	}
+	if outboxPub.count() != 1 {
+		t.Fatalf("outbox published count = %d, want 1 flushed during graceful drain", outboxPub.count())
+	}
+	if !natsDrained.Load() {
+		t.Fatal("expected DrainNATS callback to run during graceful drain")
+	}
+
+	if shutErr := rt.Shutdown(context.Background()); shutErr != nil {
+		t.Fatalf("rt.Shutdown: %v", shutErr)
+	}
+	stopSig()
+
+	// Allow HTTP idle connection / runtime cleanup goroutines to wind down and verify zero leaks.
+	httpClient.CloseIdleConnections()
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		runtime.GC()
+		if runtime.NumGoroutine() <= baselineGoroutines {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	buf := make([]byte, 64<<10)
+	n := runtime.Stack(buf, true)
+	t.Fatalf("goroutine leak detected: after=%d > baseline=%d\n%s", runtime.NumGoroutine(), baselineGoroutines, string(buf[:n]))
 }
