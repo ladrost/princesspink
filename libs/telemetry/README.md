@@ -2,8 +2,9 @@
 
 - **Module Path:** `github.com/ladrost/princesspink/libs/telemetry`
 - **Module Version:** [`VERSION`](VERSION) (`0.1.2`, Go module tag format `libs/telemetry/v<VERSION>`)
+- **Changelog:** [`CHANGELOG.md`](CHANGELOG.md)
 - **Go Baseline:** Go 1.27.5+ (standalone Go module verified with `GOWORK=off` in CI; optional local gitignored `go.work`; Linux-only per [`ADR-0023`](../../docs/architecture/ADR-0023-linux-binaries-only-for-dev-test-and-prod.md))
-- **License:** [BSD-3-Clause](../../LICENSE)
+- **License:** [BSD-3-Clause](LICENSE)
 - **Governing Specifications:** [`docs/Concept.md`](../../docs/Concept.md) (§6.1, §6.3, §6.5, §7.1), [`ADR-0003`](../../docs/architecture/ADR-0003-shared-logging-library.md), [`ADR-0004`](../../docs/architecture/ADR-0004-shared-opentelemetry-observability.md), [`ADR-0005`](../../docs/architecture/ADR-0005-shared-grpc-protobuf-contracts.md), [`ADR-0006`](../../docs/architecture/ADR-0006-shared-configuration-library.md), [`ADR-0012`](../../docs/architecture/ADR-0012-private-subnet-isolation-and-encrypted-cloud-communication.md), [`ADR-0014`](../../docs/architecture/ADR-0014-compulsory-go-and-open-source-source-code-documentation.md), [`ADR-0018`](../../docs/architecture/ADR-0018-eco-modus-on-demand-microservice-activation.md), [`ADR-0022`](../../docs/architecture/ADR-0022-websocket-website-ui-counterparts-and-internal-data-transfer.md), [`ADR-0024`](../../docs/architecture/ADR-0024-quantum-safe-cryptography-encryption-at-rest-and-column-field-encryption.md)
 
 ---
@@ -71,7 +72,7 @@ All domain metrics constructed via `MetricBuilder` follow `princesspink_<domain>
 - **Operational Configuration (`libs/config`) Keys Consumed:**
   - `SERVICE_NAME`, `SERVICE_NAMESPACE`, `ENVIRONMENT`, `SERVICE_INSTANCE_ID` (`config.ServiceInfo`)
   - `OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_EXPORTER_OTLP_INSECURE`, `OTEL_EXPORTER_OTLP_TLS_*`, `OTEL_EXPORTER_OTLP_MTLS_ENABLED`, `OTEL_TRACE_SAMPLE_RATIO`, `TELEMETRY_METRICS_ENABLED`, `TELEMETRY_METRICS_TLS_ENABLED`, `TELEMETRY_ADMIN_PORT`, `TELEMETRY_SHUTDOWN_TIMEOUT` (`config.TelemetryConfig`)
-  - `SERVER_HOST`, `SERVER_ADMIN_PORT`, `SERVER_*_TIMEOUT`, `SERVER_TLS_*`, `SERVER_MTLS_ENABLED` (`config.ServerConfig`)
+  - `SERVER_HOST`, `SERVER_ADMIN_PORT`, `SERVER_*_TIMEOUT`, `SERVER_TLS_*`, `SERVER_MTLS_ENABLED`, `TLS_PQ_REQUIRED`, `TLS_ALLOW_PURE_MLKEM1024` (`config.ServerConfig`)
   - `Version`, `Commit`, `BuildDate` (`config.BuildInfo`)
 
 ---
@@ -89,6 +90,9 @@ make doc MODULE=libs/telemetry
 
 # Run race-enabled unit and example tests
 make test-race MODULE=libs/telemetry
+
+# Verify SemVer discovery and VERSION hygiene
+make versions
 
 # Run JetBrains Qodana Go static analysis (when qodana CLI is installed)
 make qodana MODULE=libs/telemetry

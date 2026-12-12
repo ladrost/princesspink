@@ -1,0 +1,27 @@
+# Changelog — `libs/config`
+
+All notable changes to **`libs/config`** will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this shared library adheres independently to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) via [`VERSION`](VERSION) and immutable annotated Go submodule tags (`libs/config/v<MAJOR.MINOR.PATCH>` created after merge via `make tag MODULE=libs/config` — never deleted or force-moved once published to `sum.golang.org`).
+
+## [Unreleased]
+
+<!-- Move entries into a dated release section when bumping libs/config/VERSION. -->
+
+## [0.1.1] - 2026-12-11
+
+### Changed
+
+- Optimized Go struct field alignment across `blocks.go`, `tls.go`, and `transport.go` to satisfy JetBrains Qodana `GoStructLayout` static-analysis checks with zero behavioral changes (`#153`).
+
+## [0.1.0] - 2026-12-09
+
+### Added
+
+- Initial Phase 1 release of `github.com/ladrost/princesspink/libs/config` (`libs/config/v0.1.0`; `P1-03`/`#104`, `P1-21`/`#132`, `P1-25`).
+- Zero-dependency 12-Factor typed loader (`Load[T]`, `LoadWithOptions[T]`) with paired `*_FILE` secret/KEK indirection, `Secret` redaction (`[REDACTED]`), link-time `BuildInfo`, and eleven shared operational blocks (`ServiceInfo`, `ServerConfig`, `WebSocketConfig`, `PostgresConfig`, `EncryptionConfig`, `NATSConfig`, `TelemetryConfig`, `LogConfig`, `SQLiteConfig`, `EcoModeConfig`, `SysAdminAzureConfig`).
+- Fail-fast cloud environment guardrails (`dev`, `staging`, `prod`) enforcing Post-Quantum Hybrid TLS 1.3 / mTLS (`TLS_PQ_REQUIRED=true`, `BuildServerTLSConfig`, `BuildClientTLSConfig`), per-context `EncryptionConfig` key hygiene (`ADR-0024`), PostgreSQL 19+ `verify-full` and `io_method=worker` rejecting removed `io_workers` and forbidden `io_uring` (`ADR-0001`), `ADR-0022` `WebSocketConfig` origin/scheme rules, and `SysAdminAzureConfig` identity rules (`ADR-0016`), plus sibling `configtest` classical and FIPS 204 `ML-DSA` mTLS PKI test fixtures and compulsory `ADR-0014` documentation with runnable `Example*` tests.
+
+[Unreleased]: https://github.com/ladrost/princesspink/compare/libs/config/v0.1.1...HEAD
+[0.1.1]: https://github.com/ladrost/princesspink/compare/libs/config/v0.1.0...libs/config/v0.1.1
+[0.1.0]: https://github.com/ladrost/princesspink/releases/tag/libs/config/v0.1.0

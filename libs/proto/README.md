@@ -2,8 +2,9 @@
 
 - **Module Path:** `github.com/ladrost/princesspink/libs/proto`
 - **Module Version:** [`VERSION`](VERSION) (`0.1.2`, Go module tag format `libs/proto/v<VERSION>`)
+- **Changelog:** [`CHANGELOG.md`](CHANGELOG.md)
 - **Go Baseline:** Go 1.27.5+ (standalone Go module verified with `GOWORK=off` in CI; optional local gitignored `go.work`; Linux-only per [`ADR-0023`](../../docs/architecture/ADR-0023-linux-binaries-only-for-dev-test-and-prod.md))
-- **License:** [BSD-3-Clause](../../LICENSE)
+- **License:** [BSD-3-Clause](LICENSE)
 - **Governing Specifications:** [`docs/api/README.md`](../../docs/api/README.md), [`docs/Concept.md`](../../docs/Concept.md), [`ADR-0003`](../../docs/architecture/ADR-0003-shared-logging-library.md), [`ADR-0004`](../../docs/architecture/ADR-0004-shared-opentelemetry-observability.md), [`ADR-0005`](../../docs/architecture/ADR-0005-shared-grpc-protobuf-contracts.md), [`ADR-0006`](../../docs/architecture/ADR-0006-shared-configuration-library.md), [`ADR-0007`](../../docs/architecture/ADR-0007-shared-uuid-utilities.md), [`ADR-0010`](../../docs/architecture/ADR-0010-user-admin-auth-rbac-and-group-management.md), [`ADR-0012`](../../docs/architecture/ADR-0012-private-subnet-isolation-and-encrypted-cloud-communication.md), [`ADR-0014`](../../docs/architecture/ADR-0014-compulsory-go-and-open-source-source-code-documentation.md), [`ADR-0018`](../../docs/architecture/ADR-0018-eco-modus-on-demand-microservice-activation.md), [`ADR-0024`](../../docs/architecture/ADR-0024-quantum-safe-cryptography-encryption-at-rest-and-column-field-encryption.md), [`ADR-0025`](../../docs/architecture/ADR-0025-eu-gdpr-compliance-and-user-data-subject-rights.md)
 
 ---
@@ -62,7 +63,7 @@ Every microservice builds its gRPC server via `grpcutil.NewServer` and outbound 
 - **Exposed Interfaces:** Internal service-to-service Protobuf/gRPC contracts (`princesspink.common.v1`, `princesspink.useradmin.v1`), `grpc.health.v1.Health`, and `local`/`dev`-only `grpc.reflection.v1.ServerReflection`; zero public HTTP or browser WebSocket endpoints (`ADR-0022`).
 - **Operational Configuration (`libs/config`) Keys Consumed:**
   - `SERVICE_NAME`, `SERVICE_NAMESPACE`, `ENVIRONMENT` (`config.ServiceInfo`)
-  - `SERVER_HOST`, `SERVER_GRPC_PORT`, `SERVER_SHUTDOWN_TIMEOUT`, `SERVER_TLS_ENABLED`, `SERVER_MTLS_ENABLED`, `SERVER_TLS_MIN_VERSION`, `SERVER_TLS_CERT_FILE`, `SERVER_TLS_KEY_FILE`, `SERVER_TLS_CA_FILE`, `SERVER_TLS_INSECURE_SKIP_VERIFY` (`config.ServerConfig`)
+  - `SERVER_HOST`, `SERVER_GRPC_PORT`, `SERVER_SHUTDOWN_TIMEOUT`, `SERVER_TLS_ENABLED`, `SERVER_MTLS_ENABLED`, `SERVER_TLS_MIN_VERSION`, `SERVER_TLS_CERT_FILE`, `SERVER_TLS_KEY_FILE`, `SERVER_TLS_CA_FILE`, `SERVER_TLS_INSECURE_SKIP_VERIFY`, `TLS_PQ_REQUIRED`, `TLS_ALLOW_PURE_MLKEM1024` (`config.ServerConfig`)
   - `Version`, `Commit`, `BuildDate` (`config.BuildInfo`)
 
 ---
@@ -89,6 +90,9 @@ make check MODULE=libs/proto
 
 # Render Go package documentation and verified executable examples
 make doc MODULE=libs/proto
+
+# Verify SemVer discovery and VERSION hygiene
+make versions
 
 # Run JetBrains Qodana Go static analysis (when qodana CLI is installed)
 make qodana MODULE=libs/proto

@@ -12,10 +12,10 @@
 #       * .golangci.yml -> Go Check fan-out across all modules only;
 #       * Makefile, .github/workflows/ci.yml, or push to main -> full-workspace
 #         parallel fan-out across all modules, Protobuf Contracts, and Qodana Go.
-#   - Layered Go quality gates (module VERSION & tagged internal libs/* SemVer
-#     guard, fmt-check, vet, doc, lint, test-race, build, vuln), JetBrains Qodana
-#     Go static analysis (qodana.yaml, failThreshold: 0) with scoped SARIF Code
-#     Scanning upload, Protobuf contract gates (proto-lint, proto-breaking against
+#   - Layered Go quality gates (module VERSION, README.md & CHANGELOG.md DoD,
+#     tagged internal libs/* SemVer guard, fmt-check, vet, doc, lint, test-race,
+#     build, vuln), JetBrains Qodana Go static analysis (qodana.yaml, failThreshold: 0)
+#     with scoped SARIF Code Scanning upload, Protobuf contract gates (proto-lint, proto-breaking against
 #     main, proto-gen-check), deterministic simulation cohort tests (test-sim),
 #     and Linux Docker/Testcontainers integration tests (test-integration with
 #     postgres:19-alpine & NATS JetStream).
@@ -104,6 +104,85 @@ jobs:
               ' "${gomod}"
             )
           done
+
+          exit "${failed}"
+
+      - name: Enforce module README.md, CHANGELOG.md & VERSION DoD (#16)
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          mapfile -t modules < <(
+            {
+              find libs -name go.mod 2>/dev/null || true
+              find services -mindepth 2 -maxdepth 2 -name go.mod 2>/dev/null || true
+            } | sed 's|/go\.mod$||' | sort -u
+          )
+
+          # Also catch any new/modified top-level module directory under libs/* or services/*
+          # in a PR even if go.mod has not been committed yet.
+          declare -A seen_modules=()
+          if [ "${#modules[@]}" -gt 0 ]; then
+            for mod in "${modules[@]}"; do
+              seen_modules["${mod}"]=1
+            done
+          fi
+
+          if [ "${EVENT_NAME}" = "pull_request" ]; then
+            changed_files=()
+            if git rev-parse --verify --quiet HEAD^2 >/dev/null; then
+              mapfile -t changed_files < <(git -c core.quotepath=false diff --name-only --no-renames HEAD^1 HEAD)
+            elif [ -n "${PR_BASE_SHA}" ] && git cat-file -e "${PR_BASE_SHA}^{commit}" 2>/dev/null; then
+              mapfile -t changed_files < <(git -c core.quotepath=false diff --name-only --no-renames "${PR_BASE_SHA}...HEAD")
+            fi
+            for path in "${changed_files[@]}"; do
+              if [[ "${path}" =~ ^(libs|services)/([^/]+)/ ]]; then
+                candidate="${BASH_REMATCH[1]}/${BASH_REMATCH[2]}"
+                if [ -d "${candidate}" ] && [ -z "${seen_modules[${candidate}]+x}" ]; then
+                  modules+=("${candidate}")
+                  seen_modules["${candidate}"]=1
+                fi
+              fi
+            done
+          fi
+
+          semver_re='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
+          failed=0
+          if [ "${#modules[@]}" -gt 0 ]; then
+            for mod in "${modules[@]}"; do
+              if [[ "${mod}" == libs/* ]]; then
+                readme_tpl="docs/templates/lib-README.md"
+                changelog_tpl="docs/templates/lib-CHANGELOG.md"
+              else
+                readme_tpl="docs/templates/service-README.md"
+                changelog_tpl="docs/templates/service-CHANGELOG.md"
+              fi
+
+              if [ ! -s "${mod}/README.md" ]; then
+                echo "::error file=${mod}/README.md::Module ${mod} is missing a non-empty README.md (see ${readme_tpl} and ADR-0014)." >&2
+                failed=1
+              fi
+              if [ ! -s "${mod}/CHANGELOG.md" ]; then
+                echo "::error file=${mod}/CHANGELOG.md::Module ${mod} is missing a non-empty CHANGELOG.md (see ${changelog_tpl} and #16)." >&2
+                failed=1
+              elif ! grep -Eq '^## \[(Unreleased|[0-9]+\.[0-9]+\.[0-9]+)\]' "${mod}/CHANGELOG.md"; then
+                echo "::error file=${mod}/CHANGELOG.md::Module ${mod}/CHANGELOG.md must follow Keep a Changelog with a '## [Unreleased]' or '## [X.Y.Z]' heading (see ${changelog_tpl})." >&2
+                failed=1
+              fi
+              if [ ! -s "${mod}/VERSION" ]; then
+                echo "::error file=${mod}/VERSION::Module ${mod} is missing a single-line SemVer VERSION file (e.g., 0.1.0)." >&2
+                failed=1
+              else
+                line_count="$(awk 'END { print NR }' "${mod}/VERSION")"
+                ver="$(tr -d '\r\n' < "${mod}/VERSION")"
+                if [ "${line_count}" -ne 1 ] || [[ ! "${ver}" =~ ${semver_re} ]]; then
+                  echo "::error file=${mod}/VERSION::Module ${mod}/VERSION must contain a single-line SemVer MAJOR.MINOR.PATCH value." >&2
+                  failed=1
+                fi
+              fi
+            done
+          fi
 
           exit "${failed}"
 
