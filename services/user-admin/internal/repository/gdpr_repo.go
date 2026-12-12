@@ -26,7 +26,68 @@ const (
 	defaultAuditSummaryMaxRows   = 500
 	defaultSessionExportMaxRows  = 500
 	defaultGdprExportMaxRequests = 500
+	defaultGdprPageSize          = 25
+	maxGdprPageSize              = 100
 )
+
+// GdprRequestFilter configures cursor-paginated queries over user_admin.gdpr_requests.
+type GdprRequestFilter struct {
+	// Now provides the reference UTC timestamp for OverdueOnly comparisons.
+	Now time.Time
+
+	// UserID optionally scopes results to a single data subject.
+	UserID *uuid.UserID
+
+	// RequestType optionally filters by statutory GdprRequestType.
+	RequestType *domain.GdprRequestType
+
+	// Status optionally filters by GdprRequestStatus.
+	Status *domain.GdprRequestStatus
+
+	// Cursor returns DSRs strictly older than Cursor (id < cursor) newest first.
+	Cursor *uuid.UUID
+
+	// Limit caps page size (defaults to 25, max 100).
+	Limit int32
+
+	// OverdueOnly restricts results to open DSRs past COALESCE(extended_due_at, due_at).
+	OverdueOnly bool
+}
+
+// GdprRequestPage returns one cursor-paginated page of DSR records.
+type GdprRequestPage struct {
+	// Requests lists matching DSR rows ordered newest first (id DESC).
+	Requests []StoredGdprRequest
+
+	// NextCursor identifies the last returned ID when HasMore is true.
+	NextCursor *uuid.UUID
+
+	// HasMore reports whether additional matching rows exist beyond NextCursor.
+	HasMore bool
+}
+
+// GdprRequestStatusCount holds a bounded (request_type, status) count for
+// low-cardinality Prometheus SLA metrics (zero user_uuid labels).
+type GdprRequestStatusCount struct {
+	// Type classifies the DSR.
+	Type domain.GdprRequestType
+
+	// Status classifies the DSR workflow state.
+	Status domain.GdprRequestStatus
+
+	// Count holds the current number of matching DSR rows.
+	Count int64
+}
+
+// GdprSLAMetricCounts summarizes platform-wide GDPR DSR counts and overdue SLA
+// breaches without any personal or high-cardinality identifiers.
+type GdprSLAMetricCounts struct {
+	// StatusCounts groups all DSR rows by (request_type, status).
+	StatusCounts []GdprRequestStatusCount
+
+	// OverdueCount counts open DSRs past their effective Art. 12(3) deadline.
+	OverdueCount int64
+}
 
 // StoredGdprRequest represents a persisted row in user_admin.gdpr_requests
 // before per-user PII decryption of UserStatementEnc (ADR-0024, ADR-0025).
@@ -420,88 +481,11 @@ func (r *GdprRepository) CreateAccessExportRequestAndArtifact(
 		return StoredGdprRequest{}, StoredGdprExportArtifact{}, fmt.Errorf("%w: invalid access export persistence parameters", domain.ErrInvalidArgument)
 	}
 
-	requestedAt := req.RequestedAt.UTC()
-	if requestedAt.IsZero() {
-		requestedAt = time.Now().UTC()
+	persistedReq, err := r.CreateGdprRequest(ctx, db, req)
+	if err != nil {
+		return StoredGdprRequest{}, StoredGdprExportArtifact{}, err
 	}
-	dueAt := req.DueAt.UTC()
-	if dueAt.IsZero() {
-		dueAt = requestedAt.Add(30 * 24 * time.Hour)
-	}
-	updatedAt := req.UpdatedAt.UTC()
-	if updatedAt.IsZero() {
-		updatedAt = requestedAt
-	}
-
-	var resolutionEnc []byte
-	if req.ResolutionReason != "" {
-		var err error
-		resolutionEnc, err = r.sealColumnText(ctx, gdprRequestsTableName, gdprRequestsResolutionCol, req.ID.String(), req.ResolutionReason)
-		if err != nil {
-			return StoredGdprRequest{}, StoredGdprExportArtifact{}, err
-		}
-	}
-
-	var legalHoldArg *string
-	if req.LegalHoldBasis != nil {
-		v := req.LegalHoldBasis.String()
-		legalHoldArg = &v
-	}
-	var groundsArg *string
-	if req.GroundsCode != "" {
-		v := req.GroundsCode
-		groundsArg = &v
-	}
-
-	const insertReqSQL = `
-		INSERT INTO user_admin.gdpr_requests (
-			id,
-			user_id,
-			request_type,
-			status,
-			grounds_code,
-			user_statement_enc,
-			resolution_reason_enc,
-			legal_hold_basis,
-			requested_by_actor_id,
-			resolved_by_admin_id,
-			requested_at,
-			due_at,
-			extended_due_at,
-			execute_after,
-			completed_at,
-			updated_at
-		)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
-	`
-	var adminArg *string
-	if req.ResolvedByAdminID != nil && !req.ResolvedByAdminID.IsNil() {
-		v := req.ResolvedByAdminID.String()
-		adminArg = &v
-	}
-
-	if _, err := db.Exec(
-		ctx,
-		insertReqSQL,
-		req.ID.String(),
-		req.UserID.String(),
-		string(req.Type),
-		string(req.Status),
-		groundsArg,
-		req.UserStatementEnc,
-		resolutionEnc,
-		legalHoldArg,
-		req.RequestedByActorID.String(),
-		adminArg,
-		requestedAt,
-		dueAt,
-		req.ExtendedDueAt,
-		req.ExecuteAfter,
-		req.CompletedAt,
-		updatedAt,
-	); err != nil {
-		return StoredGdprRequest{}, StoredGdprExportArtifact{}, fmt.Errorf("insert user_admin.gdpr_requests: %w", MapPGError(err))
-	}
+	requestedAt := persistedReq.RequestedAt
 
 	contexts := artifact.IncludedContexts
 	if len(contexts) == 0 {
@@ -566,15 +550,12 @@ func (r *GdprRepository) CreateAccessExportRequestAndArtifact(
 		return StoredGdprRequest{}, StoredGdprExportArtifact{}, fmt.Errorf("insert user_admin.gdpr_export_artifacts: %w", MapPGError(err))
 	}
 
-	req.RequestedAt = requestedAt
-	req.DueAt = dueAt
-	req.UpdatedAt = updatedAt
 	artifact.ExportFormat = exportFormat
 	artifact.ExportSchemaVersion = schemaVer
 	artifact.IncludedContexts = append([]string(nil), contexts...)
 	artifact.GeneratedAt = generatedAt
 	artifact.ExpiresAt = expiresAt
-	return req, artifact, nil
+	return persistedReq, artifact, nil
 }
 
 // GetGdprRequestByID fetches a single DSR row and its Art. 19 downstream
@@ -606,6 +587,802 @@ func (r *GdprRepository) GetGdprRequestByID(ctx context.Context, db DBTX, reques
 	}
 	rec.RecipientAcknowledgments = acks
 	return rec, nil
+}
+
+// CreateGdprRequest inserts a tracked DSR into user_admin.gdpr_requests.
+// Partial unique index idx_gdpr_requests_one_open_per_type maps concurrent
+// duplicate open DSRs of the same type cleanly to [domain.ErrConflict].
+func (r *GdprRepository) CreateGdprRequest(ctx context.Context, db DBTX, req StoredGdprRequest) (StoredGdprRequest, error) {
+	if db == nil {
+		db = r.pool
+	}
+	if req.ID.IsNil() || req.UserID.IsNil() || req.RequestedByActorID.IsNil() || !req.Type.IsValid() || !req.Status.IsValid() {
+		return StoredGdprRequest{}, fmt.Errorf("%w: invalid gdpr_requests record", domain.ErrInvalidArgument)
+	}
+	requestedAt := req.RequestedAt.UTC()
+	if requestedAt.IsZero() {
+		requestedAt = time.Now().UTC()
+	}
+	dueAt := req.DueAt.UTC()
+	if dueAt.IsZero() {
+		dueAt = requestedAt.Add(30 * 24 * time.Hour)
+	}
+	updatedAt := req.UpdatedAt.UTC()
+	if updatedAt.IsZero() {
+		updatedAt = requestedAt
+	}
+
+	args, err := r.prepareGdprRequestWriteArgs(ctx, req)
+	if err != nil {
+		return StoredGdprRequest{}, err
+	}
+
+	const insertSQL = `
+		INSERT INTO user_admin.gdpr_requests (
+			id,
+			user_id,
+			request_type,
+			status,
+			grounds_code,
+			user_statement_enc,
+			resolution_reason_enc,
+			legal_hold_basis,
+			requested_by_actor_id,
+			resolved_by_admin_id,
+			requested_at,
+			due_at,
+			extended_due_at,
+			execute_after,
+			completed_at,
+			updated_at
+		)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
+	`
+	if _, err := db.Exec(
+		ctx,
+		insertSQL,
+		req.ID.String(),
+		req.UserID.String(),
+		req.Type.String(),
+		req.Status.String(),
+		args.grounds,
+		req.UserStatementEnc,
+		args.resolutionEnc,
+		args.legalHold,
+		req.RequestedByActorID.String(),
+		args.resolvedByAdmin,
+		requestedAt,
+		dueAt,
+		utcTimePtr(req.ExtendedDueAt),
+		utcTimePtr(req.ExecuteAfter),
+		utcTimePtr(req.CompletedAt),
+		updatedAt,
+	); err != nil {
+		return StoredGdprRequest{}, fmt.Errorf("insert user_admin.gdpr_requests: %w", MapPGError(err))
+	}
+
+	req.RequestedAt = requestedAt
+	req.DueAt = dueAt
+	req.UpdatedAt = updatedAt
+	req.ExtendedDueAt = utcTimePtr(req.ExtendedDueAt)
+	req.ExecuteAfter = utcTimePtr(req.ExecuteAfter)
+	req.CompletedAt = utcTimePtr(req.CompletedAt)
+	return req, nil
+}
+
+// GetGdprRequestByIDForUpdate locks and fetches a single DSR row and its
+// Art. 19 downstream recipient acknowledgments inside db.
+func (r *GdprRepository) GetGdprRequestByIDForUpdate(ctx context.Context, db DBTX, requestID uuid.UUID) (StoredGdprRequest, error) {
+	if db == nil {
+		db = r.pool
+	}
+	if requestID.IsNil() {
+		return StoredGdprRequest{}, fmt.Errorf("%w: request_id must not be nil", domain.ErrInvalidArgument)
+	}
+	const querySQL = `
+		SELECT
+			id, user_id, request_type, status, grounds_code,
+			user_statement_enc, resolution_reason_enc, legal_hold_basis,
+			requested_by_actor_id, resolved_by_admin_id,
+			requested_at, due_at, extended_due_at, execute_after,
+			completed_at, updated_at
+		FROM user_admin.gdpr_requests
+		WHERE id = $1
+		FOR UPDATE
+	`
+	rec, err := r.scanStoredGdprRequest(ctx, db.QueryRow(ctx, querySQL, requestID.String()))
+	if err != nil {
+		return StoredGdprRequest{}, err
+	}
+	acks, err := r.listRecipientAcksByRequestID(ctx, db, requestID)
+	if err != nil {
+		return StoredGdprRequest{}, err
+	}
+	rec.RecipientAcknowledgments = acks
+	return rec, nil
+}
+
+// GetOpenGdprRequestByUserAndTypeForUpdate locks and returns the currently open
+// DSR (PENDING, IN_PROGRESS, or GRACE_PERIOD) for (userID, reqType), if any.
+func (r *GdprRepository) GetOpenGdprRequestByUserAndTypeForUpdate(
+	ctx context.Context,
+	db DBTX,
+	userID uuid.UserID,
+	reqType domain.GdprRequestType,
+) (StoredGdprRequest, error) {
+	if db == nil {
+		db = r.pool
+	}
+	if userID.IsNil() || !reqType.IsValid() {
+		return StoredGdprRequest{}, fmt.Errorf("%w: valid user_id and request_type are required", domain.ErrInvalidArgument)
+	}
+	const querySQL = `
+		SELECT
+			id, user_id, request_type, status, grounds_code,
+			user_statement_enc, resolution_reason_enc, legal_hold_basis,
+			requested_by_actor_id, resolved_by_admin_id,
+			requested_at, due_at, extended_due_at, execute_after,
+			completed_at, updated_at
+		FROM user_admin.gdpr_requests
+		WHERE user_id = $1
+		  AND request_type = $2
+		  AND status IN ('PENDING', 'IN_PROGRESS', 'GRACE_PERIOD')
+		ORDER BY requested_at DESC, id DESC
+		LIMIT 1
+		FOR UPDATE
+	`
+	rec, err := r.scanStoredGdprRequest(ctx, db.QueryRow(ctx, querySQL, userID.String(), reqType.String()))
+	if err != nil {
+		return StoredGdprRequest{}, err
+	}
+	acks, err := r.listRecipientAcksByRequestID(ctx, db, rec.ID)
+	if err != nil {
+		return StoredGdprRequest{}, err
+	}
+	rec.RecipientAcknowledgments = acks
+	return rec, nil
+}
+
+// UpdateGdprRequest persists status, deadline, resolution rationale, and
+// legal-hold transitions on an existing user_admin.gdpr_requests row.
+func (r *GdprRepository) UpdateGdprRequest(ctx context.Context, db DBTX, req StoredGdprRequest) (StoredGdprRequest, error) {
+	if db == nil {
+		db = r.pool
+	}
+	if req.ID.IsNil() || !req.Status.IsValid() {
+		return StoredGdprRequest{}, fmt.Errorf("%w: invalid gdpr_requests update", domain.ErrInvalidArgument)
+	}
+	updatedAt := req.UpdatedAt.UTC()
+	if updatedAt.IsZero() {
+		updatedAt = time.Now().UTC()
+	}
+
+	args, err := r.prepareGdprRequestWriteArgs(ctx, req)
+	if err != nil {
+		return StoredGdprRequest{}, err
+	}
+
+	const updateSQL = `
+		UPDATE user_admin.gdpr_requests
+		SET status = $2,
+		    grounds_code = $3,
+		    resolution_reason_enc = $4,
+		    legal_hold_basis = $5,
+		    resolved_by_admin_id = $6,
+		    extended_due_at = $7,
+		    execute_after = $8,
+		    completed_at = $9,
+		    updated_at = $10
+		WHERE id = $1
+		RETURNING
+			id, user_id, request_type, status, grounds_code,
+			user_statement_enc, resolution_reason_enc, legal_hold_basis,
+			requested_by_actor_id, resolved_by_admin_id,
+			requested_at, due_at, extended_due_at, execute_after,
+			completed_at, updated_at
+	`
+	updated, err := r.scanStoredGdprRequest(ctx, db.QueryRow(
+		ctx,
+		updateSQL,
+		req.ID.String(),
+		req.Status.String(),
+		args.grounds,
+		args.resolutionEnc,
+		args.legalHold,
+		args.resolvedByAdmin,
+		utcTimePtr(req.ExtendedDueAt),
+		utcTimePtr(req.ExecuteAfter),
+		utcTimePtr(req.CompletedAt),
+		updatedAt,
+	))
+	if err != nil {
+		return StoredGdprRequest{}, err
+	}
+	acks, err := r.listRecipientAcksByRequestID(ctx, db, updated.ID)
+	if err != nil {
+		return StoredGdprRequest{}, err
+	}
+	updated.RecipientAcknowledgments = acks
+	return updated, nil
+}
+
+type gdprRequestWriteArgs struct {
+	grounds         *string
+	legalHold       *string
+	resolvedByAdmin *string
+	resolutionEnc   []byte
+}
+
+func (r *GdprRepository) prepareGdprRequestWriteArgs(ctx context.Context, req StoredGdprRequest) (gdprRequestWriteArgs, error) {
+	var out gdprRequestWriteArgs
+	if req.ResolutionReason != "" {
+		enc, err := r.sealColumnText(ctx, gdprRequestsTableName, gdprRequestsResolutionCol, req.ID.String(), req.ResolutionReason)
+		if err != nil {
+			return gdprRequestWriteArgs{}, err
+		}
+		out.resolutionEnc = enc
+	}
+	if req.GroundsCode != "" {
+		out.grounds = &req.GroundsCode
+	}
+	if req.LegalHoldBasis != nil && req.LegalHoldBasis.IsValid() {
+		s := req.LegalHoldBasis.String()
+		out.legalHold = &s
+	}
+	if req.ResolvedByAdminID != nil && !req.ResolvedByAdminID.IsNil() {
+		s := req.ResolvedByAdminID.String()
+		out.resolvedByAdmin = &s
+	}
+	return out, nil
+}
+
+// ListGdprRequests executes a cursor-paginated query over user_admin.gdpr_requests
+// ordered newest first (id DESC) with optional user, type, status, and overdue filters.
+func (r *GdprRepository) ListGdprRequests(ctx context.Context, db DBTX, filter GdprRequestFilter) (GdprRequestPage, error) {
+	if db == nil {
+		db = r.pool
+	}
+	limit := filter.Limit
+	if limit <= 0 {
+		limit = defaultGdprPageSize
+	}
+	if limit > maxGdprPageSize {
+		limit = maxGdprPageSize
+	}
+
+	var (
+		userArg   *string
+		typeArg   *string
+		statusArg *string
+		cursorArg *string
+		nowArg    time.Time
+	)
+	if filter.UserID != nil {
+		if filter.UserID.IsNil() {
+			return GdprRequestPage{}, fmt.Errorf("%w: user_id filter must not be nil", domain.ErrInvalidArgument)
+		}
+		s := filter.UserID.String()
+		userArg = &s
+	}
+	if filter.RequestType != nil {
+		if !filter.RequestType.IsValid() {
+			return GdprRequestPage{}, fmt.Errorf("%w: invalid request_type filter", domain.ErrInvalidArgument)
+		}
+		s := filter.RequestType.String()
+		typeArg = &s
+	}
+	if filter.Status != nil {
+		if !filter.Status.IsValid() {
+			return GdprRequestPage{}, fmt.Errorf("%w: invalid status filter", domain.ErrInvalidArgument)
+		}
+		s := filter.Status.String()
+		statusArg = &s
+	}
+	if filter.Cursor != nil {
+		if filter.Cursor.IsNil() {
+			return GdprRequestPage{}, fmt.Errorf("%w: cursor must not be nil", domain.ErrInvalidArgument)
+		}
+		s := filter.Cursor.String()
+		cursorArg = &s
+	}
+	nowArg = filter.Now.UTC()
+	if nowArg.IsZero() {
+		nowArg = time.Now().UTC()
+	}
+
+	const listSQL = `
+		SELECT
+			id, user_id, request_type, status, grounds_code,
+			user_statement_enc, resolution_reason_enc, legal_hold_basis,
+			requested_by_actor_id, resolved_by_admin_id,
+			requested_at, due_at, extended_due_at, execute_after,
+			completed_at, updated_at
+		FROM user_admin.gdpr_requests
+		WHERE ($1::uuid IS NULL OR user_id = $1)
+		  AND ($2::text IS NULL OR request_type = $2)
+		  AND ($3::text IS NULL OR status = $3)
+		  AND (
+			NOT $4::boolean
+			OR (status IN ('PENDING', 'IN_PROGRESS', 'GRACE_PERIOD') AND COALESCE(extended_due_at, due_at) < $5)
+		  )
+		  AND ($6::uuid IS NULL OR id < $6)
+		ORDER BY id DESC
+		LIMIT $7
+	`
+	rows, err := db.Query(ctx, listSQL, userArg, typeArg, statusArg, filter.OverdueOnly, nowArg, cursorArg, limit+1)
+	if err != nil {
+		return GdprRequestPage{}, fmt.Errorf("list user_admin.gdpr_requests: %w", MapPGError(err))
+	}
+
+	items := make([]StoredGdprRequest, 0, limit)
+	for rows.Next() {
+		rec, scanErr := r.scanStoredGdprRequest(ctx, rows)
+		if scanErr != nil {
+			rows.Close()
+			return GdprRequestPage{}, scanErr
+		}
+		items = append(items, rec)
+	}
+	if iterErr := rows.Err(); iterErr != nil {
+		rows.Close()
+		return GdprRequestPage{}, fmt.Errorf("iterate user_admin.gdpr_requests: %w", iterErr)
+	}
+	rows.Close()
+
+	var (
+		hasMore    bool
+		nextCursor *uuid.UUID
+	)
+	if len(items) > int(limit) {
+		hasMore = true
+		items = items[:limit]
+	}
+	if hasMore && len(items) > 0 {
+		lastID := items[len(items)-1].ID
+		nextCursor = &lastID
+	}
+
+	for i := range items {
+		acks, ackErr := r.listRecipientAcksByRequestID(ctx, db, items[i].ID)
+		if ackErr != nil {
+			return GdprRequestPage{}, ackErr
+		}
+		items[i].RecipientAcknowledgments = acks
+	}
+
+	return GdprRequestPage{
+		Requests:   items,
+		NextCursor: nextCursor,
+		HasMore:    hasMore,
+	}, nil
+}
+
+// SeedRecipientAcknowledgments inserts initial PENDING Art. 19 recipient rows
+// for requestID idempotently and returns the full ordered list.
+func (r *GdprRepository) SeedRecipientAcknowledgments(
+	ctx context.Context,
+	db DBTX,
+	requestID uuid.UUID,
+	services []string,
+	now time.Time,
+) ([]domain.GdprRecipientAcknowledgment, error) {
+	if db == nil {
+		db = r.pool
+	}
+	if requestID.IsNil() {
+		return nil, fmt.Errorf("%w: request_id must not be nil", domain.ErrInvalidArgument)
+	}
+	ts := now.UTC()
+	if ts.IsZero() {
+		ts = time.Now().UTC()
+	}
+	const insertSQL = `
+		INSERT INTO user_admin.gdpr_recipient_acknowledgments (
+			request_id, recipient_service, status, updated_at
+		) VALUES ($1, $2, 'PENDING', $3)
+		ON CONFLICT (request_id, recipient_service) DO NOTHING
+	`
+	for _, svc := range services {
+		if _, err := db.Exec(ctx, insertSQL, requestID.String(), svc, ts); err != nil {
+			return nil, fmt.Errorf("seed gdpr_recipient_acknowledgments (%s): %w", svc, MapPGError(err))
+		}
+	}
+	return r.listRecipientAcksByRequestID(ctx, db, requestID)
+}
+
+// UpsertRecipientAcknowledgment persists a downstream microservice Art. 19
+// acknowledgment (ACKNOWLEDGED or FAILED) for requestID.
+func (r *GdprRepository) UpsertRecipientAcknowledgment(
+	ctx context.Context,
+	db DBTX,
+	ack domain.GdprRecipientAcknowledgment,
+) (domain.GdprRecipientAcknowledgment, error) {
+	if db == nil {
+		db = r.pool
+	}
+	if ack.RequestID.IsNil() || ack.RecipientService == "" || !ack.Status.IsValid() {
+		return domain.GdprRecipientAcknowledgment{}, fmt.Errorf("%w: invalid recipient acknowledgment", domain.ErrInvalidArgument)
+	}
+	updatedAt := ack.UpdatedAt.UTC()
+	if updatedAt.IsZero() {
+		updatedAt = time.Now().UTC()
+	}
+	var svcVerArg *string
+	if ack.ServiceVersion != "" {
+		svcVerArg = &ack.ServiceVersion
+	}
+
+	const upsertSQL = `
+		INSERT INTO user_admin.gdpr_recipient_acknowledgments (
+			request_id, recipient_service, status, service_version, acknowledged_at, updated_at
+		) VALUES ($1, $2, $3, $4, $5, $6)
+		ON CONFLICT (request_id, recipient_service) DO UPDATE
+		SET status = EXCLUDED.status,
+		    service_version = EXCLUDED.service_version,
+		    acknowledged_at = EXCLUDED.acknowledged_at,
+		    updated_at = EXCLUDED.updated_at
+		RETURNING request_id, recipient_service, status, service_version, acknowledged_at, updated_at
+	`
+	var (
+		rawReqID   string
+		rawService string
+		rawStatus  string
+		svcVer     *string
+		ackAt      *time.Time
+		persisted  time.Time
+	)
+	if err := db.QueryRow(
+		ctx,
+		upsertSQL,
+		ack.RequestID.String(),
+		ack.RecipientService,
+		ack.Status.String(),
+		svcVerArg,
+		utcTimePtr(ack.AcknowledgedAt),
+		updatedAt,
+	).Scan(&rawReqID, &rawService, &rawStatus, &svcVer, &ackAt, &persisted); err != nil {
+		return domain.GdprRecipientAcknowledgment{}, fmt.Errorf("upsert gdpr_recipient_acknowledgments: %w", MapPGError(err))
+	}
+	parsedReqID, err := uuid.ParseNonNil(rawReqID)
+	if err != nil {
+		return domain.GdprRecipientAcknowledgment{}, fmt.Errorf("parse ack request_id: %w", err)
+	}
+	ver := ""
+	if svcVer != nil {
+		ver = *svcVer
+	}
+	return domain.GdprRecipientAcknowledgment{
+		RequestID:        parsedReqID,
+		RecipientService: rawService,
+		Status:           domain.GdprRecipientAckStatus(rawStatus),
+		ServiceVersion:   ver,
+		AcknowledgedAt:   utcTimePtr(ackAt),
+		UpdatedAt:        persisted.UTC(),
+	}, nil
+}
+
+// PurgeUserExportArtifactsForErasure wipes payload_enc to NULL and stamps
+// purged_at on all unpurged export bundles owned by userID during Art. 17 erasure.
+func (r *GdprRepository) PurgeUserExportArtifactsForErasure(ctx context.Context, db DBTX, userID uuid.UserID, purgedAt time.Time) (int64, error) {
+	if db == nil {
+		db = r.pool
+	}
+	if userID.IsNil() {
+		return 0, fmt.Errorf("%w: user_id must not be nil", domain.ErrInvalidArgument)
+	}
+	const purgeSQL = `
+		UPDATE user_admin.gdpr_export_artifacts
+		SET payload_enc = NULL,
+		    payload_sha384 = NULL,
+		    payload_size_bytes = NULL,
+		    purged_at = $2
+		WHERE user_id = $1
+		  AND purged_at IS NULL
+	`
+	tag, err := db.Exec(ctx, purgeSQL, userID.String(), purgedAt.UTC())
+	if err != nil {
+		return 0, fmt.Errorf("purge user gdpr_export_artifacts for erasure: %w", MapPGError(err))
+	}
+	return tag.RowsAffected(), nil
+}
+
+// ScrubUserGdprRequestsForErasure clears user_statement_enc across all DSR rows
+// belonging to userID and closes any other open non-erasure DSRs superseded by
+// irreversible Art. 17 erasure.
+func (r *GdprRepository) ScrubUserGdprRequestsForErasure(
+	ctx context.Context,
+	db DBTX,
+	userID uuid.UserID,
+	excludeRequestID uuid.UUID,
+	closedReason string,
+	now time.Time,
+) (int64, error) {
+	if db == nil {
+		db = r.pool
+	}
+	if userID.IsNil() {
+		return 0, fmt.Errorf("%w: user_id must not be nil", domain.ErrInvalidArgument)
+	}
+	ts := now.UTC()
+	const scrubStmtSQL = `
+		UPDATE user_admin.gdpr_requests
+		SET user_statement_enc = NULL,
+		    updated_at = $2
+		WHERE user_id = $1
+		  AND user_statement_enc IS NOT NULL
+	`
+	tag, err := db.Exec(ctx, scrubStmtSQL, userID.String(), ts)
+	if err != nil {
+		return 0, fmt.Errorf("scrub user_statement_enc for erasure: %w", MapPGError(err))
+	}
+	scrubbed := tag.RowsAffected()
+
+	const listOpenOthersSQL = `
+		SELECT id
+		FROM user_admin.gdpr_requests
+		WHERE user_id = $1
+		  AND id <> $2
+		  AND status IN ('PENDING', 'IN_PROGRESS')
+		FOR UPDATE
+	`
+	rows, err := db.Query(ctx, listOpenOthersSQL, userID.String(), excludeRequestID.String())
+	if err != nil {
+		return scrubbed, fmt.Errorf("select open non-erasure gdpr_requests: %w", MapPGError(err))
+	}
+	var openIDs []uuid.UUID
+	for rows.Next() {
+		var rawID string
+		if scanErr := rows.Scan(&rawID); scanErr != nil {
+			rows.Close()
+			return scrubbed, fmt.Errorf("scan open non-erasure gdpr_request id: %w", scanErr)
+		}
+		parsedID, parseErr := uuid.ParseNonNil(rawID)
+		if parseErr != nil {
+			rows.Close()
+			return scrubbed, fmt.Errorf("parse open non-erasure gdpr_request id: %w", parseErr)
+		}
+		openIDs = append(openIDs, parsedID)
+	}
+	if iterErr := rows.Err(); iterErr != nil {
+		rows.Close()
+		return scrubbed, fmt.Errorf("iterate open non-erasure gdpr_requests: %w", iterErr)
+	}
+	rows.Close()
+
+	for _, id := range openIDs {
+		reasonEnc, sealErr := r.sealColumnText(ctx, gdprRequestsTableName, gdprRequestsResolutionCol, id.String(), closedReason)
+		if sealErr != nil {
+			return scrubbed, sealErr
+		}
+		const closeSQL = `
+			UPDATE user_admin.gdpr_requests
+			SET status = 'COMPLETED',
+			    resolution_reason_enc = $2,
+			    completed_at = $3,
+			    updated_at = $3
+			WHERE id = $1
+			  AND status IN ('PENDING', 'IN_PROGRESS')
+		`
+		if _, updErr := db.Exec(ctx, closeSQL, id.String(), reasonEnc, ts); updErr != nil {
+			return scrubbed, fmt.Errorf("close superseded non-erasure gdpr_request: %w", MapPGError(updErr))
+		}
+	}
+
+	return scrubbed, nil
+}
+
+// ListDueScheduledErasureIDs returns up to limit GRACE_PERIOD ERASURE DSR IDs
+// whose execute_after <= now ordered oldest due first (ADR-0025).
+func (r *GdprRepository) ListDueScheduledErasureIDs(ctx context.Context, db DBTX, now time.Time, limit int) ([]uuid.UUID, error) {
+	if db == nil {
+		db = r.pool
+	}
+	if limit <= 0 {
+		return nil, fmt.Errorf("%w: limit must be > 0", domain.ErrInvalidArgument)
+	}
+	const querySQL = `
+		SELECT id
+		FROM user_admin.gdpr_requests
+		WHERE request_type = 'ERASURE'
+		  AND status = 'GRACE_PERIOD'
+		  AND execute_after IS NOT NULL
+		  AND execute_after <= $1
+		ORDER BY execute_after ASC, id ASC
+		LIMIT $2
+	`
+	rows, err := db.Query(ctx, querySQL, now.UTC(), limit)
+	if err != nil {
+		return nil, fmt.Errorf("list due scheduled erasures: %w", MapPGError(err))
+	}
+	defer rows.Close()
+
+	ids := make([]uuid.UUID, 0)
+	for rows.Next() {
+		var rawID string
+		if scanErr := rows.Scan(&rawID); scanErr != nil {
+			return nil, fmt.Errorf("scan due scheduled erasure id: %w", scanErr)
+		}
+		parsedID, parseErr := uuid.ParseNonNil(rawID)
+		if parseErr != nil {
+			return nil, fmt.Errorf("parse due scheduled erasure id: %w", parseErr)
+		}
+		ids = append(ids, parsedID)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate due scheduled erasures: %w", err)
+	}
+	return ids, nil
+}
+
+// LockDueScheduledErasureForUpdate claims a single due GRACE_PERIOD ERASURE DSR
+// with FOR UPDATE SKIP LOCKED so concurrent gdpr-sweep replicas never collide.
+func (r *GdprRepository) LockDueScheduledErasureForUpdate(
+	ctx context.Context,
+	db DBTX,
+	requestID uuid.UUID,
+	now time.Time,
+) (StoredGdprRequest, error) {
+	if db == nil {
+		db = r.pool
+	}
+	if requestID.IsNil() {
+		return StoredGdprRequest{}, fmt.Errorf("%w: request_id must not be nil", domain.ErrInvalidArgument)
+	}
+	const querySQL = `
+		SELECT
+			id, user_id, request_type, status, grounds_code,
+			user_statement_enc, resolution_reason_enc, legal_hold_basis,
+			requested_by_actor_id, resolved_by_admin_id,
+			requested_at, due_at, extended_due_at, execute_after,
+			completed_at, updated_at
+		FROM user_admin.gdpr_requests
+		WHERE id = $1
+		  AND request_type = 'ERASURE'
+		  AND status = 'GRACE_PERIOD'
+		  AND execute_after IS NOT NULL
+		  AND execute_after <= $2
+		FOR UPDATE SKIP LOCKED
+	`
+	rec, err := r.scanStoredGdprRequest(ctx, db.QueryRow(ctx, querySQL, requestID.String(), now.UTC()))
+	if err != nil {
+		return StoredGdprRequest{}, err
+	}
+	acks, err := r.listRecipientAcksByRequestID(ctx, db, requestID)
+	if err != nil {
+		return StoredGdprRequest{}, err
+	}
+	rec.RecipientAcknowledgments = acks
+	return rec, nil
+}
+
+// PurgeExpiredExportArtifacts wipes payload_enc to NULL and sets purged_at on up
+// to limit expired gdpr_export_artifacts (> 72h TTL) using FOR UPDATE SKIP LOCKED.
+func (r *GdprRepository) PurgeExpiredExportArtifacts(ctx context.Context, db DBTX, now time.Time, limit int) (int64, error) {
+	if db == nil {
+		db = r.pool
+	}
+	if limit <= 0 {
+		return 0, fmt.Errorf("%w: limit must be > 0", domain.ErrInvalidArgument)
+	}
+	const purgeSQL = `
+		WITH stale AS (
+			SELECT id
+			FROM user_admin.gdpr_export_artifacts
+			WHERE purged_at IS NULL
+			  AND expires_at <= $1
+			ORDER BY expires_at ASC, id ASC
+			LIMIT $2
+			FOR UPDATE SKIP LOCKED
+		)
+		UPDATE user_admin.gdpr_export_artifacts AS a
+		SET payload_enc = NULL,
+		    payload_sha384 = NULL,
+		    payload_size_bytes = NULL,
+		    purged_at = $1
+		FROM stale
+		WHERE a.id = stale.id
+	`
+	tag, err := db.Exec(ctx, purgeSQL, now.UTC(), limit)
+	if err != nil {
+		return 0, fmt.Errorf("purge expired gdpr_export_artifacts: %w", MapPGError(err))
+	}
+	return tag.RowsAffected(), nil
+}
+
+// CollectGdprSLAMetrics returns strictly aggregate counts grouped by
+// (request_type, status) and overdue open request count for low-cardinality
+// Prometheus observability (ADR-0025).
+func (r *GdprRepository) CollectGdprSLAMetrics(ctx context.Context, db DBTX, now time.Time) (GdprSLAMetricCounts, error) {
+	if db == nil {
+		db = r.pool
+	}
+	const groupSQL = `
+		SELECT request_type, status, COUNT(*)
+		FROM user_admin.gdpr_requests
+		GROUP BY request_type, status
+		ORDER BY request_type ASC, status ASC
+	`
+	rows, err := db.Query(ctx, groupSQL)
+	if err != nil {
+		return GdprSLAMetricCounts{}, fmt.Errorf("collect gdpr request status counts: %w", MapPGError(err))
+	}
+	counts := make([]GdprRequestStatusCount, 0)
+	for rows.Next() {
+		var (
+			rawType   string
+			rawStatus string
+			cnt       int64
+		)
+		if scanErr := rows.Scan(&rawType, &rawStatus, &cnt); scanErr != nil {
+			rows.Close()
+			return GdprSLAMetricCounts{}, fmt.Errorf("scan gdpr status count: %w", scanErr)
+		}
+		counts = append(counts, GdprRequestStatusCount{
+			Type:   domain.GdprRequestType(rawType),
+			Status: domain.GdprRequestStatus(rawStatus),
+			Count:  cnt,
+		})
+	}
+	if iterErr := rows.Err(); iterErr != nil {
+		rows.Close()
+		return GdprSLAMetricCounts{}, fmt.Errorf("iterate gdpr status counts: %w", iterErr)
+	}
+	rows.Close()
+
+	const overdueSQL = `
+		SELECT COUNT(*)
+		FROM user_admin.gdpr_requests
+		WHERE status IN ('PENDING', 'IN_PROGRESS', 'GRACE_PERIOD')
+		  AND COALESCE(extended_due_at, due_at) < $1
+	`
+	var overdue int64
+	if err := db.QueryRow(ctx, overdueSQL, now.UTC()).Scan(&overdue); err != nil {
+		return GdprSLAMetricCounts{}, fmt.Errorf("count overdue gdpr_requests: %w", MapPGError(err))
+	}
+
+	return GdprSLAMetricCounts{
+		StatusCounts: counts,
+		OverdueCount: overdue,
+	}, nil
+}
+
+// WithSweepAdvisoryLock acquires a session-level PostgreSQL advisory lock on a
+// pinned *pgxpool.Conn for lockID, invokes fn while holding that lock (skipping
+// execution without error if another replica holds it), and releases the lock
+// on the exact same connection before returning the connection to the pool.
+func (r *GdprRepository) WithSweepAdvisoryLock(
+	ctx context.Context,
+	lockID int64,
+	fn func(ctx context.Context) error,
+) (acquired bool, err error) {
+	if r == nil || r.pool == nil {
+		return false, fmt.Errorf("%w: postgres pool is nil", domain.ErrInvalidArgument)
+	}
+	if fn == nil {
+		return false, fmt.Errorf("%w: sweep callback is nil", domain.ErrInvalidArgument)
+	}
+
+	conn, err := r.pool.Acquire(ctx)
+	if err != nil {
+		return false, fmt.Errorf("acquire pgx connection for gdpr-sweep advisory lock: %w", err)
+	}
+	defer conn.Release()
+
+	var ok bool
+	if err := conn.QueryRow(ctx, `SELECT pg_try_advisory_lock($1)`, lockID).Scan(&ok); err != nil {
+		return false, fmt.Errorf("acquire gdpr-sweep advisory lock: %w", MapPGError(err))
+	}
+	if !ok {
+		return false, nil
+	}
+	defer func() {
+		unlockCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		var unlocked bool
+		_ = conn.QueryRow(unlockCtx, `SELECT pg_advisory_unlock($1)`, lockID).Scan(&unlocked) //nolint:errcheck // best-effort unlock on pinned conn before Release
+	}()
+
+	return true, fn(ctx)
 }
 
 // GetExportArtifactByRequestID fetches the 1:1 gdpr_export_artifacts row for

@@ -827,3 +827,131 @@ func dataExportStatusToProto(req domain.GdprRequest, art *domain.GdprExportArtif
 		art.ExpiresAt.After(now.UTC())
 	return out
 }
+
+func optionalGdprRequestTypeFromProto(t useradminv1.GdprRequestType) (*domain.GdprRequestType, error) {
+	switch t {
+	case useradminv1.GdprRequestType_GDPR_REQUEST_TYPE_UNSPECIFIED:
+		return nil, nil
+	case useradminv1.GdprRequestType_GDPR_REQUEST_TYPE_ACCESS_EXPORT:
+		v := domain.GdprRequestTypeAccessExport
+		return &v, nil
+	case useradminv1.GdprRequestType_GDPR_REQUEST_TYPE_RECTIFICATION:
+		v := domain.GdprRequestTypeRectification
+		return &v, nil
+	case useradminv1.GdprRequestType_GDPR_REQUEST_TYPE_ERASURE:
+		v := domain.GdprRequestTypeErasure
+		return &v, nil
+	case useradminv1.GdprRequestType_GDPR_REQUEST_TYPE_RESTRICTION:
+		v := domain.GdprRequestTypeRestriction
+		return &v, nil
+	case useradminv1.GdprRequestType_GDPR_REQUEST_TYPE_OBJECTION:
+		v := domain.GdprRequestTypeObjection
+		return &v, nil
+	default:
+		return nil, fmt.Errorf("%w: unsupported gdpr request_type %v", domain.ErrInvalidArgument, t)
+	}
+}
+
+func optionalGdprRequestStatusFromProto(s useradminv1.GdprRequestStatus) (*domain.GdprRequestStatus, error) {
+	switch s {
+	case useradminv1.GdprRequestStatus_GDPR_REQUEST_STATUS_UNSPECIFIED:
+		return nil, nil
+	case useradminv1.GdprRequestStatus_GDPR_REQUEST_STATUS_PENDING:
+		v := domain.GdprRequestStatusPending
+		return &v, nil
+	case useradminv1.GdprRequestStatus_GDPR_REQUEST_STATUS_IN_PROGRESS:
+		v := domain.GdprRequestStatusInProgress
+		return &v, nil
+	case useradminv1.GdprRequestStatus_GDPR_REQUEST_STATUS_GRACE_PERIOD:
+		v := domain.GdprRequestStatusGracePeriod
+		return &v, nil
+	case useradminv1.GdprRequestStatus_GDPR_REQUEST_STATUS_COMPLETED:
+		v := domain.GdprRequestStatusCompleted
+		return &v, nil
+	case useradminv1.GdprRequestStatus_GDPR_REQUEST_STATUS_REJECTED:
+		v := domain.GdprRequestStatusRejected
+		return &v, nil
+	case useradminv1.GdprRequestStatus_GDPR_REQUEST_STATUS_CANCELLED: //nolint:misspell // Generated Protobuf enum identifier matches schema literal.
+		v := domain.GdprRequestStatusCancelled
+		return &v, nil
+	case useradminv1.GdprRequestStatus_GDPR_REQUEST_STATUS_PARTIALLY_RETAINED_LEGAL_HOLD:
+		v := domain.GdprRequestStatusPartiallyRetainedLegalHold
+		return &v, nil
+	default:
+		return nil, fmt.Errorf("%w: unsupported gdpr request status %v", domain.ErrInvalidArgument, s)
+	}
+}
+
+func optionalLegalHoldBasisFromProto(b useradminv1.LegalHoldBasis) (*domain.LegalHoldBasis, error) {
+	switch b {
+	case useradminv1.LegalHoldBasis_LEGAL_HOLD_BASIS_UNSPECIFIED:
+		return nil, nil
+	case useradminv1.LegalHoldBasis_LEGAL_HOLD_BASIS_ART_17_3_B_LEGAL_OBLIGATION:
+		v := domain.LegalHoldBasisArt173BLegalObligation
+		return &v, nil
+	case useradminv1.LegalHoldBasis_LEGAL_HOLD_BASIS_ART_17_3_E_ABUSE_PREVENTION:
+		v := domain.LegalHoldBasisArt173EAbusePrevention
+		return &v, nil
+	case useradminv1.LegalHoldBasis_LEGAL_HOLD_BASIS_ART_17_3_E_LEGAL_CLAIMS:
+		v := domain.LegalHoldBasisArt173ELegalClaims
+		return &v, nil
+	default:
+		return nil, fmt.Errorf("%w: unsupported legal_hold_basis %v", domain.ErrInvalidArgument, b)
+	}
+}
+
+func gdprRecipientAckStatusFromProto(s useradminv1.GdprRecipientAckStatus) (domain.GdprRecipientAckStatus, error) {
+	switch s {
+	case useradminv1.GdprRecipientAckStatus_GDPR_RECIPIENT_ACK_STATUS_PENDING:
+		return domain.GdprRecipientAckStatusPending, nil
+	case useradminv1.GdprRecipientAckStatus_GDPR_RECIPIENT_ACK_STATUS_ACKNOWLEDGED:
+		return domain.GdprRecipientAckStatusAcknowledged, nil
+	case useradminv1.GdprRecipientAckStatus_GDPR_RECIPIENT_ACK_STATUS_FAILED:
+		return domain.GdprRecipientAckStatusFailed, nil
+	default:
+		return "", fmt.Errorf("%w: unsupported recipient acknowledgment status %v", domain.ErrInvalidArgument, s)
+	}
+}
+
+func processingRestrictionGroundFromProto(g useradminv1.ProcessingRestrictionGround) (domain.ProcessingRestrictionGround, error) {
+	switch g {
+	case useradminv1.ProcessingRestrictionGround_PROCESSING_RESTRICTION_GROUND_ACCURACY_CONTESTED:
+		return domain.ProcessingRestrictionGroundAccuracyContested, nil
+	case useradminv1.ProcessingRestrictionGround_PROCESSING_RESTRICTION_GROUND_UNLAWFUL_PROCESSING_OPPOSED_ERASURE:
+		return domain.ProcessingRestrictionGroundUnlawfulProcessingOpposedErasure, nil
+	case useradminv1.ProcessingRestrictionGround_PROCESSING_RESTRICTION_GROUND_LEGAL_CLAIMS_RETENTION:
+		return domain.ProcessingRestrictionGroundLegalClaimsRetention, nil
+	case useradminv1.ProcessingRestrictionGround_PROCESSING_RESTRICTION_GROUND_PENDING_OBJECTION_VERIFICATION:
+		return domain.ProcessingRestrictionGroundPendingObjectionVerification, nil
+	default:
+		return "", fmt.Errorf("%w: unsupported processing restriction ground %v", domain.ErrInvalidArgument, g)
+	}
+}
+
+func objectionScopeFromProto(o useradminv1.ObjectionScope) (domain.ObjectionScope, error) {
+	switch o {
+	case useradminv1.ObjectionScope_OBJECTION_SCOPE_SESSION_SECURITY_METADATA:
+		return domain.ObjectionScopeSessionSecurityMetadata, nil
+	case useradminv1.ObjectionScope_OBJECTION_SCOPE_COMMUNITY_ALMANAC_ATTRIBUTION:
+		return domain.ObjectionScopeCommunityAlmanacAttribution, nil
+	case useradminv1.ObjectionScope_OBJECTION_SCOPE_GOVERNANCE_AUDIT_INTEREST:
+		return domain.ObjectionScopeGovernanceAuditInterest, nil
+	default:
+		return "", fmt.Errorf("%w: unsupported objection scope %v", domain.ErrInvalidArgument, o)
+	}
+}
+
+func parseGdprPageRequest(page *commonv1.PageRequest) (int32, *uuid.UUID, error) {
+	if page == nil {
+		return 0, nil, nil
+	}
+	var cursor *uuid.UUID
+	if raw := strings.TrimSpace(page.GetCursor()); raw != "" {
+		parsed, err := uuid.ParseNonNil(raw)
+		if err != nil {
+			return 0, nil, fmt.Errorf("%w: invalid pagination cursor", domain.ErrInvalidArgument)
+		}
+		cursor = &parsed
+	}
+	return page.GetPageSize(), cursor, nil
+}

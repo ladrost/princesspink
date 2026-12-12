@@ -101,6 +101,10 @@ type UserErasureKeyTxStore interface {
 
 	// Get fetches the per-user erasure key record for userID inside db.
 	Get(ctx context.Context, db repository.DBTX, userID uuid.UserID) (uacrypto.UserErasureKeyRecord, error)
+
+	// Shred irreversibly destroys userID's wrapped per-user PII DEK inside db
+	// (setting key_status = 'SHREDDED' and wrapped_user_dek = NULL per ADR-0025).
+	Shred(ctx context.Context, db repository.DBTX, userID uuid.UserID, shreddedAt time.Time) error
 }
 
 // ConsentStore persists append-only GDPR Art. 7/8 consent and attestation records.

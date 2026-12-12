@@ -318,6 +318,93 @@ func (r *AuthTokenRepository) ConsumeEmailChangeTokenForUser(
 	return scanEmailChangeToken(db.QueryRow(ctx, consumeSQL, tokenHash, userID.String(), now.UTC()))
 }
 
+// DeleteAllAuthTokensForUser hard-deletes all email verification, password
+// reset, and email change tokens belonging to userID during GDPR Art. 17
+// Phase B erasure (ADR-0025).
+func (r *AuthTokenRepository) DeleteAllAuthTokensForUser(ctx context.Context, db DBTX, userID uuid.UserID) (int64, error) {
+	if db == nil {
+		db = r.pool
+	}
+	if userID.IsNil() {
+		return 0, fmt.Errorf("%w: user_id must not be nil", domain.ErrInvalidArgument)
+	}
+	var total int64
+	for _, delSQL := range []string{
+		`DELETE FROM user_admin.email_verification_tokens WHERE user_id = $1`,
+		`DELETE FROM user_admin.password_reset_tokens WHERE user_id = $1`,
+		`DELETE FROM user_admin.email_change_tokens WHERE user_id = $1`,
+	} {
+		tag, err := db.Exec(ctx, delSQL, userID.String())
+		if err != nil {
+			return total, fmt.Errorf("delete user auth tokens: %w", MapPGError(err))
+		}
+		total += tag.RowsAffected()
+	}
+	return total, nil
+}
+
+// PurgeExpiredTokens hard-deletes up to limit expired authentication tokens
+// per token table older than cutoff using FOR UPDATE SKIP LOCKED (ADR-0025).
+func (r *AuthTokenRepository) PurgeExpiredTokens(ctx context.Context, db DBTX, cutoff time.Time, limit int) (int64, error) {
+	if db == nil {
+		db = r.pool
+	}
+	if limit <= 0 {
+		return 0, fmt.Errorf("%w: limit must be > 0", domain.ErrInvalidArgument)
+	}
+	ts := cutoff.UTC()
+	var total int64
+	queries := []string{
+		`
+		WITH stale AS (
+			SELECT id
+			FROM user_admin.email_verification_tokens
+			WHERE expires_at <= $1
+			ORDER BY expires_at ASC, id ASC
+			LIMIT $2
+			FOR UPDATE SKIP LOCKED
+		)
+		DELETE FROM user_admin.email_verification_tokens AS t
+		USING stale
+		WHERE t.id = stale.id
+		`,
+		`
+		WITH stale AS (
+			SELECT id
+			FROM user_admin.password_reset_tokens
+			WHERE expires_at <= $1
+			ORDER BY expires_at ASC, id ASC
+			LIMIT $2
+			FOR UPDATE SKIP LOCKED
+		)
+		DELETE FROM user_admin.password_reset_tokens AS t
+		USING stale
+		WHERE t.id = stale.id
+		`,
+		`
+		WITH stale AS (
+			SELECT id
+			FROM user_admin.email_change_tokens
+			WHERE expires_at <= $1
+			ORDER BY expires_at ASC, id ASC
+			LIMIT $2
+			FOR UPDATE SKIP LOCKED
+		)
+		DELETE FROM user_admin.email_change_tokens AS t
+		USING stale
+		WHERE t.id = stale.id
+		`,
+	}
+	for _, q := range queries {
+		tag, err := db.Exec(ctx, q, ts, limit)
+		if err != nil {
+			return total, fmt.Errorf("purge expired auth tokens: %w", MapPGError(err))
+		}
+		total += tag.RowsAffected()
+	}
+	return total, nil
+}
+
 func (r *AuthTokenRepository) insertToken(ctx context.Context, db DBTX, table string, rec AuthTokenRecord) error {
 	if db == nil {
 		db = r.pool

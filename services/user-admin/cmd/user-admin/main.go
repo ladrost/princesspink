@@ -17,6 +17,8 @@
 //     BOOTSTRAP_ADMIN_PASSWORD_FILE (idempotent exit 0 once sealed; ADR-0017).
 //   - admin-recover-mfa: executes audited two-person private-cluster break-glass
 //     SYSTEM_ADMIN MFA reset (--admin-uuid, --reason; docs/SETUP.md §5.3).
+//   - gdpr-sweep: executes one replica-safe GDPR Art. 5(1)(e) retention and
+//     due scheduled Art. 17 erasure sweep (advisory lock + FOR UPDATE SKIP LOCKED).
 //   - version: prints embedded semantic build metadata.
 package main
 
@@ -89,10 +91,12 @@ func run(ctx context.Context, args []string, stdout io.Writer) error {
 		return runBootstrap(ctx, subArgs, stdout, buildInfo)
 	case "admin-recover-mfa":
 		return runAdminRecoverMFA(ctx, subArgs, stdout, buildInfo)
+	case "gdpr-sweep":
+		return runGdprSweep(ctx, subArgs, stdout, buildInfo)
 	case "serve":
 		return runServe(ctx, buildInfo)
 	default:
-		return fmt.Errorf("unknown subcommand %q (expected one of: serve, migrate, bootstrap, admin-recover-mfa, version)", subcmd)
+		return fmt.Errorf("unknown subcommand %q (expected one of: serve, migrate, bootstrap, admin-recover-mfa, gdpr-sweep, version)", subcmd)
 	}
 }
 
@@ -372,6 +376,160 @@ func runAdminRecoverMFA(ctx context.Context, args []string, stdout io.Writer, bu
 	return err
 }
 
+func runGdprSweep(ctx context.Context, args []string, stdout io.Writer, buildInfo sharedcfg.BuildInfo) error {
+	fs := flag.NewFlagSet("gdpr-sweep", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	var once bool
+	fs.BoolVar(&once, "once", true, "Execute a single advisory-locked GDPR retention sweep cycle and exit")
+	if err := fs.Parse(args); err != nil {
+		return fmt.Errorf("parse gdpr-sweep flags: %w", err)
+	}
+	if fs.NArg() > 0 {
+		return fmt.Errorf("gdpr-sweep does not accept unexpected positional arguments: %v", fs.Args())
+	}
+
+	cfg, err := svccfg.LoadGDPRSweep(ctx)
+	if err != nil {
+		return fmt.Errorf("load gdpr-sweep configuration: %w", err)
+	}
+
+	store, err := openCLIStorage(ctx, cfg.Log, cfg.Service, cfg.Postgres, cfg.Encryption, buildInfo)
+	if err != nil {
+		return err
+	}
+	defer store.Close()
+
+	erasureKeyRepo, err := repository.NewUserErasureKeyRepository(store.pool)
+	if err != nil {
+		return fmt.Errorf("create user erasure key repository: %w", err)
+	}
+	consentRepo, err := repository.NewConsentRepository(store.pool)
+	if err != nil {
+		return fmt.Errorf("create consent repository: %w", err)
+	}
+	tokenRepo, err := repository.NewAuthTokenRepository(store.pool)
+	if err != nil {
+		return fmt.Errorf("create auth token repository: %w", err)
+	}
+	sessionRepo, err := repository.NewSessionRepository(store.pool)
+	if err != nil {
+		return fmt.Errorf("create session repository: %w", err)
+	}
+	mfaRepo, err := repository.NewMFARepository(store.pool)
+	if err != nil {
+		return fmt.Errorf("create mfa repository: %w", err)
+	}
+	groupRepo, err := repository.NewGroupRepository(store.pool, store.keyRing)
+	if err != nil {
+		return fmt.Errorf("create group repository: %w", err)
+	}
+	governanceRepo, err := repository.NewGovernanceRepository(store.pool, store.keyRing)
+	if err != nil {
+		return fmt.Errorf("create governance repository: %w", err)
+	}
+	gdprRepo, err := repository.NewGdprRepository(store.pool, store.keyRing)
+	if err != nil {
+		return fmt.Errorf("create gdpr repository: %w", err)
+	}
+
+	aeadAlg, err := sharedcrypto.ParseAlgorithm(string(cfg.Encryption.AEADAlgorithm))
+	if err != nil {
+		return fmt.Errorf("parse encryption AEAD algorithm: %w", err)
+	}
+	erasureKeyMgr, err := uacrypto.NewUserErasureKeyManager(store.kek, aeadAlg, erasureKeyRepo)
+	if err != nil {
+		return fmt.Errorf("initialize user erasure key manager: %w", err)
+	}
+	passwordHasher, err := uacrypto.NewPasswordHasher(cfg.Argon2, store.keyRing)
+	if err != nil {
+		return fmt.Errorf("initialize password hasher: %w", err)
+	}
+	totpEngine, err := uacrypto.NewTOTPEngine("PrincessPink", store.keyRing)
+	if err != nil {
+		return fmt.Errorf("initialize totp engine: %w", err)
+	}
+
+	txRunner := repository.NewPoolTransactor(store.pool)
+	fullCfg := svccfg.Config{
+		Service:    cfg.Service,
+		Postgres:   cfg.Postgres,
+		Encryption: cfg.Encryption,
+		Log:        cfg.Log,
+		AuthPolicy: cfg.AuthPolicy,
+		GDPR:       cfg.GDPR,
+		Argon2:     cfg.Argon2,
+	}
+
+	gdprSvc, err := service.NewGdprService(service.GdprServiceDeps{
+		Config:            fullCfg,
+		ServiceVersion:    buildInfo.Version,
+		ReadDB:            store.pool,
+		Transactor:        txRunner,
+		Users:             store.userRepo,
+		ErasureKeys:       erasureKeyRepo,
+		Consents:          consentRepo,
+		Sessions:          sessionRepo,
+		MFA:               mfaRepo,
+		Tokens:            tokenRepo,
+		Groups:            groupRepo,
+		Governance:        governanceRepo,
+		Gdpr:              gdprRepo,
+		Audit:             store.auditRecorder,
+		Outbox:            store.outboxStore,
+		Passwords:         passwordHasher,
+		TOTP:              totpEngine,
+		ErasureKeyManager: erasureKeyMgr,
+		Logger:            store.logger,
+	})
+	if err != nil {
+		return fmt.Errorf("initialize gdpr service: %w", err)
+	}
+
+	sweeper, err := service.NewGdprSweeper(service.GdprSweeperDeps{
+		Config:      cfg.GDPR,
+		ReadDB:      store.pool,
+		Transactor:  txRunner,
+		GdprService: gdprSvc,
+		Gdpr:        gdprRepo,
+		Sessions:    sessionRepo,
+		Tokens:      tokenRepo,
+		Groups:      groupRepo,
+		Governance:  governanceRepo,
+		Logger:      store.logger,
+	})
+	if err != nil {
+		return fmt.Errorf("initialize gdpr sweeper: %w", err)
+	}
+
+	if !once {
+		sweeper.Start(ctx)
+		<-ctx.Done()
+		shutCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		return sweeper.Shutdown(shutCtx)
+	}
+
+	report, err := sweeper.RunOnce(ctx)
+	if err != nil {
+		return fmt.Errorf("execute gdpr-sweep cycle: %w", err)
+	}
+
+	_, err = fmt.Fprintf(
+		stdout,
+		"user-admin gdpr-sweep completed lock_acquired=%t executed_erasures=%d purged_exports=%d purged_tokens=%d purged_sessions=%d expired_invitations=%d scrubbed_notes=%d cleared_ban_holds=%d overdue_requests=%d\n",
+		report.AdvisoryLockAcquired,
+		report.ExecutedErasures,
+		report.PurgedExportArtifacts,
+		report.PurgedExpiredTokens,
+		report.PurgedExpiredSessions,
+		report.ExpiredInvitations,
+		report.ScrubbedPromotionNotes,
+		report.ClearedExpiredBanHolds,
+		report.OverdueRequests,
+	)
+	return err
+}
+
 func runMigrate(ctx context.Context, buildInfo sharedcfg.BuildInfo) error {
 	cfg, err := svccfg.LoadMigrate(ctx)
 	if err != nil {
@@ -575,6 +733,10 @@ func runServe(ctx context.Context, buildInfo sharedcfg.BuildInfo) error {
 		return fmt.Errorf("initialize role presence metrics: %w", err)
 	}
 	presenceRecorder := service.NewTelemetryPresenceRecorder(rolePresenceMetrics, logger)
+	gdprSLAMetrics, err := service.NewTelemetryGdprMetrics(rt.Meter("princesspink.useradmin"), logger)
+	if err != nil {
+		return fmt.Errorf("initialize gdpr sla metrics: %w", err)
+	}
 	challengeStore := service.NewMemoryChallengeStore(service.DefaultMaxPendingChallenges)
 
 	authSvc, err := service.NewAuthService(service.AuthServiceDeps{
@@ -738,9 +900,14 @@ func runServe(ctx context.Context, buildInfo sharedcfg.BuildInfo) error {
 		Consents:          consentRepo,
 		Sessions:          sessionRepo,
 		MFA:               mfaRepo,
+		Tokens:            tokenRepo,
+		Groups:            groupRepo,
+		Governance:        governanceRepo,
 		Gdpr:              gdprRepo,
 		Audit:             auditRecorder,
 		Outbox:            outboxStore,
+		Presence:          presenceRecorder,
+		SLAMetrics:        gdprSLAMetrics,
 		Passwords:         passwordHasher,
 		TOTP:              totpEngine,
 		ErasureKeyManager: erasureKeyMgr,
@@ -752,6 +919,22 @@ func runServe(ctx context.Context, buildInfo sharedcfg.BuildInfo) error {
 	gdprHandler, err := transport.NewGdprHandler(gdprSvc)
 	if err != nil {
 		return fmt.Errorf("create gdpr gRPC handler: %w", err)
+	}
+	gdprSweeper, err := service.NewGdprSweeper(service.GdprSweeperDeps{
+		Config:      cfg.GDPR,
+		ReadDB:      pool,
+		Transactor:  foundation.Transactor(),
+		GdprService: gdprSvc,
+		Gdpr:        gdprRepo,
+		Sessions:    sessionRepo,
+		Tokens:      tokenRepo,
+		Groups:      groupRepo,
+		Governance:  governanceRepo,
+		SLAMetrics:  gdprSLAMetrics,
+		Logger:      logger,
+	})
+	if err != nil {
+		return fmt.Errorf("initialize gdpr sweeper: %w", err)
 	}
 
 	if presenceErr := authSvc.RefreshRolePresenceGauges(ctx); presenceErr != nil {
@@ -803,6 +986,7 @@ func runServe(ctx context.Context, buildInfo sharedcfg.BuildInfo) error {
 	if err := relay.Start(ctx); err != nil {
 		return fmt.Errorf("start outbox relay: %w", err)
 	}
+	gdprSweeper.Start(ctx)
 
 	errCh := make(chan error, 2)
 	go func() {
@@ -847,6 +1031,9 @@ func runServe(ctx context.Context, buildInfo sharedcfg.BuildInfo) error {
 	var shutdownErrs []error
 	if err := grpcSrv.Shutdown(drainCtx); err != nil {
 		shutdownErrs = append(shutdownErrs, fmt.Errorf("grpc server shutdown: %w", err))
+	}
+	if err := gdprSweeper.Shutdown(drainCtx); err != nil {
+		shutdownErrs = append(shutdownErrs, fmt.Errorf("gdpr sweeper shutdown: %w", err))
 	}
 	if err := relay.Shutdown(drainCtx); err != nil {
 		shutdownErrs = append(shutdownErrs, fmt.Errorf("outbox relay shutdown: %w", err))

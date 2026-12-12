@@ -318,6 +318,90 @@ func (r *SessionRepository) RevokeAllUserSessions(
 	return queryRevokedSessionSummaries(ctx, db, updateSQL, userID.String(), revokedAt.UTC(), reason)
 }
 
+// RevokeUserSessionsByScope revokes every active unrevoked session for userID
+// matching scope (for example, downgrading FULL sessions when entering GDPR
+// RESTRICTED or ERASURE_PENDING PRIVACY_ONLY scope; ADR-0025).
+func (r *SessionRepository) RevokeUserSessionsByScope(
+	ctx context.Context,
+	db DBTX,
+	userID uuid.UserID,
+	scope domain.SessionScope,
+	reason string,
+	revokedAt time.Time,
+) ([]RevokedSessionSummary, error) {
+	if db == nil {
+		db = r.pool
+	}
+	if userID.IsNil() || !scope.IsValid() {
+		return nil, fmt.Errorf("%w: valid user_id and session scope are required", domain.ErrInvalidArgument)
+	}
+	const updateSQL = `
+		UPDATE user_admin.sessions
+		SET revoked_at = $3,
+		    revoked_reason = $4
+		WHERE user_id = $1
+		  AND session_scope = $2
+		  AND revoked_at IS NULL
+		RETURNING id, user_id, session_scope
+	`
+	return queryRevokedSessionSummaries(ctx, db, updateSQL, userID.String(), scope.String(), revokedAt.UTC(), reason)
+}
+
+// ScrubSessionsForErasure permanently zeroes ip_prefix_enc and user_agent_hash
+// across all sessions belonging to userID during GDPR Art. 17 Phase B erasure
+// (ADR-0025).
+func (r *SessionRepository) ScrubSessionsForErasure(ctx context.Context, db DBTX, userID uuid.UserID) (int64, error) {
+	if db == nil {
+		db = r.pool
+	}
+	if userID.IsNil() {
+		return 0, fmt.Errorf("%w: user_id must not be nil", domain.ErrInvalidArgument)
+	}
+	const scrubSQL = `
+		UPDATE user_admin.sessions
+		SET ip_prefix_enc = NULL,
+		    user_agent_hash = '\x'::bytea
+		WHERE user_id = $1
+		  AND (ip_prefix_enc IS NOT NULL OR octet_length(user_agent_hash) > 0)
+	`
+	tag, err := db.Exec(ctx, scrubSQL, userID.String())
+	if err != nil {
+		return 0, fmt.Errorf("scrub user_admin.sessions for erasure: %w", MapPGError(err))
+	}
+	return tag.RowsAffected(), nil
+}
+
+// PurgeExpiredSessions hard-deletes up to limit expired or revoked sessions
+// older than cutoff using FOR UPDATE SKIP LOCKED for replica-safe gdpr-sweep
+// execution (ADR-0025).
+func (r *SessionRepository) PurgeExpiredSessions(ctx context.Context, db DBTX, cutoff time.Time, limit int) (int64, error) {
+	if db == nil {
+		db = r.pool
+	}
+	if limit <= 0 {
+		return 0, fmt.Errorf("%w: limit must be > 0", domain.ErrInvalidArgument)
+	}
+	const purgeSQL = `
+		WITH expired AS (
+			SELECT id
+			FROM user_admin.sessions
+			WHERE (revoked_at IS NOT NULL AND revoked_at <= $1)
+			   OR (revoked_at IS NULL AND expires_at <= $1)
+			ORDER BY COALESCE(revoked_at, expires_at) ASC, id ASC
+			LIMIT $2
+			FOR UPDATE SKIP LOCKED
+		)
+		DELETE FROM user_admin.sessions AS s
+		USING expired
+		WHERE s.id = expired.id
+	`
+	tag, err := db.Exec(ctx, purgeSQL, cutoff.UTC(), limit)
+	if err != nil {
+		return 0, fmt.Errorf("purge expired user_admin.sessions: %w", MapPGError(err))
+	}
+	return tag.RowsAffected(), nil
+}
+
 // UpgradeOnboardingSession promotes an active BOOTSTRAP_ONBOARDING_ONLY session
 // to FULL once mandatory password rotation and MFA enrollment are both complete
 // (ADR-0017).

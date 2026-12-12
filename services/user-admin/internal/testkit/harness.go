@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -274,6 +275,88 @@ func (m *MemoryStore) GetUserErasureKey(ctx context.Context, userID uuid.UserID)
 	return m.Get(ctx, nil, userID)
 }
 
+// LockActiveUsersByRole returns all ACTIVE user IDs holding role.
+func (m *MemoryStore) LockActiveUsersByRole(_ context.Context, _ repository.DBTX, role domain.Role) ([]uuid.UserID, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var ids []uuid.UserID
+	for id, u := range m.users {
+		if u.Role == role && u.Status == domain.AccountStatusActive {
+			ids = append(ids, id)
+		}
+	}
+	return ids, nil
+}
+
+// SetAccountGDPRStatus transitions userID.status from allowedFrom to targetStatus.
+func (m *MemoryStore) SetAccountGDPRStatus(
+	_ context.Context,
+	_ repository.DBTX,
+	userID uuid.UserID,
+	allowedFrom []domain.AccountStatus,
+	targetStatus domain.AccountStatus,
+	now time.Time,
+) (repository.UserAuthTransition, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	u, ok := m.users[userID]
+	if !ok || u.Status == domain.AccountStatusDeleted {
+		return repository.UserAuthTransition{}, domain.ErrNotFound
+	}
+	if !slices.Contains(allowedFrom, u.Status) {
+		return repository.UserAuthTransition{}, domain.ErrNotFound
+	}
+	oldState := userToAuthState(u)
+	u.Status = targetStatus
+	if targetStatus == domain.AccountStatusActive {
+		u.FailedLoginAttempts = 0
+		u.LockedUntil = nil
+	}
+	u.UpdatedAt = now.UTC()
+	m.users[userID] = u
+	return repository.UserAuthTransition{Old: oldState, New: userToAuthState(u)}, nil
+}
+
+// SealDeletedUserTombstone irreversibly tombstones userID in MemoryStore.
+func (m *MemoryStore) SealDeletedUserTombstone(
+	_ context.Context,
+	_ repository.DBTX,
+	userID uuid.UserID,
+	tombstoneEmailEnc []byte,
+	randomEmailBidx []byte,
+	tombstoneDisplayNameEnc []byte,
+	tombstonePasswordHashEnc []byte,
+	erasedAt time.Time,
+) (repository.UserAuthTransition, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	u, ok := m.users[userID]
+	if !ok || u.Status == domain.AccountStatusDeleted {
+		return repository.UserAuthTransition{}, domain.ErrNotFound
+	}
+	for id, existing := range m.users {
+		if id != userID && bytes.Equal(existing.EmailBidx, randomEmailBidx) {
+			return repository.UserAuthTransition{}, domain.ErrConflict
+		}
+	}
+	oldState := userToAuthState(u)
+	ts := erasedAt.UTC()
+	u.EmailEnc = append([]byte(nil), tombstoneEmailEnc...)
+	u.EmailBidx = append([]byte(nil), randomEmailBidx...)
+	u.DisplayNameEnc = append([]byte(nil), tombstoneDisplayNameEnc...)
+	u.PasswordHashEnc = append([]byte(nil), tombstonePasswordHashEnc...)
+	u.MustChangePassword = false
+	u.MFAEnabled = false
+	u.EmailVerifiedAt = nil
+	u.FailedLoginAttempts = 0
+	u.LockedUntil = nil
+	u.Status = domain.AccountStatusDeleted
+	u.ErasedAt = &ts
+	u.UpdatedAt = ts
+	m.users[userID] = u
+	return repository.UserAuthTransition{Old: oldState, New: userToAuthState(u)}, nil
+}
+
 // ShredUserErasureKey irreversibly clears wrapped_user_dek and sets SHREDDED.
 func (m *MemoryStore) ShredUserErasureKey(_ context.Context, userID uuid.UserID, shreddedAt time.Time) error {
 	m.mu.Lock()
@@ -282,12 +365,20 @@ func (m *MemoryStore) ShredUserErasureKey(_ context.Context, userID uuid.UserID,
 	if !ok {
 		return domain.ErrNotFound
 	}
+	if rec.Status == domain.ErasureKeyStatusShredded {
+		return uacrypto.ErrUserKeyShredded
+	}
 	rec.WrappedUserDEK = nil
 	rec.Status = domain.ErasureKeyStatusShredded
 	ts := shreddedAt.UTC()
 	rec.ShreddedAt = &ts
 	m.erasureKeys[userID] = rec
 	return nil
+}
+
+// Shred irreversibly destroys userID's wrapped per-user PII DEK in MemoryStore.
+func (m *MemoryStore) Shred(ctx context.Context, _ repository.DBTX, userID uuid.UserID, shreddedAt time.Time) error {
+	return m.ShredUserErasureKey(ctx, userID, shreddedAt)
 }
 
 // Create inserts a per-user erasure key record.
@@ -413,6 +504,75 @@ func (m *MemoryStore) ConsumePasswordResetToken(_ context.Context, _ repository.
 	return nil
 }
 
+// DeleteAllAuthTokensForUser deletes all auth tokens belonging to userID.
+func (m *MemoryStore) DeleteAllAuthTokensForUser(_ context.Context, _ repository.DBTX, userID uuid.UserID) (int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var deleted int64
+	for k, rec := range m.verifyTokens {
+		if rec.UserID == userID {
+			delete(m.verifyTokens, k)
+			deleted++
+		}
+	}
+	for id, rec := range m.resetTokens {
+		if rec.UserID == userID {
+			delete(m.resetTokens, id)
+			deleted++
+		}
+	}
+	for id, rec := range m.emailChangeTokens {
+		if rec.UserID == userID {
+			delete(m.emailChangeTokens, id)
+			deleted++
+		}
+	}
+	return deleted, nil
+}
+
+// PurgeExpiredTokens hard-deletes expired auth tokens past cutoff up to limit per table.
+func (m *MemoryStore) PurgeExpiredTokens(_ context.Context, _ repository.DBTX, cutoff time.Time, limit int) (int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	ts := cutoff.UTC()
+	var total int64
+
+	var verifyDel int
+	for k, rec := range m.verifyTokens {
+		if verifyDel >= limit {
+			break
+		}
+		if !rec.ExpiresAt.After(ts) {
+			delete(m.verifyTokens, k)
+			verifyDel++
+			total++
+		}
+	}
+	var resetDel int
+	for id, rec := range m.resetTokens {
+		if resetDel >= limit {
+			break
+		}
+		if !rec.ExpiresAt.After(ts) {
+			delete(m.resetTokens, id)
+			resetDel++
+			total++
+		}
+	}
+	var emailDel int
+	for id, rec := range m.emailChangeTokens {
+		if emailDel >= limit {
+			break
+		}
+		if !rec.ExpiresAt.After(ts) {
+			delete(m.emailChangeTokens, id)
+			emailDel++
+			total++
+		}
+	}
+	return total, nil
+}
+
 // CreateSession persists sess.
 func (m *MemoryStore) CreateSession(_ context.Context, _ repository.DBTX, sess repository.StoredSession) error {
 	m.mu.Lock()
@@ -504,6 +664,49 @@ func (m *MemoryStore) RevokeAllUserSessions(_ context.Context, _ repository.DBTX
 	return m.revokeSessionsMatchingLocked(func(s repository.StoredSession) bool {
 		return s.UserID == userID
 	}, reason, revokedAt), nil
+}
+
+// RevokeUserSessionsByScope revokes every active session for userID matching scope.
+func (m *MemoryStore) RevokeUserSessionsByScope(_ context.Context, _ repository.DBTX, userID uuid.UserID, scope domain.SessionScope, reason string, revokedAt time.Time) ([]repository.RevokedSessionSummary, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.revokeSessionsMatchingLocked(func(s repository.StoredSession) bool {
+		return s.UserID == userID && s.Scope == scope
+	}, reason, revokedAt), nil
+}
+
+// ScrubSessionsForErasure zeroes ip_prefix_enc and user_agent_hash on all sessions of userID.
+func (m *MemoryStore) ScrubSessionsForErasure(_ context.Context, _ repository.DBTX, userID uuid.UserID) (int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var count int64
+	for id, s := range m.sessions {
+		if s.UserID == userID && (len(s.IPPrefixEnc) > 0 || len(s.UserAgentHash) > 0) {
+			s.IPPrefixEnc = nil
+			s.UserAgentHash = nil
+			m.sessions[id] = s
+			count++
+		}
+	}
+	return count, nil
+}
+
+// PurgeExpiredSessions removes up to limit expired or revoked sessions older than cutoff.
+func (m *MemoryStore) PurgeExpiredSessions(_ context.Context, _ repository.DBTX, cutoff time.Time, limit int) (int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	ts := cutoff.UTC()
+	var deleted int64
+	for id, s := range m.sessions {
+		if int(deleted) >= limit {
+			break
+		}
+		if (s.RevokedAt != nil && !s.RevokedAt.After(ts)) || (s.RevokedAt == nil && !s.ExpiresAt.After(ts)) {
+			delete(m.sessions, id)
+			deleted++
+		}
+	}
+	return deleted, nil
 }
 
 // UpgradeOnboardingSession upgrades a BOOTSTRAP_ONBOARDING_ONLY session to FULL.
@@ -860,8 +1063,14 @@ type Harness struct {
 	// EcoPolicyService is the wired Eco Modus policy and presence reconciliation service.
 	EcoPolicyService *service.EcoPolicyService
 
-	// GdprService is the wired GDPR consent & Art. 15/20 export portability service.
+	// GdprService is the wired GDPR consent, export, erasure, restriction, and DSR oversight service.
 	GdprService *service.GdprService
+
+	// GdprSweeper executes replica-safe GDPR Art. 5(1)(e) retention sweeps in tests.
+	GdprSweeper *service.GdprSweeper
+
+	// SLAMetrics captures low-cardinality GDPR SLA counter and gauge updates in tests.
+	SLAMetrics *RecordingGdprMetrics
 
 	// Challenges exposes the transient MFA/WebAuthn challenge store for prewarming tests.
 	Challenges *service.MemoryChallengeStore
@@ -1146,6 +1355,7 @@ func NewHarness(t *testing.T, kid string, mutateCfg func(*svccfg.Config)) *Harne
 		t.Fatalf("NewEcoPolicyService: %v", err)
 	}
 
+	slaMetrics := newRecordingGdprMetrics()
 	gdprSvc, err := service.NewGdprService(service.GdprServiceDeps{
 		Config:            cfg,
 		ServiceVersion:    "0.1.0-test",
@@ -1155,9 +1365,14 @@ func NewHarness(t *testing.T, kid string, mutateCfg func(*svccfg.Config)) *Harne
 		Consents:          h.Store,
 		Sessions:          h.Store,
 		MFA:               h.Store,
+		Tokens:            h.Store,
+		Groups:            h.Store,
+		Governance:        h.Store,
 		Gdpr:              h.Store,
 		Audit:             h.Store,
 		Outbox:            h.Store,
+		Presence:          h.Store,
+		SLAMetrics:        slaMetrics,
 		Passwords:         pwHasher,
 		TOTP:              totpEngine,
 		ErasureKeyManager: erasureMgr,
@@ -1165,6 +1380,21 @@ func NewHarness(t *testing.T, kid string, mutateCfg func(*svccfg.Config)) *Harne
 	})
 	if err != nil {
 		t.Fatalf("NewGdprService: %v", err)
+	}
+	gdprSweeper, err := service.NewGdprSweeper(service.GdprSweeperDeps{
+		Config:      cfg.GDPR,
+		Transactor:  h.Store,
+		GdprService: gdprSvc,
+		Gdpr:        h.Store,
+		Sessions:    h.Store,
+		Tokens:      h.Store,
+		Groups:      h.Store,
+		Governance:  h.Store,
+		SLAMetrics:  slaMetrics,
+		Now:         nowFn,
+	})
+	if err != nil {
+		t.Fatalf("NewGdprSweeper: %v", err)
 	}
 
 	h.Foundation = foundation
@@ -1174,6 +1404,8 @@ func NewHarness(t *testing.T, kid string, mutateCfg func(*svccfg.Config)) *Harne
 	h.RoleGovernanceService = govSvc
 	h.EcoPolicyService = ecoSvc
 	h.GdprService = gdprSvc
+	h.GdprSweeper = gdprSweeper
+	h.SLAMetrics = slaMetrics
 	h.Challenges = challenges
 	h.CharacterVerifier = charVerifier
 	h.JWTManager = jwtMgr
@@ -1327,4 +1559,48 @@ func decodeBase32NoPad(s string) ([]byte, error) {
 		}
 	}
 	return out, nil
+}
+
+// RecordingGdprMetrics is a concurrency-safe [service.GdprSLAMetricsRecorder]
+// test double capturing GDPR DSR transition counts and overdue gauge readings.
+type RecordingGdprMetrics struct {
+	mu          sync.Mutex
+	transitions map[string]int64
+	overdue     int64
+}
+
+var _ service.GdprSLAMetricsRecorder = (*RecordingGdprMetrics)(nil)
+
+func newRecordingGdprMetrics() *RecordingGdprMetrics {
+	return &RecordingGdprMetrics{
+		transitions: make(map[string]int64),
+	}
+}
+
+// RecordRequestTransition increments the recorded transition count for (reqType, status).
+func (r *RecordingGdprMetrics) RecordRequestTransition(_ context.Context, reqType domain.GdprRequestType, status domain.GdprRequestStatus) {
+	r.mu.Lock()
+	r.transitions[reqType.String()+":"+status.String()]++
+	r.mu.Unlock()
+}
+
+// SetOverdueRequests stores the latest overdue DSR gauge count.
+func (r *RecordingGdprMetrics) SetOverdueRequests(_ context.Context, overdue int64) {
+	r.mu.Lock()
+	r.overdue = overdue
+	r.mu.Unlock()
+}
+
+// TransitionCount returns how many transitions occurred for (reqType, status).
+func (r *RecordingGdprMetrics) TransitionCount(reqType domain.GdprRequestType, status domain.GdprRequestStatus) int64 {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.transitions[reqType.String()+":"+status.String()]
+}
+
+// OverdueCount returns the latest recorded overdue DSR gauge value.
+func (r *RecordingGdprMetrics) OverdueCount() int64 {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.overdue
 }

@@ -281,6 +281,363 @@ func (m *MemoryStore) GetGdprRequestByID(_ context.Context, _ repository.DBTX, r
 	return cp, nil
 }
 
+// CreateGdprRequest inserts a new DSR into MemoryStore, enforcing one open DSR per (user_id, request_type).
+func (m *MemoryStore) CreateGdprRequest(_ context.Context, _ repository.DBTX, req repository.StoredGdprRequest) (repository.StoredGdprRequest, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if req.Status.IsOpen() {
+		for _, existing := range m.gdprRequests {
+			if existing.UserID == req.UserID && existing.Type == req.Type && existing.Status.IsOpen() {
+				return repository.StoredGdprRequest{}, domain.ErrConflict
+			}
+		}
+	}
+	if _, exists := m.gdprRequests[req.ID]; exists {
+		return repository.StoredGdprRequest{}, domain.ErrConflict
+	}
+	cp := cloneStoredGdprRequest(req)
+	if cp.RequestedAt.IsZero() {
+		cp.RequestedAt = time.Now().UTC()
+	}
+	if cp.DueAt.IsZero() {
+		cp.DueAt = cp.RequestedAt.Add(30 * 24 * time.Hour)
+	}
+	if cp.UpdatedAt.IsZero() {
+		cp.UpdatedAt = cp.RequestedAt
+	}
+	m.gdprRequests[cp.ID] = cp
+	return cloneStoredGdprRequest(cp), nil
+}
+
+// GetGdprRequestByIDForUpdate retrieves a single DSR and its Art. 19 acknowledgments.
+func (m *MemoryStore) GetGdprRequestByIDForUpdate(ctx context.Context, db repository.DBTX, requestID uuid.UUID) (repository.StoredGdprRequest, error) {
+	return m.GetGdprRequestByID(ctx, db, requestID)
+}
+
+// GetOpenGdprRequestByUserAndTypeForUpdate returns the open DSR for (userID, reqType).
+func (m *MemoryStore) GetOpenGdprRequestByUserAndTypeForUpdate(_ context.Context, _ repository.DBTX, userID uuid.UserID, reqType domain.GdprRequestType) (repository.StoredGdprRequest, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var (
+		found bool
+		best  repository.StoredGdprRequest
+	)
+	for _, r := range m.gdprRequests {
+		if r.UserID == userID && r.Type == reqType && r.Status.IsOpen() {
+			if !found || r.RequestedAt.After(best.RequestedAt) || (r.RequestedAt.Equal(best.RequestedAt) && r.ID.String() > best.ID.String()) {
+				best = cloneStoredGdprRequest(r)
+				found = true
+			}
+		}
+	}
+	if !found {
+		return repository.StoredGdprRequest{}, domain.ErrNotFound
+	}
+	best.RecipientAcknowledgments = append([]domain.GdprRecipientAcknowledgment(nil), m.gdprAcks[best.ID]...)
+	return best, nil
+}
+
+// UpdateGdprRequest updates status, deadline, rationale, and legal hold fields in MemoryStore.
+func (m *MemoryStore) UpdateGdprRequest(_ context.Context, _ repository.DBTX, req repository.StoredGdprRequest) (repository.StoredGdprRequest, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	existing, ok := m.gdprRequests[req.ID]
+	if !ok {
+		return repository.StoredGdprRequest{}, domain.ErrNotFound
+	}
+	cp := cloneStoredGdprRequest(req)
+	if len(cp.UserStatementEnc) == 0 {
+		cp.UserStatementEnc = append([]byte(nil), existing.UserStatementEnc...)
+	}
+	if cp.UpdatedAt.IsZero() {
+		cp.UpdatedAt = time.Now().UTC()
+	}
+	m.gdprRequests[cp.ID] = cp
+	out := cloneStoredGdprRequest(cp)
+	out.RecipientAcknowledgments = append([]domain.GdprRecipientAcknowledgment(nil), m.gdprAcks[out.ID]...)
+	return out, nil
+}
+
+// ListGdprRequests queries cursor-paginated DSRs matching filter ordered newest first.
+func (m *MemoryStore) ListGdprRequests(_ context.Context, _ repository.DBTX, filter repository.GdprRequestFilter) (repository.GdprRequestPage, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	limit := filter.Limit
+	if limit <= 0 {
+		limit = 25
+	}
+	if limit > 100 {
+		limit = 100
+	}
+	now := filter.Now.UTC()
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
+
+	var matched []repository.StoredGdprRequest
+	for _, r := range m.gdprRequests {
+		if filter.UserID != nil && r.UserID != *filter.UserID {
+			continue
+		}
+		if filter.RequestType != nil && r.Type != *filter.RequestType {
+			continue
+		}
+		if filter.Status != nil && r.Status != *filter.Status {
+			continue
+		}
+		if filter.OverdueOnly {
+			if !r.Status.IsOpen() {
+				continue
+			}
+			deadline := r.DueAt
+			if r.ExtendedDueAt != nil {
+				deadline = *r.ExtendedDueAt
+			}
+			if !deadline.Before(now) {
+				continue
+			}
+		}
+		if filter.Cursor != nil && r.ID.String() >= filter.Cursor.String() {
+			continue
+		}
+		cp := cloneStoredGdprRequest(r)
+		cp.RecipientAcknowledgments = append([]domain.GdprRecipientAcknowledgment(nil), m.gdprAcks[r.ID]...)
+		matched = append(matched, cp)
+	}
+	sort.Slice(matched, func(i, j int) bool {
+		return matched[i].ID.String() > matched[j].ID.String()
+	})
+
+	var (
+		hasMore    bool
+		nextCursor *uuid.UUID
+	)
+	if len(matched) > int(limit) {
+		hasMore = true
+		matched = matched[:limit]
+	}
+	if hasMore && len(matched) > 0 {
+		id := matched[len(matched)-1].ID
+		nextCursor = &id
+	}
+	return repository.GdprRequestPage{
+		Requests:   matched,
+		NextCursor: nextCursor,
+		HasMore:    hasMore,
+	}, nil
+}
+
+// SeedRecipientAcknowledgments idempotently seeds PENDING Art. 19 ack rows in MemoryStore.
+func (m *MemoryStore) SeedRecipientAcknowledgments(_ context.Context, _ repository.DBTX, requestID uuid.UUID, services []string, now time.Time) ([]domain.GdprRecipientAcknowledgment, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	ts := now.UTC()
+	if ts.IsZero() {
+		ts = time.Now().UTC()
+	}
+	existing := m.gdprAcks[requestID]
+	bySvc := make(map[string]domain.GdprRecipientAcknowledgment, len(existing))
+	for _, ack := range existing {
+		bySvc[ack.RecipientService] = ack
+	}
+	for _, svc := range services {
+		if _, exists := bySvc[svc]; !exists {
+			bySvc[svc] = domain.GdprRecipientAcknowledgment{
+				RequestID:        requestID,
+				RecipientService: svc,
+				Status:           domain.GdprRecipientAckStatusPending,
+				UpdatedAt:        ts,
+			}
+		}
+	}
+	out := make([]domain.GdprRecipientAcknowledgment, 0, len(bySvc))
+	for _, ack := range bySvc {
+		out = append(out, ack)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		return out[i].RecipientService < out[j].RecipientService
+	})
+	m.gdprAcks[requestID] = out
+	return append([]domain.GdprRecipientAcknowledgment(nil), out...), nil
+}
+
+// UpsertRecipientAcknowledgment persists an Art. 19 acknowledgment in MemoryStore.
+func (m *MemoryStore) UpsertRecipientAcknowledgment(_ context.Context, _ repository.DBTX, ack domain.GdprRecipientAcknowledgment) (domain.GdprRecipientAcknowledgment, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	existing := m.gdprAcks[ack.RequestID]
+	replaced := false
+	for i := range existing {
+		if existing[i].RecipientService == ack.RecipientService {
+			existing[i] = ack
+			replaced = true
+			break
+		}
+	}
+	if !replaced {
+		existing = append(existing, ack)
+	}
+	sort.Slice(existing, func(i, j int) bool {
+		return existing[i].RecipientService < existing[j].RecipientService
+	})
+	m.gdprAcks[ack.RequestID] = existing
+	return ack, nil
+}
+
+// PurgeUserExportArtifactsForErasure wipes payload_enc on all unpurged exports of userID.
+func (m *MemoryStore) PurgeUserExportArtifactsForErasure(_ context.Context, _ repository.DBTX, userID uuid.UserID, purgedAt time.Time) (int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	ts := purgedAt.UTC()
+	var count int64
+	for id, art := range m.gdprExports {
+		if art.UserID == userID && art.PurgedAt == nil {
+			art.PayloadEnc = nil
+			art.PayloadSHA384 = ""
+			art.PayloadSizeBytes = 0
+			art.PurgedAt = &ts
+			m.gdprExports[id] = art
+			count++
+		}
+	}
+	return count, nil
+}
+
+// ScrubUserGdprRequestsForErasure clears user_statement_enc and closes open non-erasure DSRs.
+func (m *MemoryStore) ScrubUserGdprRequestsForErasure(_ context.Context, _ repository.DBTX, userID uuid.UserID, excludeRequestID uuid.UUID, closedReason string, now time.Time) (int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	ts := now.UTC()
+	var count int64
+	for id, req := range m.gdprRequests {
+		if req.UserID != userID {
+			continue
+		}
+		changed := false
+		if len(req.UserStatementEnc) > 0 {
+			req.UserStatementEnc = nil
+			count++
+			changed = true
+		}
+		if id != excludeRequestID && (req.Status == domain.GdprRequestStatusPending || req.Status == domain.GdprRequestStatusInProgress) {
+			req.Status = domain.GdprRequestStatusCompleted
+			req.ResolutionReason = closedReason
+			req.CompletedAt = &ts
+			changed = true
+		}
+		if changed {
+			req.UpdatedAt = ts
+			m.gdprRequests[id] = req
+		}
+	}
+	return count, nil
+}
+
+// ListDueScheduledErasureIDs returns up to limit GRACE_PERIOD ERASURE IDs due at or before now.
+func (m *MemoryStore) ListDueScheduledErasureIDs(_ context.Context, _ repository.DBTX, now time.Time, limit int) ([]uuid.UUID, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	ts := now.UTC()
+	var due []repository.StoredGdprRequest
+	for _, req := range m.gdprRequests {
+		if req.Type == domain.GdprRequestTypeErasure && req.Status == domain.GdprRequestStatusGracePeriod && req.ExecuteAfter != nil && !req.ExecuteAfter.After(ts) {
+			due = append(due, req)
+		}
+	}
+	sortByTimeAscID(due, func(x repository.StoredGdprRequest) time.Time { return *x.ExecuteAfter }, func(x repository.StoredGdprRequest) uuid.UUID { return x.ID })
+	if len(due) > limit {
+		due = due[:limit]
+	}
+	ids := make([]uuid.UUID, 0, len(due))
+	for _, r := range due {
+		ids = append(ids, r.ID)
+	}
+	return ids, nil
+}
+
+// LockDueScheduledErasureForUpdate claims a due GRACE_PERIOD ERASURE DSR in MemoryStore.
+func (m *MemoryStore) LockDueScheduledErasureForUpdate(_ context.Context, _ repository.DBTX, requestID uuid.UUID, now time.Time) (repository.StoredGdprRequest, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	rec, ok := m.gdprRequests[requestID]
+	if !ok || rec.Type != domain.GdprRequestTypeErasure || rec.Status != domain.GdprRequestStatusGracePeriod || rec.ExecuteAfter == nil || rec.ExecuteAfter.After(now.UTC()) {
+		return repository.StoredGdprRequest{}, domain.ErrNotFound
+	}
+	cp := cloneStoredGdprRequest(rec)
+	cp.RecipientAcknowledgments = append([]domain.GdprRecipientAcknowledgment(nil), m.gdprAcks[requestID]...)
+	return cp, nil
+}
+
+// PurgeExpiredExportArtifacts wipes payload_enc on up to limit expired export bundles.
+func (m *MemoryStore) PurgeExpiredExportArtifacts(_ context.Context, _ repository.DBTX, now time.Time, limit int) (int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	ts := now.UTC()
+	var purged int64
+	for id, art := range m.gdprExports {
+		if int(purged) >= limit {
+			break
+		}
+		if art.PurgedAt == nil && !art.ExpiresAt.After(ts) {
+			art.PayloadEnc = nil
+			art.PayloadSHA384 = ""
+			art.PayloadSizeBytes = 0
+			art.PurgedAt = &ts
+			m.gdprExports[id] = art
+			purged++
+		}
+	}
+	return purged, nil
+}
+
+// CollectGdprSLAMetrics aggregates DSR counts by (request_type, status) and overdue count.
+func (m *MemoryStore) CollectGdprSLAMetrics(_ context.Context, _ repository.DBTX, now time.Time) (repository.GdprSLAMetricCounts, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	ts := now.UTC()
+	type key struct {
+		t domain.GdprRequestType
+		s domain.GdprRequestStatus
+	}
+	grouped := make(map[key]int64)
+	var overdue int64
+	for _, r := range m.gdprRequests {
+		grouped[key{t: r.Type, s: r.Status}]++
+		if r.Status.IsOpen() {
+			deadline := r.DueAt
+			if r.ExtendedDueAt != nil {
+				deadline = *r.ExtendedDueAt
+			}
+			if deadline.Before(ts) {
+				overdue++
+			}
+		}
+	}
+	out := make([]repository.GdprRequestStatusCount, 0, len(grouped))
+	for k, c := range grouped {
+		out = append(out, repository.GdprRequestStatusCount{
+			Type:   k.t,
+			Status: k.s,
+			Count:  c,
+		})
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Type != out[j].Type {
+			return out[i].Type < out[j].Type
+		}
+		return out[i].Status < out[j].Status
+	})
+	return repository.GdprSLAMetricCounts{
+		StatusCounts: out,
+		OverdueCount: overdue,
+	}, nil
+}
+
+// WithSweepAdvisoryLock executes fn inside MemoryStore's serialized transaction lock.
+func (m *MemoryStore) WithSweepAdvisoryLock(ctx context.Context, _ int64, fn func(ctx context.Context) error) (bool, error) {
+	return true, fn(ctx)
+}
+
 // GetExportArtifactByRequestID fetches the 1:1 export artifact associated with requestID.
 func (m *MemoryStore) GetExportArtifactByRequestID(_ context.Context, _ repository.DBTX, requestID uuid.UUID) (repository.StoredGdprExportArtifact, error) {
 	m.mu.Lock()

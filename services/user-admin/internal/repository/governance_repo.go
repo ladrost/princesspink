@@ -876,6 +876,179 @@ func (r *GovernanceRepository) LiftActiveUserBan(
 	}, nil
 }
 
+// ScrubPromotionNotesForUser clears encrypted request_note_enc on all
+// gm_promotion_requests authored by userID during GDPR Art. 17 erasure (ADR-0025).
+func (r *GovernanceRepository) ScrubPromotionNotesForUser(ctx context.Context, db DBTX, userID uuid.UserID) (int64, error) {
+	if db == nil {
+		db = r.pool
+	}
+	if userID.IsNil() {
+		return 0, fmt.Errorf("%w: user_id must not be nil", domain.ErrInvalidArgument)
+	}
+	const scrubSQL = `
+		UPDATE user_admin.gm_promotion_requests
+		SET request_note_enc = NULL
+		WHERE requester_user_id = $1
+		  AND request_note_enc IS NOT NULL
+	`
+	tag, err := db.Exec(ctx, scrubSQL, userID.String())
+	if err != nil {
+		return 0, fmt.Errorf("scrub gm_promotion_requests notes for user: %w", MapPGError(err))
+	}
+	return tag.RowsAffected(), nil
+}
+
+// ScrubExpiredTerminalPromotionNotes clears request_note_enc and
+// decision_reason_enc on up to limit terminal gm_promotion_requests older than
+// cutoff (> 90d) using FOR UPDATE SKIP LOCKED (ADR-0025).
+func (r *GovernanceRepository) ScrubExpiredTerminalPromotionNotes(ctx context.Context, db DBTX, cutoff time.Time, limit int) (int64, error) {
+	if db == nil {
+		db = r.pool
+	}
+	if limit <= 0 {
+		return 0, fmt.Errorf("%w: limit must be > 0", domain.ErrInvalidArgument)
+	}
+	const scrubSQL = `
+		WITH stale AS (
+			SELECT id
+			FROM user_admin.gm_promotion_requests
+			WHERE status IN ('APPROVED', 'REJECTED', 'CANCELLED', 'EXPIRED')
+			  AND COALESCE(decided_at, expires_at) <= $1
+			  AND (request_note_enc IS NOT NULL OR decision_reason_enc IS NOT NULL)
+			ORDER BY COALESCE(decided_at, expires_at) ASC, id ASC
+			LIMIT $2
+			FOR UPDATE SKIP LOCKED
+		)
+		UPDATE user_admin.gm_promotion_requests AS g
+		SET request_note_enc = NULL,
+		    decision_reason_enc = NULL
+		FROM stale
+		WHERE g.id = stale.id
+	`
+	tag, err := db.Exec(ctx, scrubSQL, cutoff.UTC(), limit)
+	if err != nil {
+		return 0, fmt.Errorf("scrub expired terminal gm_promotion_requests notes: %w", MapPGError(err))
+	}
+	return tag.RowsAffected(), nil
+}
+
+// HasActiveBanForUserForUpdate locks and reports whether userID currently has an
+// un-lifted user_admin.user_bans record.
+func (r *GovernanceRepository) HasActiveBanForUserForUpdate(ctx context.Context, db DBTX, userID uuid.UserID) (bool, error) {
+	if db == nil {
+		db = r.pool
+	}
+	if userID.IsNil() {
+		return false, fmt.Errorf("%w: user_id must not be nil", domain.ErrInvalidArgument)
+	}
+	const querySQL = `
+		SELECT id
+		FROM user_admin.user_bans
+		WHERE user_id = $1
+		  AND lifted_at IS NULL
+		FOR UPDATE
+	`
+	var rawID string
+	err := db.QueryRow(ctx, querySQL, userID.String()).Scan(&rawID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("lock active ban for user: %w", MapPGError(err))
+	}
+	return true, nil
+}
+
+// SetActiveBanRetentionExpiry records a bounded Art. 17(3)(e) legal-hold
+// retention_expires_at timestamp on userID's active un-lifted user_bans row
+// (ADR-0025).
+func (r *GovernanceRepository) SetActiveBanRetentionExpiry(ctx context.Context, db DBTX, userID uuid.UserID, retentionExpiresAt time.Time) (bool, error) {
+	if db == nil {
+		db = r.pool
+	}
+	if userID.IsNil() || retentionExpiresAt.IsZero() {
+		return false, fmt.Errorf("%w: user_id and retention_expires_at are required", domain.ErrInvalidArgument)
+	}
+	const updateSQL = `
+		UPDATE user_admin.user_bans
+		SET retention_expires_at = $2
+		WHERE user_id = $1
+		  AND lifted_at IS NULL
+	`
+	tag, err := db.Exec(ctx, updateSQL, userID.String(), retentionExpiresAt.UTC())
+	if err != nil {
+		return false, fmt.Errorf("set user_bans retention_expires_at: %w", MapPGError(err))
+	}
+	return tag.RowsAffected() > 0, nil
+}
+
+// ScrubExpiredBanHolds clears up to limit bounded Art. 17(3)(e) ban-evasion
+// holds whose retention_expires_at <= now (overwriting reason_enc with a
+// zero-PII schema-sealed tombstone and clearing lift_reason_enc and
+// retention_expires_at in compliance with REVOKE DELETE; ADR-0025).
+func (r *GovernanceRepository) ScrubExpiredBanHolds(ctx context.Context, db DBTX, now time.Time, limit int) (int64, error) {
+	if db == nil {
+		db = r.pool
+	}
+	if limit <= 0 {
+		return 0, fmt.Errorf("%w: limit must be > 0", domain.ErrInvalidArgument)
+	}
+	const selectSQL = `
+		SELECT id
+		FROM user_admin.user_bans
+		WHERE retention_expires_at IS NOT NULL
+		  AND retention_expires_at <= $1
+		ORDER BY retention_expires_at ASC, id ASC
+		LIMIT $2
+		FOR UPDATE SKIP LOCKED
+	`
+	rows, err := db.Query(ctx, selectSQL, now.UTC(), limit)
+	if err != nil {
+		return 0, fmt.Errorf("select expired user_bans holds: %w", MapPGError(err))
+	}
+	var ids []uuid.UUID
+	for rows.Next() {
+		var rawID string
+		if scanErr := rows.Scan(&rawID); scanErr != nil {
+			rows.Close()
+			return 0, fmt.Errorf("scan expired user_bans id: %w", scanErr)
+		}
+		parsedID, parseErr := uuid.ParseNonNil(rawID)
+		if parseErr != nil {
+			rows.Close()
+			return 0, fmt.Errorf("parse expired user_bans id: %w", parseErr)
+		}
+		ids = append(ids, parsedID)
+	}
+	if iterErr := rows.Err(); iterErr != nil {
+		rows.Close()
+		return 0, fmt.Errorf("iterate expired user_bans holds: %w", iterErr)
+	}
+	rows.Close()
+
+	var updated int64
+	for _, id := range ids {
+		tombstoneEnc, sealErr := r.sealColumnText(ctx, userBansTableName, userBansReasonCol, id.String(), "ART_17_3_E_HOLD_EXPIRED")
+		if sealErr != nil {
+			return updated, sealErr
+		}
+		const clearSQL = `
+			UPDATE user_admin.user_bans
+			SET reason_enc = $2,
+			    lift_reason_enc = NULL,
+			    retention_expires_at = NULL
+			WHERE id = $1
+			  AND retention_expires_at IS NOT NULL
+		`
+		tag, updErr := db.Exec(ctx, clearSQL, id.String(), tombstoneEnc)
+		if updErr != nil {
+			return updated, fmt.Errorf("clear expired user_bans hold: %w", MapPGError(updErr))
+		}
+		updated += tag.RowsAffected()
+	}
+	return updated, nil
+}
+
 func (r *GovernanceRepository) sealColumnText(ctx context.Context, table, column, rowID, plaintext string) ([]byte, error) {
 	aad := crypto.ColumnAAD(schemaName, table, column, rowID)
 	sealed, err := r.keyRing.Seal(ctx, aad, []byte(plaintext))

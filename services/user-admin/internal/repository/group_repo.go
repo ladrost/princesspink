@@ -1236,6 +1236,59 @@ func (r *GroupRepository) RevokePendingInvitationsForGroup(ctx context.Context, 
 	return tag.RowsAffected(), nil
 }
 
+// CancelPendingInvitationsForUser revokes every PENDING invitation sent by or
+// targeted specifically to userID (invoked during GDPR Art. 17 erasure; ADR-0025).
+func (r *GroupRepository) CancelPendingInvitationsForUser(ctx context.Context, db DBTX, userID uuid.UserID) (int64, error) {
+	if db == nil {
+		db = r.pool
+	}
+	if userID.IsNil() {
+		return 0, fmt.Errorf("%w: user_id must not be nil", domain.ErrInvalidArgument)
+	}
+	const revokeSQL = `
+		UPDATE user_admin.group_invitations
+		SET status = 'REVOKED'
+		WHERE status = 'PENDING'
+		  AND (invited_by_user_id = $1 OR invitee_user_id = $1)
+	`
+	tag, err := db.Exec(ctx, revokeSQL, userID)
+	if err != nil {
+		return 0, fmt.Errorf("cancel pending invitations for user: %w", MapPGError(err))
+	}
+	return tag.RowsAffected(), nil
+}
+
+// ExpireStalePendingInvitations transitions up to limit PENDING invitations
+// whose expires_at <= now to EXPIRED using FOR UPDATE SKIP LOCKED (ADR-0025).
+func (r *GroupRepository) ExpireStalePendingInvitations(ctx context.Context, db DBTX, now time.Time, limit int) (int64, error) {
+	if db == nil {
+		db = r.pool
+	}
+	if limit <= 0 {
+		return 0, fmt.Errorf("%w: limit must be > 0", domain.ErrInvalidArgument)
+	}
+	const expireSQL = `
+		WITH stale AS (
+			SELECT id
+			FROM user_admin.group_invitations
+			WHERE status = 'PENDING'
+			  AND expires_at <= $1
+			ORDER BY expires_at ASC, id ASC
+			LIMIT $2
+			FOR UPDATE SKIP LOCKED
+		)
+		UPDATE user_admin.group_invitations AS gi
+		SET status = 'EXPIRED'
+		FROM stale
+		WHERE gi.id = stale.id
+	`
+	tag, err := db.Exec(ctx, expireSQL, now.UTC(), limit)
+	if err != nil {
+		return 0, fmt.Errorf("expire stale group invitations: %w", MapPGError(err))
+	}
+	return tag.RowsAffected(), nil
+}
+
 func (r *GroupRepository) classifyGroupTransitionFailure(ctx context.Context, db DBTX, groupID uuid.GroupID, op string) error {
 	var currentStatus string
 	err := db.QueryRow(ctx, `SELECT status FROM user_admin.groups WHERE id = $1`, groupID).Scan(&currentStatus)
