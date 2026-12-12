@@ -4,8 +4,8 @@ go 1.27.5
 
 require (
 	github.com/ladrost/princesspink/libs/config v0.1.1
-	github.com/ladrost/princesspink/libs/logging v0.1.1
-	github.com/ladrost/princesspink/libs/telemetry v0.1.1
+	github.com/ladrost/princesspink/libs/logging v0.1.2
+	github.com/ladrost/princesspink/libs/telemetry v0.1.2
 	github.com/ladrost/princesspink/libs/uuid v0.1.1
 	go.opentelemetry.io/otel v1.48.0
 	go.opentelemetry.io/otel/sdk v1.48.0
