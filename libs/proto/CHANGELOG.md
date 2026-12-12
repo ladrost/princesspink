@@ -8,6 +8,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 <!-- Move entries into a dated release section when bumping libs/proto/VERSION. -->
 
+## [0.1.3] - 2026-12-12
+
+### Changed
+
+- Added standardized README.md and CHANGELOG.md
+
 ## [0.1.2] - 2026-12-12
 
 ### Changed
@@ -28,7 +34,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Promoted `buf`-governed Protobuf schemas (`princesspink.common.v1` and `princesspink.useradmin.v1` including `AuthService`, `UserService`, `GdprService`, `RoleGovernanceService`, `EcoPolicyService`, `GroupService`, `AuthorizationService`, and strictly non-PII `USERS_GOVERNANCE` events) with committed Go stubs under `gen/go/`.
 - Shared `grpcutil` server/client factories enforcing cloud Post-Quantum Hybrid mTLS (`TLS 1.3`, rejecting `insecure.NewCredentials()` and classical-only curve overrides), `otelgrpc` / `grpclog` interceptors, correlation/version metadata propagation, panic recovery, default client call deadlines, `grpc.health.v1.Health` drain hooks, `local`/`dev`-only reflection, and compulsory `ADR-0014` docs with runnable `Example*` tests.
 
-[Unreleased]: https://github.com/ladrost/princesspink/compare/libs/proto/v0.1.2...HEAD
+[Unreleased]: https://github.com/ladrost/princesspink/compare/libs/proto/v0.1.3...HEAD
+[0.1.3]: https://github.com/ladrost/princesspink/compare/libs/proto/v0.1.2...libs/proto/v0.1.3
 [0.1.2]: https://github.com/ladrost/princesspink/compare/libs/proto/v0.1.1...libs/proto/v0.1.2
 [0.1.1]: https://github.com/ladrost/princesspink/compare/libs/proto/v0.1.0...libs/proto/v0.1.1
 [0.1.0]: https://github.com/ladrost/princesspink/releases/tag/libs/proto/v0.1.0
