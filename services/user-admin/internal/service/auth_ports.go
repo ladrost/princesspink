@@ -18,20 +18,23 @@ type Actor struct {
 	// UserID is the authenticated user's RFC 9562 UUIDv7.
 	UserID uuid.UserID
 
-	// Role is the caller's role claim (always re-verified against live DB state).
-	Role domain.Role
-
 	// SessionID is the active session UUIDv7 when operating within a session.
 	SessionID uuid.UUID
 
-	// MFAVerified reports whether the active session completed MFA verification.
-	MFAVerified bool
+	// CorrelationID links gRPC, audit, and NATS JetStream traces.
+	CorrelationID uuid.CorrelationID
+
+	// Role is the caller's role claim (always re-verified against live DB state).
+	Role domain.Role
 
 	// MFAVerifiedAt records the latest MFA verification timestamp for step-up checks.
 	MFAVerifiedAt *time.Time
 
-	// CorrelationID links gRPC, audit, and NATS JetStream traces.
-	CorrelationID uuid.CorrelationID
+	// MFAVerified reports whether the active session completed MFA verification.
+	MFAVerified bool
+
+	// BootstrapOnboardingOnly reflects the wire ActorContext onboarding claim.
+	BootstrapOnboardingOnly bool
 }
 
 // AuthTokens holds newly minted access JWT and rotating opaque refresh token

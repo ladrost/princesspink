@@ -29,9 +29,11 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"os"
 	"os/signal"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -794,15 +796,6 @@ func runServe(ctx context.Context, buildInfo sharedcfg.BuildInfo) error {
 		return fmt.Errorf("initialize user service: %w", err)
 	}
 
-	authHandler, err := transport.NewAuthHandler(authSvc)
-	if err != nil {
-		return fmt.Errorf("create auth gRPC handler: %w", err)
-	}
-	userHandler, err := transport.NewUserHandler(userSvc)
-	if err != nil {
-		return fmt.Errorf("create user gRPC handler: %w", err)
-	}
-
 	charVerifier := service.NewPhase1CharacterOwnershipVerifierStub(logger)
 	groupSvc, err := service.NewGroupService(service.GroupServiceDeps{
 		Config:            cfg,
@@ -819,10 +812,6 @@ func runServe(ctx context.Context, buildInfo sharedcfg.BuildInfo) error {
 	})
 	if err != nil {
 		return fmt.Errorf("initialize group service: %w", err)
-	}
-	groupHandler, err := transport.NewGroupHandler(groupSvc)
-	if err != nil {
-		return fmt.Errorf("create group gRPC handler: %w", err)
 	}
 
 	governanceRepo, err := repository.NewGovernanceRepository(pool, keyRing)
@@ -859,10 +848,6 @@ func runServe(ctx context.Context, buildInfo sharedcfg.BuildInfo) error {
 	if err != nil {
 		return fmt.Errorf("initialize role governance service: %w", err)
 	}
-	governanceHandler, err := transport.NewGovernanceHandler(roleGovernanceSvc)
-	if err != nil {
-		return fmt.Errorf("create role governance gRPC handler: %w", err)
-	}
 
 	ecoPolicySvc, err := service.NewEcoPolicyService(service.EcoPolicyServiceDeps{
 		Config:         cfg,
@@ -880,10 +865,6 @@ func runServe(ctx context.Context, buildInfo sharedcfg.BuildInfo) error {
 	})
 	if err != nil {
 		return fmt.Errorf("initialize eco policy service: %w", err)
-	}
-	ecoPolicyHandler, err := transport.NewEcoPolicyHandler(ecoPolicySvc)
-	if err != nil {
-		return fmt.Errorf("create eco policy gRPC handler: %w", err)
 	}
 
 	gdprRepo, err := repository.NewGdprRepository(pool, keyRing)
@@ -916,10 +897,6 @@ func runServe(ctx context.Context, buildInfo sharedcfg.BuildInfo) error {
 	if err != nil {
 		return fmt.Errorf("initialize gdpr service: %w", err)
 	}
-	gdprHandler, err := transport.NewGdprHandler(gdprSvc)
-	if err != nil {
-		return fmt.Errorf("create gdpr gRPC handler: %w", err)
-	}
 	gdprSweeper, err := service.NewGdprSweeper(service.GdprSweeperDeps{
 		Config:      cfg.GDPR,
 		ReadDB:      pool,
@@ -935,6 +912,31 @@ func runServe(ctx context.Context, buildInfo sharedcfg.BuildInfo) error {
 	})
 	if err != nil {
 		return fmt.Errorf("initialize gdpr sweeper: %w", err)
+	}
+
+	authzSvc, err := service.NewAuthorizationService(service.AuthorizationServiceDeps{
+		Config:         cfg,
+		ServiceVersion: buildInfo.Version,
+		ReadDB:         pool,
+		Users:          userRepo,
+		Sessions:       sessionRepo,
+		Groups:         groupRepo,
+		Logger:         logger,
+	})
+	if err != nil {
+		return fmt.Errorf("initialize authorization service: %w", err)
+	}
+	svcOpts, err := transport.AllServiceOptions(transport.ServiceSet{
+		Auth:           authSvc,
+		User:           userSvc,
+		Group:          groupSvc,
+		RoleGovernance: roleGovernanceSvc,
+		EcoPolicy:      ecoPolicySvc,
+		Gdpr:           gdprSvc,
+		Authorization:  authzSvc,
+	})
+	if err != nil {
+		return err
 	}
 
 	if presenceErr := authSvc.RefreshRolePresenceGauges(ctx); presenceErr != nil {
@@ -972,34 +974,109 @@ func runServe(ctx context.Context, buildInfo sharedcfg.BuildInfo) error {
 		foundation,
 		logger,
 		rt,
-		transport.WithAuthService(authHandler),
-		transport.WithUserService(userHandler),
-		transport.WithGroupService(groupHandler),
-		transport.WithRoleGovernanceService(governanceHandler),
-		transport.WithEcoPolicyService(ecoPolicyHandler),
-		transport.WithGdprService(gdprHandler),
+		svcOpts...,
 	)
 	if err != nil {
 		return fmt.Errorf("create grpc server: %w", err)
 	}
 
-	if err := relay.Start(ctx); err != nil {
-		return fmt.Errorf("start outbox relay: %w", err)
+	return runServeLifecycle(ctx, serveLifecycleConfig{
+		Runtime:          rt,
+		AdminServer:      adminSrv,
+		GRPCServer:       grpcSrv,
+		OutboxRelay:      relay,
+		GdprSweeper:      gdprSweeper,
+		DrainNATS:        nc.Drain,
+		ShutdownTimeout:  cfg.Server.ShutdownTimeout,
+		OutboxStreamName: cfg.Outbox.StreamName,
+		Logger:           logger,
+	})
+}
+
+type serveOutboxRelay interface {
+	Start(ctx context.Context) error
+	Shutdown(ctx context.Context) error
+}
+
+type serveGdprSweeper interface {
+	Start(ctx context.Context)
+	Shutdown(ctx context.Context) error
+}
+
+type serveRuntimeServer interface {
+	Addr() string
+	Serve(ln net.Listener) error
+	Shutdown(ctx context.Context) error
+}
+
+type serveGRPCServer interface {
+	serveRuntimeServer
+	MarkNotServing()
+}
+
+type serveLifecycleConfig struct {
+	Runtime          *telemetry.Runtime
+	AdminServer      serveRuntimeServer
+	GRPCServer       serveGRPCServer
+	OutboxRelay      serveOutboxRelay
+	GdprSweeper      serveGdprSweeper
+	DrainNATS        func() error
+	ShutdownTimeout  time.Duration
+	OutboxStreamName string
+	Logger           *slog.Logger
+	OnReady          func(adminAddr, grpcAddr string)
+}
+
+func runServeLifecycle(ctx context.Context, lc serveLifecycleConfig) error {
+	if ctx == nil {
+		ctx = context.Background()
 	}
-	gdprSweeper.Start(ctx)
+	logger := lc.Logger
+	if logger == nil {
+		logger = slog.New(slog.DiscardHandler)
+	}
+
+	var listenCfg net.ListenConfig
+	adminLn, err := listenCfg.Listen(ctx, "tcp", lc.AdminServer.Addr())
+	if err != nil {
+		return fmt.Errorf("listen internal admin server %s: %w", lc.AdminServer.Addr(), err)
+	}
+	grpcLn, err := listenCfg.Listen(ctx, "tcp", lc.GRPCServer.Addr())
+	if err != nil {
+		return errors.Join(fmt.Errorf("listen grpc server %s: %w", lc.GRPCServer.Addr(), err), adminLn.Close())
+	}
+
+	adminAddr := adminLn.Addr().String()
+	grpcAddr := grpcLn.Addr().String()
+	if lc.OnReady != nil {
+		lc.OnReady(adminAddr, grpcAddr)
+	}
+
+	if lc.OutboxRelay != nil {
+		if err := lc.OutboxRelay.Start(ctx); err != nil {
+			return errors.Join(fmt.Errorf("start outbox relay: %w", err), grpcLn.Close(), adminLn.Close())
+		}
+	}
+	if lc.GdprSweeper != nil {
+		lc.GdprSweeper.Start(ctx)
+	}
 
 	errCh := make(chan error, 2)
+	var serverWG sync.WaitGroup
+	serverWG.Add(2)
 	go func() {
-		errCh <- adminSrv.ListenAndServe(ctx)
+		defer serverWG.Done()
+		errCh <- lc.AdminServer.Serve(adminLn)
 	}()
 	go func() {
-		errCh <- grpcSrv.ListenAndServe(ctx)
+		defer serverWG.Done()
+		errCh <- lc.GRPCServer.Serve(grpcLn)
 	}()
 
 	logger.InfoContext(ctx, "user-admin serving",
-		slog.String("grpc_addr", grpcSrv.Addr()),
-		slog.String("admin_addr", adminSrv.Addr()),
-		slog.String("outbox_stream", cfg.Outbox.StreamName),
+		slog.String("grpc_addr", grpcAddr),
+		slog.String("admin_addr", adminAddr),
+		slog.String("outbox_stream", lc.OutboxStreamName),
 	)
 
 	var serveErr error
@@ -1012,7 +1089,7 @@ func runServe(ctx context.Context, buildInfo sharedcfg.BuildInfo) error {
 		}
 	}
 
-	drainTimeout := cfg.Server.ShutdownTimeout
+	drainTimeout := lc.ShutdownTimeout
 	if drainTimeout <= 0 {
 		drainTimeout = 30 * time.Second
 	}
@@ -1022,27 +1099,45 @@ func runServe(ctx context.Context, buildInfo sharedcfg.BuildInfo) error {
 	// Ordered ADR-0018 Eco Modus graceful drain:
 	// 1. Flip /readyz & gRPC Health to NOT_SERVING immediately.
 	// 2. Drain in-flight gRPC RPCs.
-	// 3. Flush and stop transactional outbox relay.
-	// 4. Drain NATS connection.
-	// 5. Shut down internal /healthz /readyz /metrics admin server.
-	rt.MarkNotReady()
-	grpcSrv.MarkNotServing()
+	// 3. Stop periodic GDPR sweeper before final outbox flush.
+	// 4. Flush and stop transactional outbox relay.
+	// 5. Drain NATS connection.
+	// 6. Shut down internal /healthz /readyz /metrics admin server.
+	// 7. Wait for both server goroutines to finish before returning.
+	if lc.Runtime != nil {
+		lc.Runtime.MarkNotReady()
+	}
+	lc.GRPCServer.MarkNotServing()
 
 	var shutdownErrs []error
-	if err := grpcSrv.Shutdown(drainCtx); err != nil {
+	if err := lc.GRPCServer.Shutdown(drainCtx); err != nil {
 		shutdownErrs = append(shutdownErrs, fmt.Errorf("grpc server shutdown: %w", err))
 	}
-	if err := gdprSweeper.Shutdown(drainCtx); err != nil {
-		shutdownErrs = append(shutdownErrs, fmt.Errorf("gdpr sweeper shutdown: %w", err))
+	if lc.GdprSweeper != nil {
+		if err := lc.GdprSweeper.Shutdown(drainCtx); err != nil {
+			shutdownErrs = append(shutdownErrs, fmt.Errorf("gdpr sweeper shutdown: %w", err))
+		}
 	}
-	if err := relay.Shutdown(drainCtx); err != nil {
-		shutdownErrs = append(shutdownErrs, fmt.Errorf("outbox relay shutdown: %w", err))
+	if lc.OutboxRelay != nil {
+		if err := lc.OutboxRelay.Shutdown(drainCtx); err != nil {
+			shutdownErrs = append(shutdownErrs, fmt.Errorf("outbox relay shutdown: %w", err))
+		}
 	}
-	if err := nc.Drain(); err != nil {
-		shutdownErrs = append(shutdownErrs, fmt.Errorf("nats drain: %w", err))
+	if lc.DrainNATS != nil {
+		if err := lc.DrainNATS(); err != nil {
+			shutdownErrs = append(shutdownErrs, fmt.Errorf("nats drain: %w", err))
+		}
 	}
-	if err := adminSrv.Shutdown(drainCtx); err != nil {
+	if err := lc.AdminServer.Shutdown(drainCtx); err != nil {
 		shutdownErrs = append(shutdownErrs, fmt.Errorf("admin server shutdown: %w", err))
+	}
+
+	serverWG.Wait()
+	close(errCh)
+	for extraErr := range errCh {
+		if extraErr != nil && serveErr == nil {
+			serveErr = extraErr
+		}
 	}
 
 	return errors.Join(append([]error{serveErr}, shutdownErrs...)...)

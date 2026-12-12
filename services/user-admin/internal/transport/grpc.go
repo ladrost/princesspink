@@ -26,6 +26,7 @@ type grpcServerOptions struct {
 	roleGovernanceService useradminv1.RoleGovernanceServiceServer
 	ecoPolicyService      useradminv1.EcoPolicyServiceServer
 	gdprService           useradminv1.GdprServiceServer
+	authorizationService  useradminv1.AuthorizationServiceServer
 }
 
 // WithAuthService registers a [useradminv1.AuthServiceServer] handler and marks
@@ -76,6 +77,82 @@ func WithGdprService(h useradminv1.GdprServiceServer) GRPCServerOption {
 	return func(o *grpcServerOptions) {
 		o.gdprService = h
 	}
+}
+
+// WithAuthorizationService registers a [useradminv1.AuthorizationServiceServer]
+// handler and marks princesspink.useradmin.v1.AuthorizationService SERVING on
+// grpc.health.v1.Health.
+func WithAuthorizationService(h useradminv1.AuthorizationServiceServer) GRPCServerOption {
+	return func(o *grpcServerOptions) {
+		o.authorizationService = h
+	}
+}
+
+// ServiceSet bundles all seven princesspink.useradmin.v1 domain services
+// required by production user-admin serve and full-stack wire tests.
+type ServiceSet struct {
+	// Auth backs princesspink.useradmin.v1.AuthService.
+	Auth *service.AuthService
+
+	// User backs princesspink.useradmin.v1.UserService.
+	User *service.UserService
+
+	// Group backs princesspink.useradmin.v1.GroupService.
+	Group *service.GroupService
+
+	// RoleGovernance backs princesspink.useradmin.v1.RoleGovernanceService.
+	RoleGovernance *service.RoleGovernanceService
+
+	// EcoPolicy backs princesspink.useradmin.v1.EcoPolicyService.
+	EcoPolicy *service.EcoPolicyService
+
+	// Gdpr backs princesspink.useradmin.v1.GdprService.
+	Gdpr *service.GdprService
+
+	// Authorization backs princesspink.useradmin.v1.AuthorizationService.
+	Authorization AuthorizationUseCases
+}
+
+// AllServiceOptions constructs gRPC handlers for all seven services in set and
+// returns the matching [GRPCServerOption] slice for [NewGRPCServer].
+func AllServiceOptions(set ServiceSet) ([]GRPCServerOption, error) {
+	authH, err := NewAuthHandler(set.Auth)
+	if err != nil {
+		return nil, fmt.Errorf("create auth gRPC handler: %w", err)
+	}
+	userH, err := NewUserHandler(set.User)
+	if err != nil {
+		return nil, fmt.Errorf("create user gRPC handler: %w", err)
+	}
+	groupH, err := NewGroupHandler(set.Group)
+	if err != nil {
+		return nil, fmt.Errorf("create group gRPC handler: %w", err)
+	}
+	govH, err := NewGovernanceHandler(set.RoleGovernance)
+	if err != nil {
+		return nil, fmt.Errorf("create role governance gRPC handler: %w", err)
+	}
+	ecoH, err := NewEcoPolicyHandler(set.EcoPolicy)
+	if err != nil {
+		return nil, fmt.Errorf("create eco policy gRPC handler: %w", err)
+	}
+	gdprH, err := NewGdprHandler(set.Gdpr)
+	if err != nil {
+		return nil, fmt.Errorf("create gdpr gRPC handler: %w", err)
+	}
+	authzH, err := NewAuthorizationHandler(set.Authorization)
+	if err != nil {
+		return nil, fmt.Errorf("create authorization gRPC handler: %w", err)
+	}
+	return []GRPCServerOption{
+		WithAuthService(authH),
+		WithUserService(userH),
+		WithGroupService(groupH),
+		WithRoleGovernanceService(govH),
+		WithEcoPolicyService(ecoH),
+		WithGdprService(gdprH),
+		WithAuthorizationService(authzH),
+	}, nil
 }
 
 // NewGRPCServer constructs user-admin's managed internal gRPC server via
@@ -147,6 +224,9 @@ func NewGRPCServer(
 	}
 	if handlerOpts.gdprService != nil {
 		srv.RegisterService(&useradminv1.GdprService_ServiceDesc, handlerOpts.gdprService)
+	}
+	if handlerOpts.authorizationService != nil {
+		srv.RegisterService(&useradminv1.AuthorizationService_ServiceDesc, handlerOpts.authorizationService)
 	}
 	return srv, nil
 }
