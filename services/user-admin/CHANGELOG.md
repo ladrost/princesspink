@@ -1,0 +1,27 @@
+# Changelog — `services/user-admin`
+
+All notable changes to **`services/user-admin`** will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this microservice adheres independently to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) via [`VERSION`](VERSION) and scoped release Git tags (`user-admin/v<MAJOR.MINOR.PATCH>` created after merge via `make tag SERVICE=user-admin` — never in feature PRs).
+
+## [Unreleased]
+
+<!-- Move entries into a dated release section when bumping services/user-admin/VERSION. -->
+
+## [0.1.0] - 2026-12-12
+
+### Added
+
+- Initial Phase 1 implementation of `services/user-admin` (`github.com/ladrost/princesspink/services/user-admin`, Always-On Tier 0 `snet-user-admin` identity, authentication, 4-role RBAC, Group governance, Eco Modus policy, and EU GDPR coordinator; `P1-10`–`P1-16`, `P1-23`–`P1-24`).
+- Embedded forward-only PostgreSQL 19+ SQL migrations (`000001_init_user_admin.sql`) establishing all 23 `user_admin.*` tables (`uuidv7()`, `RETURNING OLD, NEW` zero-PII encrypted audit logs, `FOR UPDATE SKIP LOCKED` encrypted transactional outbox, per-schema DEK keyring, `user_erasure_keys`, append-only `user_consents`, `gdpr_requests`, `gdpr_export_artifacts`, `gdpr_recipient_acknowledgments`, `system_state`, `eco_mode_policies`, and campaign Group tables) with least-privilege `user_admin_migrator` vs. `user_admin_app` roles and seal triggers (`ADR-0001`, `ADR-0017`, `ADR-0024`, `ADR-0025`).
+- Quantum-safe domain cryptography engine (`internal/crypto`) on `libs/crypto`: OWASP Argon2id + `ppenc1` AEAD password hasher with concurrency semaphore and dummy-hash equalization, per-user HPKE `ML-KEM-1024+P-384` PII DEKs (`UserErasureKeyManager`), FIPS 204 `ML-DSA-65` (+ transitional `EdDSA`) JWT/JWKS rotation (`JWTManager`), 256-bit `SHA-384` opaque tokens, `HMAC-SHA-384` email blind indexing, and RFC 6238 TOTP / pure-Go WebAuthn / single-use recovery-code MFA engines.
+- Complete 7-service `princesspink.useradmin.v1` gRPC runtime over `libs/proto/grpcutil` (`AuthService`, `UserService`, `GdprService`, `RoleGovernanceService`, `EcoPolicyService`, `GroupService`, `AuthorizationService`, and `grpc.health.v1.Health`), transactional outbox relay publishing 37 non-PII subjects onto NATS JetStream stream `USERS_GOVERNANCE`, and consumer-side `CharacterOwnershipVerifier` & `UserDataExportCollector` integration ports.
+- European GDPR (Regulation (EU) 2016/679) compliance engine (`ADR-0025`): unbundled Art. 7(1)/(3) consent ledger (`OPTIONAL_*` defaulting `false`), Art. 8 boolean minimum-age attestation, Art. 15/20 `princesspink.gdpr.export.v1` portable JSON exports (`72h` TTL, zero secrets/third-party PII), Art. 16 verified email rectification, Art. 17 grace-period scheduling and atomic crypto-shredding + `email_bidx` release, Art. 18 `SESSION_SCOPE_PRIVACY_ONLY` confinement, Art. 19 downstream recipient acknowledgments, Art. 21 objections, MFA-verified `SYSTEM_ADMIN` DSR oversight (including offline `BANNED`-user DSRs with bounded Art. 17(3)(e) holds), and advisory-locked `gdpr-sweep` retention enforcement.
+- CLI subcommands (`serve`, `migrate`, `bootstrap`, `admin-recover-mfa`, `gdpr-sweep`, `healthcheck`, `version`) plus local helper `cmd/localsetup` (`init-jwt-key`, `verify`), hardened multi-stage static Linux `Dockerfile` (`GOOS=linux`, `CGO_ENABLED=0`, non-root `distroless/static`), `compose.yaml` integration, `make setup-local` / `make setup-verify` / `make setup-reset-local` automation, and Testcontainers (`postgres:19-alpine` + NATS JetStream) end-to-end integration tests.
+
+### Security
+
+- Enforced strict public `/auth/sign-up` `RegistrationRole` restriction (`PLAYER` | `SCIENTIST` only, auditing `REGISTRATION_PRIVILEGE_REJECTED`), `SYSTEM_ADMIN` hard single-role exclusivity, sealed first-run setup (`user_admin.system_state` + `BOOTSTRAP_ONBOARDING_ONLY` + `BOOTSTRAP_REPLAY_REJECTED`), peer `GAME_MASTER` promotion, `active_gm_count == 0` initial GM nomination, GM revocation, immediate `user.session.revoked` / `user.banned` revocation, `AuthorizationService` fresh `<= 5 min` MFA step-up checks, zero-PII structural audit sanitization (`SanitizeAuditEntry`), and Post-Quantum Hybrid TLS 1.3 / mTLS fail-fast cloud configuration (`ADR-0010`, `ADR-0012`, `ADR-0015`, `ADR-0016`, `ADR-0024`).
+
+[Unreleased]: https://github.com/ladrost/princesspink/compare/main...HEAD
+[0.1.0]: https://github.com/ladrost/princesspink/releases/tag/user-admin/v0.1.0

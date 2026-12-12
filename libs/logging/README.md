@@ -2,8 +2,9 @@
 
 - **Module Path:** `github.com/ladrost/princesspink/libs/logging`
 - **Module Version:** [`VERSION`](VERSION) (`0.1.2`, Go module tag format `libs/logging/v<VERSION>`)
+- **Changelog:** [`CHANGELOG.md`](CHANGELOG.md)
 - **Go Baseline:** Go 1.27.5+ (standalone Go module verified with `GOWORK=off` in CI; optional local gitignored `go.work`; Linux-only per [`ADR-0023`](../../docs/architecture/ADR-0023-linux-binaries-only-for-dev-test-and-prod.md))
-- **License:** [BSD-3-Clause](../../LICENSE)
+- **License:** [BSD-3-Clause](LICENSE)
 - **Governing Specifications:** [`docs/Concept.md`](../../docs/Concept.md) (§7.1), [`ADR-0002`](../../docs/architecture/ADR-0002-world-chat-microservices-and-server-selection.md), [`ADR-0003`](../../docs/architecture/ADR-0003-shared-logging-library.md), [`ADR-0004`](../../docs/architecture/ADR-0004-shared-opentelemetry-observability.md), [`ADR-0005`](../../docs/architecture/ADR-0005-shared-grpc-protobuf-contracts.md), [`ADR-0006`](../../docs/architecture/ADR-0006-shared-configuration-library.md), [`ADR-0007`](../../docs/architecture/ADR-0007-shared-uuid-utilities.md), [`ADR-0014`](../../docs/architecture/ADR-0014-compulsory-go-and-open-source-source-code-documentation.md), [`ADR-0016`](../../docs/architecture/ADR-0016-technical-system-administration.md)
 
 ---
@@ -80,6 +81,9 @@ make doc MODULE=libs/logging
 
 # Run race-enabled unit and example tests
 make test-race MODULE=libs/logging
+
+# Verify SemVer discovery and VERSION hygiene
+make versions
 
 # Run JetBrains Qodana Go static analysis (when qodana CLI is installed)
 make qodana MODULE=libs/logging

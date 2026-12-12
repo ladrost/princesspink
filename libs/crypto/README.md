@@ -2,8 +2,9 @@
 
 - **Module Path:** `github.com/ladrost/princesspink/libs/crypto`
 - **Module Version:** [`VERSION`](VERSION) (`0.1.1`, Go module tag format `libs/crypto/v<VERSION>`)
+- **Changelog:** [`CHANGELOG.md`](CHANGELOG.md)
 - **Go Baseline:** Go 1.27.5+ (standalone Go module verified with `GOWORK=off` in CI; optional local gitignored `go.work`; Linux-only static `CGO_ENABLED=0` per [`ADR-0011`](../../docs/architecture/ADR-0011-go-as-sole-programming-language.md) & [`ADR-0023`](../../docs/architecture/ADR-0023-linux-binaries-only-for-dev-test-and-prod.md))
-- **License:** [BSD-3-Clause](../../LICENSE)
+- **License:** [BSD-3-Clause](LICENSE)
 - **Governing Specifications:** [`docs/Concept.md`](../../docs/Concept.md), [`docs/domain/data-models.md`](../../docs/domain/data-models.md), [`ADR-0014`](../../docs/architecture/ADR-0014-compulsory-go-and-open-source-source-code-documentation.md), [`ADR-0024`](../../docs/architecture/ADR-0024-quantum-safe-cryptography-encryption-at-rest-and-column-field-encryption.md)
 
 ---
@@ -63,6 +64,9 @@ GOWORK=off make doc MODULE=libs/crypto
 
 # Run race-enabled unit and example tests
 GOWORK=off make test-race MODULE=libs/crypto
+
+# Verify SemVer discovery and VERSION hygiene
+make versions
 
 # Run JetBrains Qodana Go static analysis (when qodana CLI is installed)
 make qodana MODULE=libs/crypto

@@ -1,0 +1,26 @@
+# Changelog — `libs/uuid`
+
+All notable changes to **`libs/uuid`** will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this shared library adheres independently to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) via [`VERSION`](VERSION) and immutable annotated Go submodule tags (`libs/uuid/v<MAJOR.MINOR.PATCH>` created after merge via `make tag MODULE=libs/uuid` — never deleted or force-moved once published to `sum.golang.org`).
+
+## [Unreleased]
+
+<!-- Move entries into a dated release section when bumping libs/uuid/VERSION. -->
+
+## [0.1.1] - 2026-12-11
+
+### Fixed
+
+- Addressed JetBrains Qodana Go static-analysis inspections in `uuid_test.go` while maintaining full `-race` test and runnable example coverage (`#153`).
+
+## [0.1.0] - 2026-12-09
+
+### Added
+
+- Initial Phase 1 release of `github.com/ladrost/princesspink/libs/uuid` (`libs/uuid/v0.1.0`; `P1-02`/`#103`, `P1-25`).
+- Monotonic RFC 9562 UUIDv7 generation (`New`, `NewV7`, `MustNew`), strict canonical 36-character boundary parsing (`Parse`, `ParseNonNil`, `MustParse`, `MustParseNonNil`) rejecting nil UUIDs with `ErrNilUUID`, typed 16-byte domain IDs (`CharacterID`, `UserID`, `GroupID`, `WorldServerID`, `CorrelationID`), `database/sql` / `pgx/v5` / JSON / text / binary / `log/slog.LogValuer` adapters, path-traversal-safe SQLite artifact filename builders (`EggReserveFilename`, `EjaculationFilename`, `ParseEggReserveFilename`, `ParseEjaculationFilename`), deterministic simulation test generators (`Deterministic`, `NewDeterministicGenerator`), and compulsory `ADR-0014` documentation with runnable `Example*` tests.
+
+[Unreleased]: https://github.com/ladrost/princesspink/compare/libs/uuid/v0.1.1...HEAD
+[0.1.1]: https://github.com/ladrost/princesspink/compare/libs/uuid/v0.1.0...libs/uuid/v0.1.1
+[0.1.0]: https://github.com/ladrost/princesspink/releases/tag/libs/uuid/v0.1.0
