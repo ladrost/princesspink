@@ -89,6 +89,47 @@ type GdprSLAMetricCounts struct {
 	OverdueCount int64
 }
 
+// GdprSweepCutoffs bundles the UTC cutoff timestamps evaluated by
+// [GdprRepository.CountPendingSweepCandidates] during `user-admin gdpr-sweep --dry-run`.
+type GdprSweepCutoffs struct {
+	// Now is the reference UTC timestamp for due erasures, export TTLs, invitations, and ban holds.
+	Now time.Time
+
+	// TokenCutoff is the expiration cutoff for hard-deleting stale auth tokens.
+	TokenCutoff time.Time
+
+	// SessionCutoff is the expiration/revocation cutoff for hard-deleting stale sessions.
+	SessionCutoff time.Time
+
+	// NoteCutoff is the terminal timestamp cutoff for scrubbing old promotion notes.
+	NoteCutoff time.Time
+}
+
+// GdprSweepCandidateCounts summarizes pending Art. 5(1)(e) retention and
+// Art. 17 erasure work inspected read-only during `--dry-run` (ADR-0025).
+type GdprSweepCandidateCounts struct {
+	// DueErasures counts GRACE_PERIOD ERASURE DSRs with execute_after <= Now.
+	DueErasures int64
+
+	// ExpiredExportArtifacts counts unpurged gdpr_export_artifacts with expires_at <= Now.
+	ExpiredExportArtifacts int64
+
+	// ExpiredTokens counts email_verification, password_reset, and email_change tokens <= TokenCutoff.
+	ExpiredTokens int64
+
+	// ExpiredSessions counts expired or revoked sessions <= SessionCutoff.
+	ExpiredSessions int64
+
+	// StaleInvitations counts PENDING group_invitations with expires_at <= Now.
+	StaleInvitations int64
+
+	// ExpiredPromotionNotes counts terminal gm_promotion_requests retaining notes <= NoteCutoff.
+	ExpiredPromotionNotes int64
+
+	// ExpiredBanHolds counts user_bans rows with retention_expires_at <= Now.
+	ExpiredBanHolds int64
+}
+
 // StoredGdprRequest represents a persisted row in user_admin.gdpr_requests
 // before per-user PII decryption of UserStatementEnc (ADR-0024, ADR-0025).
 type StoredGdprRequest struct {
@@ -1344,6 +1385,73 @@ func (r *GdprRepository) CollectGdprSLAMetrics(ctx context.Context, db DBTX, now
 		StatusCounts: counts,
 		OverdueCount: overdue,
 	}, nil
+}
+
+// CountPendingSweepCandidates inspects pending Art. 5(1)(e) retention purges
+// and due Art. 17 scheduled erasures read-only without mutating any rows or
+// Prometheus gauges (used by `user-admin gdpr-sweep --dry-run`, ADR-0025).
+func (r *GdprRepository) CountPendingSweepCandidates(
+	ctx context.Context,
+	db DBTX,
+	cutoffs GdprSweepCutoffs,
+) (GdprSweepCandidateCounts, error) {
+	if db == nil {
+		db = r.pool
+	}
+	now := cutoffs.Now.UTC()
+	tokenCutoff := cutoffs.TokenCutoff.UTC()
+	sessionCutoff := cutoffs.SessionCutoff.UTC()
+	noteCutoff := cutoffs.NoteCutoff.UTC()
+
+	const countSQL = `
+		SELECT
+			(SELECT COUNT(*)
+			 FROM user_admin.gdpr_requests
+			 WHERE request_type = 'ERASURE'
+			   AND status = 'GRACE_PERIOD'
+			   AND execute_after IS NOT NULL
+			   AND execute_after <= $1) AS due_erasures,
+			(SELECT COUNT(*)
+			 FROM user_admin.gdpr_export_artifacts
+			 WHERE purged_at IS NULL
+			   AND expires_at <= $1) AS expired_exports,
+			(
+				(SELECT COUNT(*) FROM user_admin.email_verification_tokens WHERE expires_at <= $2)
+				+ (SELECT COUNT(*) FROM user_admin.password_reset_tokens WHERE expires_at <= $2)
+				+ (SELECT COUNT(*) FROM user_admin.email_change_tokens WHERE expires_at <= $2)
+			) AS expired_tokens,
+			(SELECT COUNT(*)
+			 FROM user_admin.sessions
+			 WHERE (revoked_at IS NOT NULL AND revoked_at <= $3)
+			    OR (revoked_at IS NULL AND expires_at <= $3)) AS expired_sessions,
+			(SELECT COUNT(*)
+			 FROM user_admin.group_invitations
+			 WHERE status = 'PENDING'
+			   AND expires_at <= $1) AS stale_invitations,
+			(SELECT COUNT(*)
+			 FROM user_admin.gm_promotion_requests
+			 WHERE status IN ('APPROVED', 'REJECTED', 'CANCELLED', 'EXPIRED')
+			   AND COALESCE(decided_at, expires_at) <= $4
+			   AND (request_note_enc IS NOT NULL OR decision_reason_enc IS NOT NULL)) AS expired_notes,
+			(SELECT COUNT(*)
+			 FROM user_admin.user_bans
+			 WHERE retention_expires_at IS NOT NULL
+			   AND retention_expires_at <= $1) AS expired_ban_holds
+	`
+
+	var counts GdprSweepCandidateCounts
+	if err := db.QueryRow(ctx, countSQL, now, tokenCutoff, sessionCutoff, noteCutoff).Scan(
+		&counts.DueErasures,
+		&counts.ExpiredExportArtifacts,
+		&counts.ExpiredTokens,
+		&counts.ExpiredSessions,
+		&counts.StaleInvitations,
+		&counts.ExpiredPromotionNotes,
+		&counts.ExpiredBanHolds,
+	); err != nil {
+		return GdprSweepCandidateCounts{}, fmt.Errorf("count pending gdpr-sweep candidates: %w", MapPGError(err))
+	}
+	return counts, nil
 }
 
 // WithSweepAdvisoryLock acquires a session-level PostgreSQL advisory lock on a

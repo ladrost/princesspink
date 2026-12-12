@@ -40,6 +40,10 @@ type GdprSweeperDeps struct {
 	// Gdpr manages due erasures, export artifact purges, and SLA metrics.
 	Gdpr GdprStore
 
+	// DryRunCounter optionally inspects pending sweep counts without modifying rows.
+	// When nil and Gdpr implements [GdprSweepDryRunCounter], that implementation is used.
+	DryRunCounter GdprSweepDryRunCounter
+
 	// Sessions purges expired/revoked sessions past GDPR_SESSION_RETENTION_DAYS.
 	Sessions GdprSessionStore
 
@@ -96,18 +100,19 @@ type GdprSweepReport struct {
 // user-admin replicas using PostgreSQL advisory locks paired with FOR UPDATE
 // SKIP LOCKED batch queries (ADR-0025).
 type GdprSweeper struct {
-	cfg        svccfg.GDPRConfig
-	readDB     repository.DBTX
-	tx         Transactor
-	gdprSvc    *GdprService
-	gdpr       GdprStore
-	sessions   GdprSessionStore
-	tokens     GdprTokenStore
-	groups     GdprGroupStore
-	governance GdprGovernanceStore
-	slaMetrics GdprSLAMetricsRecorder
-	logger     *slog.Logger
-	nowFn      func() time.Time
+	cfg           svccfg.GDPRConfig
+	readDB        repository.DBTX
+	tx            Transactor
+	gdprSvc       *GdprService
+	gdpr          GdprStore
+	dryRunCounter GdprSweepDryRunCounter
+	sessions      GdprSessionStore
+	tokens        GdprTokenStore
+	groups        GdprGroupStore
+	governance    GdprGovernanceStore
+	slaMetrics    GdprSLAMetricsRecorder
+	logger        *slog.Logger
+	nowFn         func() time.Time
 
 	mu      sync.Mutex
 	started bool
@@ -121,21 +126,85 @@ func NewGdprSweeper(deps GdprSweeperDeps) (*GdprSweeper, error) {
 		deps.Sessions == nil || deps.Tokens == nil || deps.Groups == nil || deps.Governance == nil {
 		return nil, fmt.Errorf("%w: GdprSweeper requires persistence and erasure service dependencies", domain.ErrInvalidArgument)
 	}
+	dryRunCounter := deps.DryRunCounter
+	if dryRunCounter == nil {
+		if c, ok := deps.Gdpr.(GdprSweepDryRunCounter); ok {
+			dryRunCounter = c
+		}
+	}
 	_, logger, nowFn, _ := resolveServiceDefaults(nil, deps.Logger, deps.Now, "")
 	return &GdprSweeper{
-		cfg:        deps.Config,
-		readDB:     deps.ReadDB,
-		tx:         deps.Transactor,
-		gdprSvc:    deps.GdprService,
-		gdpr:       deps.Gdpr,
-		sessions:   deps.Sessions,
-		tokens:     deps.Tokens,
-		groups:     deps.Groups,
-		governance: deps.Governance,
-		slaMetrics: deps.SLAMetrics,
-		logger:     logger,
-		nowFn:      nowFn,
+		cfg:           deps.Config,
+		readDB:        deps.ReadDB,
+		tx:            deps.Transactor,
+		gdprSvc:       deps.GdprService,
+		gdpr:          deps.Gdpr,
+		dryRunCounter: dryRunCounter,
+		sessions:      deps.Sessions,
+		tokens:        deps.Tokens,
+		groups:        deps.Groups,
+		governance:    deps.Governance,
+		slaMetrics:    deps.SLAMetrics,
+		logger:        logger,
+		nowFn:         nowFn,
 	}, nil
+}
+
+// DryRunOnce acquires the cluster advisory lock (skipping cleanly when another
+// replica holds it) and counts all pending Art. 5(1)(e) retention purges and
+// due Art. 17 scheduled erasures read-only without mutating any database rows or
+// Prometheus gauges (ADR-0025).
+func (w *GdprSweeper) DryRunOnce(ctx context.Context) (GdprSweepReport, error) {
+	if w.dryRunCounter == nil {
+		return GdprSweepReport{}, fmt.Errorf("%w: gdpr-sweep dry-run counter is not configured", domain.ErrFailedPrecondition)
+	}
+	var report GdprSweepReport
+	acquired, lockErr := w.gdpr.WithSweepAdvisoryLock(ctx, gdprSweepAdvisoryLockID, func(runCtx context.Context) error {
+		report.AdvisoryLockAcquired = true
+		return w.executeDryRunCycle(runCtx, &report)
+	})
+	if lockErr != nil {
+		return report, lockErr
+	}
+	if !acquired {
+		return report, nil
+	}
+	return report, nil
+}
+
+func (w *GdprSweeper) executeDryRunCycle(ctx context.Context, report *GdprSweepReport) error {
+	now := w.nowFn().UTC()
+	tokenCutoff := now.Add(-time.Duration(w.cfg.EffectiveExpiredTokenRetentionDays()) * 24 * time.Hour)
+	sessionDays := w.cfg.SessionRetentionDays
+	if sessionDays <= 0 {
+		sessionDays = 30
+	}
+	sessionCutoff := now.Add(-time.Duration(sessionDays) * 24 * time.Hour)
+	noteCutoff := now.Add(-time.Duration(w.cfg.EffectiveTerminalNoteRetentionDays()) * 24 * time.Hour)
+
+	counts, err := w.dryRunCounter.CountPendingSweepCandidates(ctx, w.readDB, repository.GdprSweepCutoffs{
+		Now:           now,
+		TokenCutoff:   tokenCutoff,
+		SessionCutoff: sessionCutoff,
+		NoteCutoff:    noteCutoff,
+	})
+	if err != nil {
+		return err
+	}
+	metrics, err := w.gdpr.CollectGdprSLAMetrics(ctx, w.readDB, now)
+	if err != nil {
+		return err
+	}
+
+	report.ExecutedErasures = counts.DueErasures
+	report.PurgedExportArtifacts = counts.ExpiredExportArtifacts
+	report.PurgedExpiredTokens = counts.ExpiredTokens
+	report.PurgedExpiredSessions = counts.ExpiredSessions
+	report.ExpiredInvitations = counts.StaleInvitations
+	report.ScrubbedPromotionNotes = counts.ExpiredPromotionNotes
+	report.ClearedExpiredBanHolds = counts.ExpiredBanHolds
+	report.OverdueRequests = metrics.OverdueCount
+	return nil
 }
 
 // RunOnce acquires the cluster advisory lock (skipping cleanly when another

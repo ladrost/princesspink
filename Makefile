@@ -170,6 +170,8 @@ help: ## Display this help message
 	@printf "  make qodana MODULE=libs/uuid              # Run JetBrains Qodana Go static analysis on one module\n"
 	@printf "  make tools-qodana                         # Install pinned Linux Qodana CLI (SHA-256 verified)\n"
 	@printf "  make build SERVICE=sim-gamete-surface     # Build a single static Linux microservice binary\n"
+	@printf "  make dev-up && make setup-local           # Start local PG 19+/NATS & run idempotent Phase 1 setup\n"
+	@printf "  make setup-verify                         # Run non-destructive Phase 1 Stage 8 verification\n"
 	@printf "  make proto-lint                           # Lint Protobuf contracts under libs/proto/\n"
 	@printf "  make proto-gen-check                      # Verify committed Go stubs under libs/proto/gen/go/\n"
 	@printf "  make docker-build SERVICE=sim-dna         # Build versioned Linux container image\n"
@@ -303,6 +305,8 @@ test: require-linux-host ## Run Linux unit tests across all modules (or MODULE=<
 		(cd "$$mod" && $(GO) test ./...); \
 	done
 
+RACE_PARALLEL ?= 2
+
 .PHONY: test-race
 test-race: require-linux-host ## Run Linux tests with race detector (-race -count=1; or MODULE= / SERVICE=)
 	@if [ -z "$(TARGET_MODULES)" ]; then \
@@ -315,7 +319,7 @@ test-race: require-linux-host ## Run Linux tests with race detector (-race -coun
 			exit 1; \
 		fi; \
 		echo "==> [test-race] $$mod"; \
-		(cd "$$mod" && CGO_ENABLED=1 $(GO) test -race -count=1 ./...); \
+		(cd "$$mod" && CGO_ENABLED=1 $(GO) test -race -count=1 -p=$(RACE_PARALLEL) ./...); \
 	done
 
 .PHONY: test-cover
@@ -366,7 +370,7 @@ test-integration: require-linux-host ## Run Linux containerized integration test
 			exit 1; \
 		fi; \
 		echo "==> [test-integration] $$mod"; \
-		(cd "$$mod" && CGO_ENABLED=1 $(GO) test -race -count=1 -tags=integration ./...); \
+		(cd "$$mod" && CGO_ENABLED=1 $(GO) test -race -count=1 -p=$(RACE_PARALLEL) -tags=integration ./...); \
 	done
 
 .PHONY: bench
@@ -863,6 +867,27 @@ dev-down: require-linux-host ## Stop local Linux development stack via Docker Co
 		echo "No compose.yaml or docker-compose.yml found yet."; \
 		exit 1; \
 	fi
+
+.PHONY: setup-local
+setup-local: require-linux-host ## Initialize .local/secrets (0600), migrate PG 19+, seal bootstrap & start user-admin (idempotent)
+	@crlf_scripts="$$(LC_ALL=C find deploy/local -type f -name '*.sh' -exec grep -l -F $$'\r' {} + 2>/dev/null || true)"; \
+	if [ -n "$$crlf_scripts" ]; then \
+		echo "Error: CRLF line endings detected in local Linux shell script(s): $$crlf_scripts" >&2; \
+		exit 1; \
+	fi; \
+	DOCKER="$(DOCKER)" REGISTRY="$(REGISTRY)" ./deploy/local/setup-local.sh
+
+.PHONY: setup-verify
+setup-verify: require-linux-host ## Verify PG 19+, 23 tables/triggers/REVOKE, sealed system_state, probes, gRPC & gdpr-sweep --dry-run
+	@DOCKER="$(DOCKER)" REGISTRY="$(REGISTRY)" ./deploy/local/setup-verify.sh
+
+.PHONY: setup-reset-local
+setup-reset-local: require-linux-host ## Wipe local Compose volumes & generated .local/secrets (strictly ENVIRONMENT=local only)
+	@if [ "$${ENVIRONMENT:-local}" != "local" ]; then \
+		echo "Error: make setup-reset-local is strictly restricted to ENVIRONMENT=local (got ENVIRONMENT='$${ENVIRONMENT}')." >&2; \
+		exit 1; \
+	fi; \
+	DOCKER="$(DOCKER)" ./deploy/local/setup-reset-local.sh
 
 # ------------------------------------------------------------------------------
 # Developer Tooling & Cleanup
