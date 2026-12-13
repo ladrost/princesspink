@@ -7,6 +7,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ## [Unreleased]
 
 <!-- Move entries into a dated release section when bumping libs/uuid/VERSION. -->
+## [0.1.3] - 2026-12-13
+
+### Fixed
+
+- Bumped golang.org/x/text to v0.45.0
 
 ## [0.1.2] - 2026-12-12
 
@@ -27,7 +32,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Initial Phase 1 release of `github.com/ladrost/princesspink/libs/uuid` (`libs/uuid/v0.1.0`; `P1-02`/`#103`, `P1-25`).
 - Monotonic RFC 9562 UUIDv7 generation (`New`, `NewV7`, `MustNew`), strict canonical 36-character boundary parsing (`Parse`, `ParseNonNil`, `MustParse`, `MustParseNonNil`) rejecting nil UUIDs with `ErrNilUUID`, typed 16-byte domain IDs (`CharacterID`, `UserID`, `GroupID`, `WorldServerID`, `CorrelationID`), `database/sql` / `pgx/v5` / JSON / text / binary / `log/slog.LogValuer` adapters, path-traversal-safe SQLite artifact filename builders (`EggReserveFilename`, `EjaculationFilename`, `ParseEggReserveFilename`, `ParseEjaculationFilename`), deterministic simulation test generators (`Deterministic`, `NewDeterministicGenerator`), and compulsory `ADR-0014` documentation with runnable `Example*` tests.
 
-[Unreleased]: https://github.com/ladrost/princesspink/compare/libs/uuid/v0.1.2...HEAD
+[Unreleased]: https://github.com/ladrost/princesspink/compare/libs/uuid/v0.1.3...HEAD
+[0.1.3]: https://github.com/ladrost/princesspink/compare/libs/uuid/v0.1.2...libs/uuid/v0.1.3
 [0.1.2]: https://github.com/ladrost/princesspink/compare/libs/uuid/v0.1.1...libs/uuid/v0.1.2
 [0.1.1]: https://github.com/ladrost/princesspink/compare/libs/uuid/v0.1.0...libs/uuid/v0.1.1
 [0.1.0]: https://github.com/ladrost/princesspink/releases/tag/libs/uuid/v0.1.0
