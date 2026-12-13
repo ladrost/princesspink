@@ -5,11 +5,11 @@ go 1.27.5
 require (
 	github.com/jackc/pgx/v5 v5.13.0
 	github.com/ladrost/princesspink/libs/config v0.1.2
-	github.com/ladrost/princesspink/libs/crypto v0.1.2
-	github.com/ladrost/princesspink/libs/logging v0.1.3
-	github.com/ladrost/princesspink/libs/proto v0.1.3
-	github.com/ladrost/princesspink/libs/telemetry v0.1.3
-	github.com/ladrost/princesspink/libs/uuid v0.1.2
+	github.com/ladrost/princesspink/libs/crypto v0.1.3
+	github.com/ladrost/princesspink/libs/logging v0.1.4
+	github.com/ladrost/princesspink/libs/proto v0.1.4
+	github.com/ladrost/princesspink/libs/telemetry v0.1.4
+	github.com/ladrost/princesspink/libs/uuid v0.1.3
 	github.com/nats-io/nats.go v1.56.0
 	github.com/testcontainers/testcontainers-go v0.45.0
 	go.opentelemetry.io/otel v1.48.0
