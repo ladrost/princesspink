@@ -8,14 +8,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 <!-- Move entries into a dated release section when bumping services/user-admin/VERSION. -->
 
-## [0.1.0] - 2026-12-12
+## [0.1.1] - 2026-12-13
 
-### Fixed
-- Bumped libs/uuid to 0.1.3
-- Bumped libs/crypto to 0.1.3
-- Bumped libs/logging to 0.1.4
-- Bumped libs/identity to 0.1.4
-- Bumped lib/proto to 0.1.4
+### Changed
+
+- Bumped `libs/uuid` to `0.1.3`, `libs/crypto` to `0.1.3`, `libs/logging` to `0.1.4`, `libs/telemetry` to `0.1.4`, and `libs/proto` to `0.1.4` in `go.mod`.
 
 ## [0.1.0] - 2026-12-12
 
@@ -32,6 +29,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - Enforced strict public `/auth/sign-up` `RegistrationRole` restriction (`PLAYER` | `SCIENTIST` only, auditing `REGISTRATION_PRIVILEGE_REJECTED`), `SYSTEM_ADMIN` hard single-role exclusivity, sealed first-run setup (`user_admin.system_state` + `BOOTSTRAP_ONBOARDING_ONLY` + `BOOTSTRAP_REPLAY_REJECTED`), peer `GAME_MASTER` promotion, `active_gm_count == 0` initial GM nomination, GM revocation, immediate `user.session.revoked` / `user.banned` revocation, `AuthorizationService` fresh `<= 5 min` MFA step-up checks, zero-PII structural audit sanitization (`SanitizeAuditEntry`), and Post-Quantum Hybrid TLS 1.3 / mTLS fail-fast cloud configuration (`ADR-0010`, `ADR-0012`, `ADR-0015`, `ADR-0016`, `ADR-0024`).
 
-[Unreleased]: https://github.com/ladrost/princesspink/compare/v0.1.1...HEAD
-[0.1.1]: https://github.com/ladrost/princesspink/releases/tag/user-admin/v0.1.1
+[Unreleased]: https://github.com/ladrost/princesspink/compare/user-admin/v0.1.1...HEAD
+[0.1.1]: https://github.com/ladrost/princesspink/compare/user-admin/v0.1.0...user-admin/v0.1.1
 [0.1.0]: https://github.com/ladrost/princesspink/releases/tag/user-admin/v0.1.0

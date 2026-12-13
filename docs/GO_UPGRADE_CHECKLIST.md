@@ -1,7 +1,7 @@
 # PrincessPink — Semi-Annual & Security Go Toolchain Upgrade Checklist
 
 - **Status:** Active Operational Standard *(Delivered for Phase 1 `P1-19` / [Issue `#75`](https://github.com/ladrost/princesspink/issues/75); applies across Phases 1–5)*
-- **Last Updated:** 2026-12-12
+- **Last Updated:** 2026-12-13
 - **Current Go Baseline:** Go **`1.27.5`** (`go 1.27.5` across all standalone `go.mod` manifests, `GO_VERSION: '1.27.5'`, `GOWORK=off` in CI)
 - **Upgrade Cadence:** Semi-annual major/minor releases (**February** and **August**, within 2–4 weeks of upstream GA) plus reactive **out-of-band security point releases** (per the [Go Security Policy](https://go.dev/security/policy))
 - **Authoritative References:** [`docs/DEVELOPER_GUIDE.md` §2.4](DEVELOPER_GUIDE.md#24-regular-go-toolchain-upgrade-policy-75), [`CONTRIBUTING.md`](../CONTRIBUTING.md), [`AGENTS.md`](../AGENTS.md), [`SECURITY.md`](../SECURITY.md), [`Makefile`](../Makefile), [`ADR-0008`](architecture/ADR-0008-multi-module-makefile-build-automation.md), [`ADR-0009`](architecture/ADR-0009-github-actions-ci-cd.md), [`ADR-0011`](architecture/ADR-0011-go-as-sole-programming-language.md), [`ADR-0014`](architecture/ADR-0014-compulsory-go-and-open-source-source-code-documentation.md), [`ADR-0023`](architecture/ADR-0023-linux-binaries-only-for-dev-test-and-prod.md), [`ADR-0024`](architecture/ADR-0024-quantum-safe-cryptography-encryption-at-rest-and-column-field-encryption.md)
@@ -448,13 +448,13 @@ Use the dedicated GitHub Issue template **[`.github/ISSUE_TEMPLATE/go_upgrade.md
 
 ## 8. Phase 1 Live Workspace Dry-Run Audit
 
-This checklist was dry-run audited on **2026-12-12** against the live Phase 1 workspace at baseline **Go `1.27.5`**:
+This checklist was dry-run audited on **2026-12-12** (and re-verified at **2026-12-13** Phase 1 Exit Audit [`#133`](https://github.com/ladrost/princesspink/issues/133)) against the live Phase 1 baseline at **Go `1.27.5`**:
 
 - **Standalone Go Modules Verified (`7/7`, all carrying `go 1.27.5`, `VERSION`, `README.md`, `CHANGELOG.md`, `LICENSE`):**
-  - Layer 0: `libs/uuid` (`v0.1.2`), `libs/config` (`v0.1.2`), `libs/crypto` (`v0.1.2`)
-  - Layer 1: `libs/logging` (`v0.1.3`), `libs/telemetry` (`v0.1.3`)
-  - Layer 2: `libs/proto` (`v0.1.3`)
-  - Layer 3: `services/user-admin` (`v0.1.0`)
+  - Layer 0: `libs/uuid` (`v0.1.3`), `libs/config` (`v0.1.2`), `libs/crypto` (`v0.1.3`)
+  - Layer 1: `libs/logging` (`v0.1.4`), `libs/telemetry` (`v0.1.4`)
+  - Layer 2: `libs/proto` (`v0.1.4`)
+  - Layer 3: `services/user-admin` (`v0.1.1`)
 - **Dockerfiles Verified:** `services/user-admin/Dockerfile` (`golang:1.27.5-bookworm` builder + `gcr.io/distroless/static-debian12:nonroot` runtime, `ENV GOWORK=off`, `CGO_ENABLED=0`, `linux/amd64` + `linux/arm64`)
 - **CI/CD & Tooling Files Verified:** `.github/workflows/ci.yml`, `.github/workflows/release-service.yml`, `.github/workflows/security.yml`, `.github/dependabot.yml`, `Makefile` (`GOLANGCI_LINT_VERSION=v2.15.0`, `GOVULNCHECK_VERSION=v1.10.0`, `BUF_VERSION=v1.75.0`, `QODANA_VERSION=v2026.3.2`), `.golangci.yml`, and `qodana.yaml`
 - **Commands Dry-Run Verified on Linux (`GOOS=linux`, `GOWORK=off`):** `make versions`, pseudo-version/`replace` checks, `GOWORK=off make deps`, `GOWORK=off make check`, `GOWORK=off make doc`, `make proto-lint`, `make proto-breaking`, `make proto-gen-check`, `GOWORK=off make test-sim`, `GOWORK=off make test-integration` (Testcontainers `postgres:19-alpine` & `nats:2-alpine`), `GOWORK=off make build` (verified statically linked Linux ELF via `file bin/user-admin`), `docker buildx imagetools inspect` (`golang:1.27.5-bookworm` & `gcr.io/distroless/static-debian12:nonroot` `linux/amd64`/`linux/arm64` manifests), `make docker-build`, `make docker-scan` (`0` CVEs), `make qodana` (`0` problems detected), `make work-use` (verifying also that `make work-sync` must be avoided unless intentionally syncing `libs/*/go.mod` MVS pins), and all targeted `ADR-0024` post-quantum cryptography regression tests across `libs/crypto`, `libs/config`, `libs/proto/grpcutil`, `libs/telemetry`, and `services/user-admin/internal/crypto`.
