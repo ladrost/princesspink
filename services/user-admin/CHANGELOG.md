@@ -10,6 +10,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [0.1.0] - 2026-12-12
 
+### Fixed
+- Bumped libs/uuid to 0.1.3
+- Bumped libs/crypto to 0.1.3
+- Bumped libs/logging to 0.1.4
+- Bumped libs/identity to 0.1.4
+- Bumped lib/proto to 0.1.4
+
+## [0.1.0] - 2026-12-12
+
 ### Added
 
 - Initial Phase 1 implementation of `services/user-admin` (`github.com/ladrost/princesspink/services/user-admin`, Always-On Tier 0 `snet-user-admin` identity, authentication, 4-role RBAC, Group governance, Eco Modus policy, and EU GDPR coordinator; `P1-10`–`P1-16`, `P1-23`–`P1-24`).
@@ -23,5 +32,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - Enforced strict public `/auth/sign-up` `RegistrationRole` restriction (`PLAYER` | `SCIENTIST` only, auditing `REGISTRATION_PRIVILEGE_REJECTED`), `SYSTEM_ADMIN` hard single-role exclusivity, sealed first-run setup (`user_admin.system_state` + `BOOTSTRAP_ONBOARDING_ONLY` + `BOOTSTRAP_REPLAY_REJECTED`), peer `GAME_MASTER` promotion, `active_gm_count == 0` initial GM nomination, GM revocation, immediate `user.session.revoked` / `user.banned` revocation, `AuthorizationService` fresh `<= 5 min` MFA step-up checks, zero-PII structural audit sanitization (`SanitizeAuditEntry`), and Post-Quantum Hybrid TLS 1.3 / mTLS fail-fast cloud configuration (`ADR-0010`, `ADR-0012`, `ADR-0015`, `ADR-0016`, `ADR-0024`).
 
-[Unreleased]: https://github.com/ladrost/princesspink/compare/main...HEAD
+[Unreleased]: https://github.com/ladrost/princesspink/compare/v0.1.1...HEAD
+[0.1.1]: https://github.com/ladrost/princesspink/releases/tag/user-admin/v0.1.1
 [0.1.0]: https://github.com/ladrost/princesspink/releases/tag/user-admin/v0.1.0
