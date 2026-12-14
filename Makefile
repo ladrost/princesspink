@@ -329,18 +329,22 @@ test-cover: require-linux-host ## Run Linux tests with coverage profiles & HTML 
 		exit 0; \
 	fi; \
 	mkdir -p "$(COVERAGE_DIR)"; \
+	cov_dir="$$(cd "$(COVERAGE_DIR)" && pwd)"; \
 	for mod in $(TARGET_MODULES); do \
 		if [ ! -f "$$mod/go.mod" ]; then \
 			echo "Error: Go module not found at $$mod/go.mod" >&2; \
 			exit 1; \
 		fi; \
 		name="$$(echo "$$mod" | tr '/' '_')"; \
-		profile="$(CURDIR)/$(COVERAGE_DIR)/$$name.coverprofile"; \
-		html="$(CURDIR)/$(COVERAGE_DIR)/$$name.html"; \
+		profile="$$cov_dir/$$name.coverprofile"; \
+		html="$$cov_dir/$$name.html"; \
 		echo "==> [test-cover] $$mod"; \
-		(cd "$$mod" && CGO_ENABLED=1 $(GO) test -race -covermode=atomic -coverprofile="$$profile" ./...); \
-		$(GO) tool cover -func="$$profile" | tail -n 1; \
-		$(GO) tool cover -html="$$profile" -o "$$html"; \
+		( \
+			cd "$$mod" && \
+			CGO_ENABLED=1 $(GO) test -race -p=$(RACE_PARALLEL) -covermode=atomic -coverprofile="$$profile" ./... && \
+			$(GO) tool cover -func="$$profile" | tail -n 1 && \
+			$(GO) tool cover -html="$$profile" -o "$$html" \
+		); \
 	done
 
 .PHONY: test-sim
