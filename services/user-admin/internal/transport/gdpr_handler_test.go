@@ -149,6 +149,13 @@ func TestGRPCGdprAndEmailChangeEndToEnd(t *testing.T) {
 	if err != nil || !statusResp.GetExportStatus().GetDownloadAvailable() {
 		t.Fatalf("GetDataExportStatus = (%+v, %v)", statusResp, err)
 	}
+	getExpReqResp, err := gdprClient.GetGdprRequest(ctx, &useradminv1.GetGdprRequestRequest{
+		Actor:     actor,
+		RequestId: expResp.GetRequest().GetRequestId(),
+	})
+	if err != nil || !getExpReqResp.GetExportStatus().GetDownloadAvailable() {
+		t.Fatalf("GetGdprRequest(ACCESS_EXPORT) = (%+v, %v)", getExpReqResp, err)
+	}
 
 	dlResp, err := gdprClient.DownloadDataExport(ctx, &useradminv1.DownloadDataExportRequest{
 		Actor:     actor,
@@ -181,6 +188,20 @@ func TestGRPCGdprAndEmailChangeEndToEnd(t *testing.T) {
 	})
 	if status.Code(expErr) != codes.FailedPrecondition {
 		t.Fatalf("DownloadDataExport(after 72h TTL) status = %v, want FailedPrecondition", expErr)
+	}
+	expiredStatusResp, err := gdprClient.GetDataExportStatus(ctx, &useradminv1.GetDataExportStatusRequest{
+		Actor:     actor,
+		RequestId: expResp.GetRequest().GetRequestId(),
+	})
+	if err != nil || expiredStatusResp.GetExportStatus().GetDownloadAvailable() {
+		t.Fatalf("GetDataExportStatus(after 72h TTL) = (%+v, %v), want DownloadAvailable=false", expiredStatusResp, err)
+	}
+	expiredReqResp, err := gdprClient.GetGdprRequest(ctx, &useradminv1.GetGdprRequestRequest{
+		Actor:     actor,
+		RequestId: expResp.GetRequest().GetRequestId(),
+	})
+	if err != nil || expiredReqResp.GetExportStatus().GetDownloadAvailable() {
+		t.Fatalf("GetGdprRequest(ACCESS_EXPORT after 72h TTL) = (%+v, %v), want DownloadAvailable=false", expiredReqResp, err)
 	}
 }
 
@@ -427,6 +448,20 @@ func TestGRPCGdprErasureRestrictionObjectionAndAdminOversight(t *testing.T) {
 	}); banErr != nil {
 		t.Fatalf("BanUser: %v", banErr)
 	}
+	bannedExpResp, err := gdprClient.AdminFulfillBannedUserDsr(ctx, &useradminv1.AdminFulfillBannedUserDsrRequest{
+		Actor:                 adminActor,
+		TargetUserId:          &commonv1.Uuid{Value: bannedID.String()},
+		RequestType:           useradminv1.GdprRequestType_GDPR_REQUEST_TYPE_ACCESS_EXPORT,
+		VerificationReference: "OFFLINE-DPO-2026-43",
+		Rationale:             "Verified offline DPO export",
+	})
+	if err != nil ||
+		bannedExpResp.GetAccountStatus() != commonv1.AccountStatus_ACCOUNT_STATUS_BANNED ||
+		!bannedExpResp.GetExportStatus().GetDownloadAvailable() {
+		t.Fatalf("AdminFulfillBannedUserDsr(ACCESS_EXPORT) = (%+v, %v)", bannedExpResp, err)
+	}
+	h.Advance(time.Minute)
+	adminActor = stepUpAdmin()
 	bannedResp, err := gdprClient.AdminFulfillBannedUserDsr(ctx, &useradminv1.AdminFulfillBannedUserDsrRequest{
 		Actor:                 adminActor,
 		TargetUserId:          &commonv1.Uuid{Value: bannedID.String()},

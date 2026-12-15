@@ -179,6 +179,9 @@ type GetDataExportStatusOutput struct {
 	// Artifact optionally holds the associated export artifact metadata when generated.
 	Artifact *domain.GdprExportArtifact
 
+	// EvaluatedAt is the UTC evaluation timestamp used to assess export availability.
+	EvaluatedAt time.Time
+
 	// ServiceVersion is the embedded user-admin SemVer string.
 	ServiceVersion string
 }
@@ -888,6 +891,7 @@ func (s *GdprService) GetDataExportStatus(ctx context.Context, in GetDataExportS
 	return GetDataExportStatusOutput{
 		Request:        reqDomain,
 		Artifact:       artifactPtr,
+		EvaluatedAt:    now,
 		ServiceVersion: s.version,
 	}, nil
 }
