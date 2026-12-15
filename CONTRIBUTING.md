@@ -64,6 +64,7 @@ PrincessPink has completed **Phase 1 (Platform Foundation)** *(all 26 board task
 - **[`docs/ROADMAP.md`](docs/ROADMAP.md)** — High-level project roadmap, Phase 1 & Phase 2 Kanban/Scrum Task Boards, and GitHub issue triage.
 - **[`docs/SETUP.md`](docs/SETUP.md)** — End-to-end 9-stage Setup & Bootstrap guide for local Linux dev/test and Azure AKS clouds ([ADR-0017](docs/architecture/ADR-0017-system-setup-and-bootstrap-process.md)).
 - **[`docs/Concept.md`](docs/Concept.md)** — Domain model, character lifecycle, genetics/simulation rules, microservice catalog, persistence strategy, and AKS deployment design.
+- **[`docs/BIOLOGY_SCIENTIST_GUIDE.md`](docs/BIOLOGY_SCIENTIST_GUIDE.md)** — Authoritative biologist-language scientific guide covering biological grounds, deterministic stochastic execution, biostatistical estimators, statistical value/confounders, and in-app Research Change Requests (`/science/change-requests*`) phased across Phases 1–5.
 - **[`docs/architecture/`](docs/architecture/)** — Architecture Decision Records ([ADR-0001](docs/architecture/ADR-0001-minimum-postgresql-version.md) through [ADR-0025](docs/architecture/ADR-0025-eu-gdpr-compliance-and-user-data-subject-rights.md), including [ADR-0022](docs/architecture/ADR-0022-websocket-website-ui-counterparts-and-internal-data-transfer.md) WebSocket Classification, [ADR-0023](docs/architecture/ADR-0023-linux-binaries-only-for-dev-test-and-prod.md) Linux-Only Binaries Policy, [ADR-0024](docs/architecture/ADR-0024-quantum-safe-cryptography-encryption-at-rest-and-column-field-encryption.md) Quantum-Safe Cryptography, Encryption at Rest & Column-/Field-Level Encryption Across All PostgreSQL 19+ & SQLite Schemas, and [ADR-0025](docs/architecture/ADR-0025-eu-gdpr-compliance-and-user-data-subject-rights.md) European GDPR Compliance & User Data-Subject Rights Architecture).
 - **[`AGENTS.md`](AGENTS.md)** — Coding standards, domain invariants, linter policies, and shared library rules (applies to both human contributors and AI coding agents).
 
@@ -93,7 +94,7 @@ Open a GitHub issue before submitting large pull requests. Please describe:
 
 - The motivation and how the proposal aligns with [`docs/Concept.md`](docs/Concept.md) and the phased roadmap.
 - Confirmation of compliance with the **zero-violence, zero-nudity** policy.
-- For biological or statistical models: scientific rationale, expected statistical invariants (to be verified with fixed-seed `//go:build simulation` tests), and how parameters are stored in versioned read-only SQLite reference datasets or `GROUP.simulation_config` JSONB rather than hardcoded magic numbers.
+- For biological or statistical models: scientific rationale (citing peer-reviewed DOIs/PMIDs aligned with [`docs/BIOLOGY_SCIENTIST_GUIDE.md`](docs/BIOLOGY_SCIENTIST_GUIDE.md); `SCIENTIST` users can also propose literature-backed model updates directly inside the authenticated `/science/change-requests*` Scientist Area once Phase 4 launches), expected statistical invariants (to be verified with fixed-seed `//go:build simulation` tests), and how parameters are stored in `ML-DSA-65`-signed versioned read-only SQLite reference datasets or `GROUP.simulation_config` JSONB rather than hardcoded magic numbers.
 - Impact on internal gRPC/Protobuf contracts (`libs/proto`) or database schemas.
 
 ### Proposing Architectural Changes (ADRs)

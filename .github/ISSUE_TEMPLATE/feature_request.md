@@ -39,7 +39,7 @@ All proposals must uphold PrincessPink's non-negotiable zero-violence, zero-nudi
 
 <!-- Fill this out when proposing or refining biological/statistical models or tabletop mechanics. -->
 
-- **Scientific / Domain Rationale:** <!-- Summarize biological or tabletop basis and relevant references. -->
+- **Scientific / Domain Rationale:** <!-- Summarize biological or tabletop basis and peer-reviewed DOIs/PMIDs (see `docs/BIOLOGY_SCIENTIST_GUIDE.md`; authenticated `SCIENTIST` accounts may also submit Research Change Requests inside `/science/change-requests*` once Phase 4 ships). -->
 - **Invariants & Deterministic Verification:** <!-- What invariants should fixed-seed `//go:build simulation` or unit tests assert? Confirm respect for immutable identity/history (`REPLAY_IMMUTABLE`), RBAC/GM-only boundaries, and non-pay-to-win mechanics. -->
 - **Parameter Storage:** <!-- Confirm scientific constants will reside in versioned read-only SQLite reference datasets or versioned `GROUP.simulation_config` JSONB (not hardcoded magic numbers or env vars). -->
 
