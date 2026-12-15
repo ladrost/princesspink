@@ -4,7 +4,7 @@
 # Invoked from the repository root via `make docker-build SERVICE=user-admin`
 # or `make docker-buildx SERVICE=user-admin` (linux/amd64, linux/arm64).
 
-FROM --platform=$BUILDPLATFORM golang:1.27.5-bookworm AS builder
+FROM --platform=$BUILDPLATFORM golang:1.27.5-trixie AS builder
 
 ARG TARGETOS=linux
 ARG TARGETARCH
@@ -31,7 +31,7 @@ RUN test "${SERVICE_NAME}" = "user-admin" && \
       -o /out/user-admin ./cmd/user-admin
 
 # Minimal non-root runtime image with zero shell, zero package manager, and CA roots.
-FROM gcr.io/distroless/static-debian12:nonroot
+FROM gcr.io/distroless/static-debian13:nonroot
 
 LABEL org.opencontainers.image.title="princesspink-user-admin" \
       org.opencontainers.image.description="PrincessPink Always-On Tier 0 Identity, Auth, RBAC, Group Governance & GDPR Microservice" \

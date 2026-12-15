@@ -8,6 +8,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 <!-- Move entries into a dated release section when bumping services/user-admin/VERSION. -->
 
+### Security
+
+- Updated `Dockerfile` runtime base image from deprecated `gcr.io/distroless/static-debian12:nonroot` to `gcr.io/distroless/static-debian13:nonroot` (and builder from `golang:1.27.5-bookworm` to `golang:1.27.5-trixie`) to remediate `DLA-4845-1` (`ca-certificates` compromised CA root removal) and `DLA-4792-1` / `DLA-4854-1` / `DLA-4867-1` (`tzdata`).
+
 ## [0.1.1] - 2026-12-13
 
 ### Changed

@@ -8,6 +8,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 <!-- Move entries into a dated release section when bumping libs/crypto/VERSION. -->
 
+### Security
+
+- Size computation for allocation may overflow 
+
 ## [0.1.3] - 2026-12-13
 
 ### Changed
