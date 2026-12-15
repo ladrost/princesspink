@@ -169,7 +169,7 @@ func (h *gdprHandler) GetDataExportStatus(ctx context.Context, req *useradminv1.
 	}
 
 	return &useradminv1.GetDataExportStatusResponse{
-		ExportStatus:   dataExportStatusToProto(out.Request, out.Artifact, time.Now().UTC()),
+		ExportStatus:   dataExportStatusToProto(out.Request, out.Artifact, resolveEvaluatedAt(out.EvaluatedAt)),
 		ServiceVersion: out.ServiceVersion,
 	}, nil
 }
@@ -585,7 +585,7 @@ func (h *gdprHandler) GetGdprRequest(
 		ServiceVersion: out.ServiceVersion,
 	}
 	if out.ExportArtifact != nil || out.Request.Type == domain.GdprRequestTypeAccessExport {
-		resp.ExportStatus = dataExportStatusToProto(out.Request, out.ExportArtifact, time.Now().UTC())
+		resp.ExportStatus = dataExportStatusToProto(out.Request, out.ExportArtifact, resolveEvaluatedAt(out.EvaluatedAt))
 	}
 	return resp, nil
 }
@@ -773,9 +773,16 @@ func (h *gdprHandler) AdminFulfillBannedUserDsr(
 		ServiceVersion: out.ServiceVersion,
 	}
 	if out.ExportArtifact != nil {
-		resp.ExportStatus = dataExportStatusToProto(out.Request, out.ExportArtifact, time.Now().UTC())
+		resp.ExportStatus = dataExportStatusToProto(out.Request, out.ExportArtifact, resolveEvaluatedAt(out.EvaluatedAt))
 	}
 	return resp, nil
+}
+
+func resolveEvaluatedAt(ts time.Time) time.Time {
+	if ts.IsZero() {
+		return time.Now().UTC()
+	}
+	return ts.UTC()
 }
 
 func errInvalidTimestamp(ts *timestamppb.Timestamp) bool {

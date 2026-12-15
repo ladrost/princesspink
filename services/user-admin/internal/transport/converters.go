@@ -825,6 +825,7 @@ func dataExportStatusToProto(req domain.GdprRequest, art *domain.GdprExportArtif
 	}
 	out.DownloadAvailable = req.Status == domain.GdprRequestStatusCompleted &&
 		art.PurgedAt == nil &&
+		!now.IsZero() &&
 		art.ExpiresAt.After(now.UTC())
 	return out
 }

@@ -191,6 +191,9 @@ type GetGdprRequestOutput struct {
 	// ExportArtifact is populated when Request.Type is ACCESS_EXPORT.
 	ExportArtifact *domain.GdprExportArtifact
 
+	// EvaluatedAt is the UTC evaluation timestamp used to assess export availability.
+	EvaluatedAt time.Time
+
 	// ServiceVersion is the embedded user-admin SemVer string.
 	ServiceVersion string
 }
@@ -312,6 +315,9 @@ type AdminFulfillBannedUserDsrOutput struct {
 
 	// ExportArtifact is populated when RequestType is ACCESS_EXPORT.
 	ExportArtifact *domain.GdprExportArtifact
+
+	// EvaluatedAt is the UTC evaluation timestamp used to assess export availability.
+	EvaluatedAt time.Time
 
 	// ServiceVersion is the embedded user-admin SemVer string.
 	ServiceVersion string
@@ -917,6 +923,7 @@ func (s *GdprService) GetGdprRequest(ctx context.Context, in GetGdprRequestInput
 	return GetGdprRequestOutput{
 		Request:        domReq,
 		ExportArtifact: artifactPtr,
+		EvaluatedAt:    now,
 		ServiceVersion: s.version,
 	}, nil
 }
@@ -1499,6 +1506,7 @@ func (s *GdprService) AdminFulfillBannedUserDsr(ctx context.Context, in AdminFul
 		Request:        domReq,
 		AccountStatus:  resultingStatus,
 		ExportArtifact: domArtifact,
+		EvaluatedAt:    now,
 		ServiceVersion: s.version,
 	}, nil
 }
