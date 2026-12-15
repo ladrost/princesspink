@@ -8,6 +8,7 @@ import (
 	"crypto/rand"
 	"encoding/binary"
 	"fmt"
+	"math"
 	"strings"
 
 	"golang.org/x/crypto/chacha20poly1305"
@@ -31,6 +32,10 @@ const (
 
 	envelopeMagic0 byte = 'P'
 	envelopeMagic1 byte = 'P'
+
+	// NIST SP 800-38D maximum plaintext byte count for AES-256-GCM
+	// ((2^39 - 256) bits = 64 GiB - 32 bytes).
+	maxAESGCMPlaintext int64 = (1 << 36) - 32
 )
 
 // Algorithm identifies the symmetric AEAD cipher encoded in ppenc1 and
@@ -177,6 +182,20 @@ func newAEAD(alg Algorithm, key []byte) (cipher.AEAD, error) {
 	}
 }
 
+// envelopeAllocationLimits validates AEAD framing sizes and returns the fixed
+// ppenc1 overhead (header + nonce + tag) along with the maximum plaintext byte
+// length whose total envelope size fits in a signed Go int without overflow.
+func envelopeAllocationLimits(nonceSize, overhead int) (totalOverhead, maxPlaintext int, err error) {
+	if nonceSize <= 0 || overhead <= 0 {
+		return 0, 0, fmt.Errorf("invalid aead size parameters (nonce=%d, overhead=%d): %w", nonceSize, overhead, ErrInvalidEnvelope)
+	}
+	if nonceSize > math.MaxInt-EnvelopeHeaderSize || overhead > math.MaxInt-EnvelopeHeaderSize-nonceSize {
+		return 0, 0, fmt.Errorf("aead size parameters overflow int capacity (nonce=%d, overhead=%d): %w", nonceSize, overhead, ErrInvalidEnvelope)
+	}
+	totalOverhead = EnvelopeHeaderSize + nonceSize + overhead
+	return totalOverhead, math.MaxInt - totalOverhead, nil
+}
+
 func sealEnvelope(alg Algorithm, keyVersion uint16, subkey, canonicalAAD, plaintext []byte) ([]byte, error) {
 	aead, err := newAEAD(alg, subkey)
 	if err != nil {
@@ -184,12 +203,30 @@ func sealEnvelope(alg Algorithm, keyVersion uint16, subkey, canonicalAAD, plaint
 	}
 
 	nonceSize := aead.NonceSize()
+	overhead := aead.Overhead()
+	totalOverhead, maxPlaintext, err := envelopeAllocationLimits(nonceSize, overhead)
+	if err != nil {
+		return nil, err
+	}
+	// Guard len(plaintext) and len(canonicalAAD) directly before summing slice
+	// capacities so signed int arithmetic cannot overflow (CWE-190), and enforce
+	// AES-GCM's 64 GiB - 32 B limit before crypto/cipher panics.
+	if len(plaintext) > maxPlaintext {
+		return nil, fmt.Errorf("plaintext length %d exceeds maximum envelope capacity %d: %w", len(plaintext), maxPlaintext, ErrInvalidEnvelope)
+	}
+	if alg == AlgAES256GCM && int64(len(plaintext)) > maxAESGCMPlaintext {
+		return nil, fmt.Errorf("plaintext length %d exceeds aes-256-gcm limit %d: %w", len(plaintext), maxAESGCMPlaintext, ErrInvalidEnvelope)
+	}
+	if len(canonicalAAD) > math.MaxInt-EnvelopeHeaderSize {
+		return nil, fmt.Errorf("aad length %d exceeds maximum envelope capacity %d: %w", len(canonicalAAD), math.MaxInt-EnvelopeHeaderSize, ErrInvalidEnvelope)
+	}
+
 	nonce := make([]byte, nonceSize)
 	if _, err = rand.Read(nonce); err != nil {
 		return nil, fmt.Errorf("generate aead nonce: %w", err)
 	}
 
-	out := make([]byte, EnvelopeHeaderSize, EnvelopeHeaderSize+nonceSize+len(plaintext)+aead.Overhead())
+	out := make([]byte, EnvelopeHeaderSize, totalOverhead+len(plaintext))
 	out[0] = envelopeMagic0
 	out[1] = envelopeMagic1
 	out[2] = EnvelopeVersion
@@ -211,6 +248,20 @@ func openEnvelope(hdr EnvelopeHeader, subkey, canonicalAAD, ciphertext []byte) (
 	aead, err := newAEAD(hdr.Algorithm, subkey)
 	if err != nil {
 		return nil, err
+	}
+
+	if len(canonicalAAD) > math.MaxInt-EnvelopeHeaderSize {
+		return nil, fmt.Errorf("aad length %d exceeds maximum envelope capacity %d: %w", len(canonicalAAD), math.MaxInt-EnvelopeHeaderSize, ErrInvalidEnvelope)
+	}
+	if hdr.NonceSize != aead.NonceSize() {
+		return nil, fmt.Errorf("envelope nonce size %d does not match %s (%d): %w", hdr.NonceSize, hdr.Algorithm, aead.NonceSize(), ErrInvalidEnvelope)
+	}
+	minCiphertextLen, _, err := envelopeAllocationLimits(hdr.NonceSize, aead.Overhead())
+	if err != nil {
+		return nil, err
+	}
+	if len(ciphertext) < minCiphertextLen {
+		return nil, fmt.Errorf("ciphertext length %d below minimum %d for %s: %w", len(ciphertext), minCiphertextLen, hdr.Algorithm, ErrInvalidEnvelope)
 	}
 
 	nonceStart := EnvelopeHeaderSize
