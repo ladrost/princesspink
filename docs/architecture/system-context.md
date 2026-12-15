@@ -315,7 +315,7 @@ Fresh AKS cloud environments initialize through the **9-stage (Stages 0–8) det
 
 ### 4.6 Linux-Only Container Packaging & CI/CD Promotion (`ADR-0009`, `ADR-0023`)
 
-- **Static Linux Containers Only:** Multi-stage `Dockerfile` builds compile `CGO_ENABLED=0 GOOS=linux GOARCH=${TARGETARCH} -trimpath -ldflags "-s -w ..."` binaries (`linux/amd64`, `linux/arm64`) into `gcr.io/distroless/static-debian12:nonroot` with read-only root filesystems and dropped Linux capabilities. Pure-Go SQLite (`modernc.org/sqlite`) preserves `CGO_ENABLED=0`.
+- **Static Linux Containers Only:** Multi-stage `Dockerfile` builds compile `CGO_ENABLED=0 GOOS=linux GOARCH=${TARGETARCH} -trimpath -ldflags "-s -w ..."` binaries (`linux/amd64`, `linux/arm64`) into `gcr.io/distroless/static-debian13:nonroot` with read-only root filesystems and dropped Linux capabilities. Pure-Go SQLite (`modernc.org/sqlite`) preserves `CGO_ENABLED=0`.
 - **Change-Aware Linux CI/CD (`.github/workflows/`):** All pipelines execute exclusively on `ubuntu-latest` invoking root `Makefile` targets (`make fmt-check`, `vet`, `lint`, `doc`, `test-race`, `test-sim`, `test-integration`, `vuln`, `proto-lint`, `proto-breaking`, plus `JetBrains/qodana-action` and `Trivy`).
 - **Independent Service Promotion:** Creating an annotated Git tag `<service>/v<MAJOR.MINOR.PATCH>` (`make tag SERVICE=<service>`) triggers `release-service.yml` → Trivy scan → keyless Azure OIDC push to ACR → GitOps/Helm promotion across `dev` → `staging` → `prod` with GitHub Environment approval gates.
 

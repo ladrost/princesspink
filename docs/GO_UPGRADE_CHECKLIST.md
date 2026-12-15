@@ -68,7 +68,7 @@ Verify that every pinned tool in [`Makefile`](../Makefile) and `.github/workflow
 | **`buf` & BSR Plugins** | `BUF_VERSION` in [`Makefile`](../Makefile); plugins in [`libs/proto/buf.gen.yaml`](../libs/proto/buf.gen.yaml) | `make proto-lint`, `make proto-breaking`, and `make proto-gen-check` produce clean diffs. |
 | **JetBrains Qodana (`qodana-go`)** | `QODANA_VERSION` in [`Makefile`](../Makefile); `JetBrains/qodana-action` in [`.github/workflows/ci.yml`](../.github/workflows/ci.yml); [`qodana.yaml`](../qodana.yaml) | Native mode (`--within-docker=false` + `GOROOT` from `actions/setup-go`) parses Go `1.XX` syntax, `go.mod` directives, and `GoFix*` / `CheckDependencyLicenses` inspections cleanly. Also verify GoLand / Qodana release notes if updating `QODANA_VERSION` or cache key prefix (`qodana-2026.3-...`). |
 | **GitHub CodeQL (Go)** | `github/codeql-action/{init,analyze}` in [`.github/workflows/security.yml`](../.github/workflows/security.yml) | Confirm `codeql-action` release notes support Go `1.XX` manual extraction (`build-mode: manual`). |
-| **Linux Builder & Runtime Images** | `FROM --platform=$BUILDPLATFORM golang:1.XX.Y-bookworm` and `gcr.io/distroless/static-debian12:nonroot` in `services/*/Dockerfile` | Confirm both `linux/amd64` and `linux/arm64` manifests exist on Docker Hub / GCR (`docker buildx imagetools inspect`) and pass Trivy `HIGH,CRITICAL` gates. |
+| **Linux Builder & Runtime Images** | `FROM --platform=$BUILDPLATFORM golang:1.XX.Y-trixie` and `gcr.io/distroless/static-debian13:nonroot` in `services/*/Dockerfile` | Confirm both `linux/amd64` and `linux/arm64` manifests exist on Docker Hub / GCR (`docker buildx imagetools inspect`) and pass Trivy `HIGH,CRITICAL` gates. |
 
 ---
 
@@ -231,14 +231,14 @@ find services -maxdepth 2 -name Dockerfile | sort
 
 For **each** `services/<svc>/Dockerfile`:
 
-- [ ] **Update Builder Base Image:** Bump `FROM --platform=$BUILDPLATFORM golang:1.27.5-bookworm AS builder` → `FROM --platform=$BUILDPLATFORM golang:1.XX.Y-bookworm AS builder` (or update the Debian codename together with `distroless/static` when moving Debian major releases).
+- [ ] **Update Builder Base Image:** Bump `FROM --platform=$BUILDPLATFORM golang:1.27.5-trixie AS builder` → `FROM --platform=$BUILDPLATFORM golang:1.XX.Y-trixie AS builder` (or update the Debian codename together with `distroless/static` when moving Debian major releases).
 - [ ] **Verify Multi-Arch Linux Availability:**
   ```bash
-  docker buildx imagetools inspect golang:1.XX.Y-bookworm
-  docker buildx imagetools inspect gcr.io/distroless/static-debian12:nonroot
+  docker buildx imagetools inspect golang:1.XX.Y-trixie
+  docker buildx imagetools inspect gcr.io/distroless/static-debian13:nonroot
   ```
   Confirm both **`linux/amd64`** and **`linux/arm64`** manifests are present.
-- [ ] **Check `distroless/static` & Digest/CVE Hygiene:** Verify runtime stage `FROM gcr.io/distroless/static-debian12:nonroot` (or digest-pinned equivalent managed via [`.github/dependabot.yml`](../.github/dependabot.yml) `docker` updates) has zero `HIGH`/`CRITICAL` Trivy CVEs via `make docker-build` + `make docker-scan`.
+- [ ] **Check `distroless/static` & Digest/CVE Hygiene:** Verify runtime stage `FROM gcr.io/distroless/static-debian13:nonroot` (or digest-pinned equivalent managed via [`.github/dependabot.yml`](../.github/dependabot.yml) `docker` updates) has zero `HIGH`/`CRITICAL` Trivy CVEs via `make docker-build` + `make docker-scan`.
 - [ ] **Confirm Build Invariants (`ADR-0023`):** Preserve `ENV GOWORK=off`, `CGO_ENABLED=0 GOOS="${TARGETOS}" GOARCH="${TARGETARCH}"`, `-trimpath`, `-ldflags`, `USER nonroot:nonroot`, and zero Windows/macOS images or `.exe` suffixes.
 
 ### 3.5 Update Root `Makefile`, `.golangci.yml` & `qodana.yaml`
@@ -423,7 +423,7 @@ Choose the rollback path strictly based on whether immutable Git tags have been 
 
 > **Non-Negotiable Tag Immutability Rule (`sum.golang.org`):** Once any `libs/<name>/v<VERSION>` tag is pushed and fetched by Go's module proxy or checksum database, its checksum is permanently immutable. **NEVER delete, re-tag, or force-push a published `libs/<name>/v*` or `<service>/v*` tag.** Always fix forward.
 
-1. **Revert Code & Tooling on `main` via PR:** Open a revert PR restoring the previous `go` / `toolchain` directives, `services/*/Dockerfile` `golang:<PREV_VER>-bookworm` builder images, [`Makefile`](../Makefile) tool versions, [`.github/workflows/`](../.github/workflows/ci.yml) `GO_VERSION`, and documentation.
+1. **Revert Code & Tooling on `main` via PR:** Open a revert PR restoring the previous `go` / `toolchain` directives, `services/*/Dockerfile` `golang:<PREV_VER>-trixie` builder images, [`Makefile`](../Makefile) tool versions, [`.github/workflows/`](../.github/workflows/ci.yml) `GO_VERSION`, and documentation.
 2. **Forward-Tag Affected `libs/*` (Topological Order, Only If New `libs/*` Tags Were Already Pushed at the Regressing Go Version):**
    - If the already-pushed `libs/<name>/v<TAG>` pins a higher `go` directive incompatible with the rolled-back toolchain, bump `libs/<name>/VERSION` to the next patch version (e.g., `0.1.3` → `0.1.4`), document the forward rollback in `libs/<name>/CHANGELOG.md`, update dependent `libs/*` pins layer by layer (`Layer 0 → Layer 1 → Layer 2`), merge, and push fresh tags via `make tag MODULE=libs/<name> && git push origin libs/<name>/v<NEW_VER>`.
 3. **Forward-Release Affected Microservices:**
@@ -436,8 +436,8 @@ Choose the rollback path strictly based on whether immutable Git tags have been 
 
 | Release Window | Trigger Event | Target Completion SLA | Notes |
 | :--- | :--- | :--- | :--- |
-| **February (`go1.XX.0`)** | Upstream Go February GA release | Within **2–4 weeks** of GA *(once `golang:<VER>-bookworm`, `golangci-lint` v2, Qodana, and CodeQL support land)* | Execute Path A (topological `libs/*` + `services/*` + full `ADR-0024` PQ & `test-sim` validation). |
-| **August (`go1.YY.0`)** | Upstream Go August GA release | Within **2–4 weeks** of GA *(once `golang:<VER>-bookworm`, `golangci-lint` v2, Qodana, and CodeQL support land)* | Execute Path A (topological `libs/*` + `services/*` + full `ADR-0024` PQ & `test-sim` validation). |
+| **February (`go1.XX.0`)** | Upstream Go February GA release | Within **2–4 weeks** of GA *(once `golang:<VER>-trixie`, `golangci-lint` v2, Qodana, and CodeQL support land)* | Execute Path A (topological `libs/*` + `services/*` + full `ADR-0024` PQ & `test-sim` validation). |
+| **August (`go1.YY.0`)** | Upstream Go August GA release | Within **2–4 weeks** of GA *(once `golang:<VER>-trixie`, `golangci-lint` v2, Qodana, and CodeQL support land)* | Execute Path A (topological `libs/*` + `services/*` + full `ADR-0024` PQ & `test-sim` validation). |
 | **Out-of-Band Security (`go1.XX.Z`)** | Upstream Go security point release | Within **48–72 hours** for `crypto/tls`, `crypto/*`, `net/http`, or `cmd/go` CVEs | Evaluate Path B atomic patch bump + service image rebuild/release; accelerate to immediate release if reachable via `govulncheck`. |
 
 **Creating the Recurring Tracking Issue:**

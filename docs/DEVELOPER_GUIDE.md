@@ -270,7 +270,7 @@ services/<service-name>/
 ├── VERSION                         # Independent SemVer (e.g., 0.1.0) read automatically by root Makefile
 ├── README.md                       # Compulsory ADR-0014 service doc (from docs/templates/service-README.md)
 ├── CHANGELOG.md                    # Keep a Changelog per-service history (from docs/templates/service-CHANGELOG.md)
-├── Dockerfile                      # Multi-stage Linux CGO_ENABLED=0 -> gcr.io/distroless/static-debian12:nonroot
+├── Dockerfile                      # Multi-stage Linux CGO_ENABLED=0 -> gcr.io/distroless/static-debian13:nonroot
 ├── cmd/
 │   └── <service-name>/
 │       └── main.go                 # Thin wiring entrypoint: serve | migrate | bootstrap + -ldflags Version/Commit/BuildDate
@@ -417,14 +417,14 @@ func runBootstrap(ctx context.Context) error {
 
 ### 3.5 Static Linux Container Packaging (`Dockerfile` & `distroless/static`)
 
-Every microservice ships a reproducible, multi-stage **Linux-only** `Dockerfile` targeting `gcr.io/distroless/static-debian12:nonroot` (`linux/amd64` and `linux/arm64` per [`ADR-0023`](architecture/ADR-0023-linux-binaries-only-for-dev-test-and-prod.md)). Root `Makefile` (`make docker-build` / `make docker-buildx`) invokes `docker build` from the **repository root** so `go.work` and `libs/*` are available in the build context:
+Every microservice ships a reproducible, multi-stage **Linux-only** `Dockerfile` targeting `gcr.io/distroless/static-debian13:nonroot` (`linux/amd64` and `linux/arm64` per [`ADR-0023`](architecture/ADR-0023-linux-binaries-only-for-dev-test-and-prod.md)). Root `Makefile` (`make docker-build` / `make docker-buildx`) invokes `docker build` from the **repository root** so `go.work` and `libs/*` are available in the build context:
 
 ```dockerfile
 # SPDX-License-Identifier: BSD-3-Clause
 # Multi-stage static Linux container build (ADR-0008, ADR-0011, ADR-0023).
 # Invoked from the repository root via `make docker-build SERVICE=<name>`.
 
-FROM --platform=$BUILDPLATFORM golang:1.27.5-bookworm AS builder
+FROM --platform=$BUILDPLATFORM golang:1.27.5-trixie AS builder
 
 ARG TARGETARCH
 ARG SERVICE_NAME
@@ -450,7 +450,7 @@ RUN cd "services/${SERVICE_NAME}" && \
       -o /out/service "./cmd/${SERVICE_NAME}"
 
 # Minimal non-root runtime image with zero shell, zero package manager, and CA roots.
-FROM gcr.io/distroless/static-debian12:nonroot
+FROM gcr.io/distroless/static-debian13:nonroot
 
 LABEL org.opencontainers.image.source="https://github.com/ladrost/princesspink" \
       org.opencontainers.image.licenses="BSD-3-Clause"

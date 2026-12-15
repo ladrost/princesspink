@@ -26,13 +26,13 @@ urgent out-of-band Go security point releases, following:
 - [ ] Reviewed upstream Go release notes for `stdlib` security/breaking changes (`net/http`, `encoding/json`, `crypto/x509`, `os.Root`).
 - [ ] Reviewed `crypto/mlkem`, `crypto/mldsa`, `crypto/hpke`, `crypto/tls`, `GODEBUG`, and `cmd/go` SumDB changes (`ADR-0024`).
 - [ ] Confirmed Linux `-race` detector and `math/rand/v2` `ChaCha8.Uint64()` determinism (`make test-sim`).
-- [ ] Confirmed upstream tool compatibility (`golangci-lint` v2, `govulncheck`, `buf`, JetBrains Qodana `qodana-go`, GitHub CodeQL Go extractor) and `golang:1.XX.Y-bookworm` multi-arch (`linux/amd64`, `linux/arm64`) availability.
+- [ ] Confirmed upstream tool compatibility (`golangci-lint` v2, `govulncheck`, `buf`, JetBrains Qodana `qodana-go`, GitHub CodeQL Go extractor) and `golang:1.XX.Y-trixie` multi-arch (`linux/amd64`, `linux/arm64`) availability.
 
 ## Upgrade Tasks
 
 - [ ] **Standalone Modules (`GOWORK=off`):** Updated `go` (and `toolchain` if staged) directives across all `libs/*/go.mod` and `services/*/go.mod`, with zero committed `replace` directives or `v0.0.0-` internal pseudo-versions.
 - [ ] **Topological `libs/*` SemVer Releases *(if Path A)*:** Tagged & pushed immutable Go submodule tags in order (`Layer 0: uuid, config, crypto` → `Layer 1: logging, telemetry` → `Layer 2: proto` → `services/*`) via `make tag MODULE=libs/<name>`.
-- [ ] **Linux Dockerfiles:** Updated `FROM --platform=$BUILDPLATFORM golang:1.XX.Y-bookworm AS builder` across every `services/*/Dockerfile` and verified `distroless/static` digests.
+- [ ] **Linux Dockerfiles:** Updated `FROM --platform=$BUILDPLATFORM golang:1.XX.Y-trixie AS builder` across every `services/*/Dockerfile` and verified `distroless/static-debian13:nonroot` digests.
 - [ ] **Tooling Configs:** Updated `Makefile` (`GOLANGCI_LINT_VERSION`, `GOVULNCHECK_VERSION`, `BUF_VERSION`, `QODANA_VERSION`), `.golangci.yml`, and `qodana.yaml`.
 - [ ] **GitHub Actions:** Updated `GO_VERSION` and verified `actions/setup-go`, `JetBrains/qodana-action`, `codeql-action`, and `trivy-action` across `.github/workflows/{ci,release-service,security}.yml`.
 - [ ] **Documentation & Templates:** Synchronized `docs/GO_UPGRADE_CHECKLIST.md`, `docs/DEVELOPER_GUIDE.md`, `docs/SETUP.md`, `README.md`, `AGENTS.md`, `CONTRIBUTING.md`, `SECURITY.md`, issue/PR templates, and `libs/*` / `services/*` READMEs.
