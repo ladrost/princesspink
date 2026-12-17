@@ -124,6 +124,21 @@ profile:
         - "services/user-admin/internal/service/user_service.go"
         - "services/user-admin/internal/testkit/group_store.go"
         - "services/user-admin/internal/testkit/harness.go"
+        # Main binary build-metadata vars injected via Makefile `-ldflags -X`
+        # and exported internal API/DI types in services/website-service
+        # required by golangci-lint (`revive` unexported-return) and integration tests.
+        - "services/website-service/cmd/website-service/main.go"
+        - "services/website-service/internal/config/config.go"
+        - "services/website-service/internal/domain/markdown.go"
+        - "services/website-service/internal/outbox/relay.go"
+        - "services/website-service/internal/repository/keys.go"
+        - "services/website-service/internal/repository/migrate.go"
+        - "services/website-service/internal/repository/page_repo.go"
+        - "services/website-service/internal/repository/snapshot_repo.go"
+        - "services/website-service/internal/service/bootstrap.go"
+        - "services/website-service/internal/service/clients.go"
+        - "services/website-service/internal/service/website_service.go"
+        - "services/website-service/internal/transport/website_handler.go"
     # Idiomatic Go value types (like stdlib time.Time / netip.Addr) must define
     # value receivers for String/LogValue/Value/Marshal* and pointer receivers
     # for Scan/Unmarshal*.
