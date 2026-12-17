@@ -1,0 +1,19 @@
+# Changelog — `services/website-service`
+
+All notable changes to `services/website-service` will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this service adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+---
+
+## [0.1.0] - 2026-12-17
+
+### Added
+
+- Initial `services/website-service` Always-On Tier 0 pure-Go microservice (`cmd/website-service` with `serve`, `migrate`, `bootstrap`, `healthcheck`, and `version` subcommands) implementing `princesspink.website.v1.WebsiteService`.
+- Embedded PostgreSQL 19+ `website.*` schema migrations (`000001_init_website.sql`) covering `website.encryption_keys`, `website.pages`, `website.page_allowed_roles`, `website.page_revisions`, `website.page_publications`, `website.service_result_snapshots`, `website.snapshot_required_roles`, and `website.outbox_events` with `GENERATED ALWAYS` access-scope locks, non-empty `showcase_config` prevention on `PUBLIC` pages, immutable `PUBLISHED` revisions, and system-page deletion/unpublish triggers.
+- Idempotent `website-service bootstrap` seeding for Landing Page (`/`), Imprint (`/imprint`), Privacy Policy (`/privacy` with deterministic `content_sha384`), and initial authenticated `/pages/methodology` overview.
+- Pure-Go `goldmark` + strict `bluemonday` allow-list Markdown compilation and sanitization with zero-violence/zero-nudity and zero-arbitrary-image-upload enforcement.
+- Synchronous `user-admin.AuthorizationService` RBAC + MFA enforcement, `/portal/*` encrypted snapshot buffering with bounded `errgroup` refresh and graceful stale fallback, `WEBSITE_EVENTS` transactional outbox relay, GDPR Art. 15/20 export collector, and `USERS_GOVERNANCE` Art. 17/19 erasure consumer.
+- Static multi-stage Linux container build (`Dockerfile`, `CGO_ENABLED=0`, `distroless/static-debian13:nonroot`).
