@@ -1,0 +1,316 @@
+// SPDX-License-Identifier: BSD-3-Clause
+
+// Package princesspink.character.v1 defines the non-PII NATS JetStream domain
+// event payloads emitted via character_registry.outbox_events on stream
+// SIMULATION_LIFECYCLE covering character history, health, clinical breast
+// updates, Desire Points, custody/claims, and Player-to-Player character
+// transfers (ADR-0005, ADR-0014, ADR-0020, ADR-0021, ADR-0024).
+syntax = "proto3";
+
+package princesspink.character.v1;
+
+import "google/protobuf/timestamp.proto";
+import "princesspink/character/v1/transfer.proto";
+import "princesspink/character/v1/types.proto";
+import "princesspink/common/v1/common.proto";
+
+option go_package = "github.com/ladrost/princesspink/libs/proto/gen/go/princesspink/character/v1;characterv1";
+
+// CharacterHistoryAppendedEvent is published on subject "character.history.appended"
+// whenever an immutable row commits to character_registry.character_attribute_history.
+message CharacterHistoryAppendedEvent {
+  // history_id is the UUIDv7 of the appended ledger row.
+  princesspink.common.v1.Uuid history_id = 1;
+  // character_id is the target character UUIDv7.
+  princesspink.common.v1.Uuid character_id = 2;
+  // source_group_id is the Group UUIDv7 where the change occurred, if any.
+  optional princesspink.common.v1.Uuid source_group_id = 3;
+  // pregnancy_id is set for maternal pregnancy/recovery updates inside [started_at_sim, recovery_end_sim].
+  optional princesspink.common.v1.Uuid pregnancy_id = 4;
+  // effective_at_sim is the simulated timestamp of the attribute transition.
+  google.protobuf.Timestamp effective_at_sim = 5;
+  // attribute_domain classifies the affected attribute domain.
+  AttributeDomain attribute_domain = 6;
+  // change_source identifies the originating simulation, lifestyle, or GM change source.
+  HistoryChangeSource change_source = 7;
+  // is_reappearance_pregnancy_write signals §2.8.3 maternal window cache invalidation across [started_at_sim, recovery_end_sim].
+  bool is_reappearance_pregnancy_write = 8;
+  // recorded_at is the UTC wall-clock commit timestamp.
+  google.protobuf.Timestamp recorded_at = 9;
+}
+
+// CharacterLifeCompletedEvent is published on subject "character.life.completed"
+// once a character reaches natural mortality and life_simulation_status seals COMPLETED.
+message CharacterLifeCompletedEvent {
+  // character_id is the UUIDv7 of the sealed REPLAY_IMMUTABLE character.
+  princesspink.common.v1.Uuid character_id = 1;
+  // owner_user_id is the owning Player UUIDv7 if owned (unset for unowned NPCs).
+  optional princesspink.common.v1.Uuid owner_user_id = 2;
+  // origin_group_id is the origin Group UUIDv7, if any.
+  optional princesspink.common.v1.Uuid origin_group_id = 3;
+  // gender is the immutable biological sex.
+  Gender gender = 4;
+  // had_live_birth is true when date_of_birth was non-null (eligible for DYNASTY_KEEPER lifespan XP).
+  bool had_live_birth = 5;
+  // natural_cause_category records the non-graphic natural cause of death.
+  NaturalCauseCategory natural_cause_category = 6;
+  // simulated_until_sim is the final sealed simulation timestamp.
+  google.protobuf.Timestamp simulated_until_sim = 7;
+  // completed_at is the UTC commit timestamp.
+  google.protobuf.Timestamp completed_at = 8;
+}
+
+// CharacterWeightUpdatedEvent is published on subject "character.weight.updated"
+// after a LIVE_PRIMARY anthropometric weight change or audited GM adjustment.
+message CharacterWeightUpdatedEvent {
+  // character_id is the target character UUIDv7.
+  princesspink.common.v1.Uuid character_id = 1;
+  // group_id is the LIVE_PRIMARY Group UUIDv7, if applicable.
+  optional princesspink.common.v1.Uuid group_id = 2;
+  // weight_kg is the new body mass in kilograms.
+  float weight_kg = 3;
+  // change_source identifies SIM_TICK, GESTATION, or GM_ADJUSTMENT.
+  HistoryChangeSource change_source = 4;
+  // at_sim is the simulated timestamp of the weight change.
+  google.protobuf.Timestamp at_sim = 5;
+}
+
+// CharacterHealthUpdatedEvent is published on subject "character.health.updated"
+// after a LIVE_PRIMARY health profile or vaginismus adjustment.
+message CharacterHealthUpdatedEvent {
+  // character_id is the target character UUIDv7.
+  princesspink.common.v1.Uuid character_id = 1;
+  // group_id is the LIVE_PRIMARY Group UUIDv7, if applicable.
+  optional princesspink.common.v1.Uuid group_id = 2;
+  // indicator_code identifies the updated health indicator.
+  HealthIndicatorCode indicator_code = 3;
+  // change_source identifies RP_LIFESTYLE, GM_ADJUSTMENT, or SIM_TICK.
+  HistoryChangeSource change_source = 4;
+  // at_sim is the simulated timestamp of the health update.
+  google.protobuf.Timestamp at_sim = 5;
+}
+
+// CharacterBreastUpdatedEvent is published on subject "character.breast.updated"
+// whenever female breast volume, clinical band, stage, or gestational mastalgia updates (ADR-0021).
+message CharacterBreastUpdatedEvent {
+  // character_id is the female character UUIDv7.
+  princesspink.common.v1.Uuid character_id = 1;
+  // group_id is the Group UUIDv7 where the update occurred, if any.
+  optional princesspink.common.v1.Uuid group_id = 2;
+  // pregnancy_id links validated gestational or reappearance pregnancy shifts, if any.
+  optional princesspink.common.v1.Uuid pregnancy_id = 3;
+  // breast_size_band is the updated standardized clinical size band.
+  BreastSizeBand breast_size_band = 4;
+  // breast_age_appearance_stage is the updated lifespan appearance contour stage.
+  BreastAgeAppearanceStage breast_age_appearance_stage = 5;
+  // breast_ache_severity is the updated clinical mastalgia severity.
+  BreastAcheSeverity breast_ache_severity = 6;
+  // is_reappearance_pregnancy_write indicates whether the change occurred inside a §2.8.3 window.
+  bool is_reappearance_pregnancy_write = 7;
+  // at_sim is the simulated timestamp of the mammary state update.
+  google.protobuf.Timestamp at_sim = 8;
+}
+
+// CharacterIntercourseUpdatedEvent is published on subject "character.intercourse.updated"
+// when baseline fertility, libido, stamina, or refractory profile checkpoints update.
+message CharacterIntercourseUpdatedEvent {
+  // character_id is the target character UUIDv7.
+  princesspink.common.v1.Uuid character_id = 1;
+  // group_id is the Group UUIDv7, if applicable.
+  optional princesspink.common.v1.Uuid group_id = 2;
+  // fertility_score is the updated biological fertility score in [0..100].
+  float fertility_score = 3;
+  // at_sim is the simulated timestamp of the intercourse profile update.
+  google.protobuf.Timestamp at_sim = 4;
+}
+
+// CharacterDesireUpdatedEvent is published on subject "character.desire.updated"
+// when Desire Points max/checkpoint state changes or recovers past a state boundary (ADR-0020).
+message CharacterDesireUpdatedEvent {
+  // character_id is the target character UUIDv7.
+  princesspink.common.v1.Uuid character_id = 1;
+  // group_id is populated when isolated inside group_desire_checkpoints for REPLAY_IMMUTABLE play.
+  optional princesspink.common.v1.Uuid group_id = 2;
+  // current_dp is the updated Desire Points value.
+  int32 current_dp = 3;
+  // max_dp is the resolved Desire Points ceiling.
+  int32 max_dp = 4;
+  // desire_state classifies the resulting AD&D DesireState band.
+  DesireState desire_state = 5;
+  // is_group_checkpoint_overlay indicates REPLAY_IMMUTABLE Group-local overlay isolation.
+  bool is_group_checkpoint_overlay = 6;
+  // at_sim is the simulated timestamp of the update.
+  google.protobuf.Timestamp at_sim = 7;
+}
+
+// CharacterMedicationUpdatedEvent is published on subject "character.medication.updated"
+// when gender-eligible VIAGRA or CONTRACEPTION_PILL state changes.
+message CharacterMedicationUpdatedEvent {
+  // character_id is the target character UUIDv7.
+  princesspink.common.v1.Uuid character_id = 1;
+  // group_id is the LIVE_PRIMARY Group UUIDv7, if applicable.
+  optional princesspink.common.v1.Uuid group_id = 2;
+  // drug_code identifies VIAGRA or CONTRACEPTION_PILL.
+  MedicalDrugCode drug_code = 3;
+  // active indicates whether the medication was activated or stopped.
+  bool active = 4;
+  // at_sim is the simulated timestamp of the toggle.
+  google.protobuf.Timestamp at_sim = 5;
+}
+
+// CharacterReappearanceActivatedEvent is published on subject "character.reappearance.activated"
+// when an already-simulated character enters a new Group in REPLAY_IMMUTABLE mode.
+message CharacterReappearanceActivatedEvent {
+  // character_id is the reappearing character UUIDv7.
+  princesspink.common.v1.Uuid character_id = 1;
+  // group_id is the new Group UUIDv7 where the character appears.
+  princesspink.common.v1.Uuid group_id = 2;
+  // participation_role indicates PLAYER_CHARACTER or NPC.
+  ParticipationRole participation_role = 3;
+  // activated_by_user_id is the owning Player or managing GM UUIDv7.
+  princesspink.common.v1.Uuid activated_by_user_id = 4;
+  // entry_sim_date is the simulated clock timestamp T_sim when reappearance began.
+  google.protobuf.Timestamp entry_sim_date = 5;
+}
+
+// CharacterOwnershipAgreedEvent is published on subject "character.ownership.agreed"
+// when a parental OWNERSHIP_AGREEMENT grants ownership of a Group-born child.
+message CharacterOwnershipAgreedEvent {
+  // agreement_id is the resolved OwnershipAgreement UUIDv7.
+  princesspink.common.v1.Uuid agreement_id = 1;
+  // character_id is the child character UUIDv7.
+  princesspink.common.v1.Uuid character_id = 2;
+  // owner_user_id is the newly assigned permanent owning Player UUIDv7.
+  princesspink.common.v1.Uuid owner_user_id = 3;
+  // origin_group_id is the child's birth Group UUIDv7, if any.
+  optional princesspink.common.v1.Uuid origin_group_id = 4;
+  // agreed_at is the UTC commit timestamp.
+  google.protobuf.Timestamp agreed_at = 5;
+}
+
+// CharacterOwnershipClaimedEvent is published on subject "character.ownership.claimed"
+// when a Player atomically claims an eligible unowned NPC via NPC_OWNERSHIP_CLAIM.
+message CharacterOwnershipClaimedEvent {
+  // claim_id is the NPC_OWNERSHIP_CLAIM UUIDv7.
+  princesspink.common.v1.Uuid claim_id = 1;
+  // character_id is the claimed NPC UUIDv7.
+  princesspink.common.v1.Uuid character_id = 2;
+  // claiming_user_id is the Player UUIDv7 assuming permanent ownership.
+  princesspink.common.v1.Uuid claiming_user_id = 3;
+  // target_group_id is the Group anchoring the claim.
+  princesspink.common.v1.Uuid target_group_id = 4;
+  // replay_immutable indicates whether the NPC already has sealed history.
+  bool replay_immutable = 5;
+  // claimed_at is the UTC commit timestamp.
+  google.protobuf.Timestamp claimed_at = 6;
+}
+
+// CharacterTransferInitiatedEvent is published on subject "character.transfer.initiated"
+// when a GIFT or REQUEST offer is opened.
+message CharacterTransferInitiatedEvent {
+  // transfer_id is the CharacterTransfer UUIDv7.
+  princesspink.common.v1.Uuid transfer_id = 1;
+  // character_id is the character UUIDv7 offered for transfer.
+  princesspink.common.v1.Uuid character_id = 2;
+  // transfer_type selects GIFT or REQUEST.
+  TransferType transfer_type = 3;
+  // transfer_scope selects IN_GROUP or OUTSIDE_GROUP.
+  TransferScope transfer_scope = 4;
+  // group_id is populated when transfer_scope is IN_GROUP.
+  optional princesspink.common.v1.Uuid group_id = 5;
+  // from_user_id is the relinquishing owner UUIDv7.
+  princesspink.common.v1.Uuid from_user_id = 6;
+  // to_user_id is the prospective recipient UUIDv7.
+  princesspink.common.v1.Uuid to_user_id = 7;
+  // initiator_user_id is the offer initiator UUIDv7.
+  princesspink.common.v1.Uuid initiator_user_id = 8;
+  // expires_at is the initial +7d UTC expiry timestamp.
+  google.protobuf.Timestamp expires_at = 9;
+}
+
+// CharacterTransferProlongedEvent is published on subject "character.transfer.prolonged"
+// when initiator_user_id extends an open transfer by +7 UTC days (1..3).
+message CharacterTransferProlongedEvent {
+  // transfer_id is the CharacterTransfer UUIDv7.
+  princesspink.common.v1.Uuid transfer_id = 1;
+  // character_id is the character UUIDv7.
+  princesspink.common.v1.Uuid character_id = 2;
+  // initiator_user_id is the sole authorized prolonging Player UUIDv7.
+  princesspink.common.v1.Uuid initiator_user_id = 3;
+  // prolongation_count is the updated extension counter in [1..3].
+  int32 prolongation_count = 4;
+  // expires_at is the extended UTC deadline.
+  google.protobuf.Timestamp expires_at = 5;
+  // prolonged_at is the UTC commit timestamp.
+  google.protobuf.Timestamp prolonged_at = 6;
+}
+
+// CharacterTransferCompletedEvent is published on subject "character.transfer.completed"
+// when both Players have explicitly accepted and character ownership updates atomically.
+message CharacterTransferCompletedEvent {
+  // transfer_id is the CharacterTransfer UUIDv7.
+  princesspink.common.v1.Uuid transfer_id = 1;
+  // character_id is the transferred character UUIDv7.
+  princesspink.common.v1.Uuid character_id = 2;
+  // transfer_scope indicates IN_GROUP or OUTSIDE_GROUP.
+  TransferScope transfer_scope = 3;
+  // group_id is populated when transfer_scope is IN_GROUP.
+  optional princesspink.common.v1.Uuid group_id = 4;
+  // from_user_id is the previous owner UUIDv7.
+  princesspink.common.v1.Uuid from_user_id = 5;
+  // to_user_id is the new owner UUIDv7.
+  princesspink.common.v1.Uuid to_user_id = 6;
+  // is_reversible is true strictly for IN_GROUP transfers while Group G exists.
+  bool is_reversible = 7;
+  // completed_at is the UTC commit timestamp.
+  google.protobuf.Timestamp completed_at = 8;
+}
+
+// CharacterTransferRevertedEvent is published on subject "character.transfer.reverted"
+// when Group G's managing GM reverses an IN_GROUP transfer prior to archival.
+message CharacterTransferRevertedEvent {
+  // transfer_id is the CharacterTransfer UUIDv7.
+  princesspink.common.v1.Uuid transfer_id = 1;
+  // character_id is the reverted character UUIDv7.
+  princesspink.common.v1.Uuid character_id = 2;
+  // group_id is the Group UUIDv7 whose managing GM reverted the transfer.
+  princesspink.common.v1.Uuid group_id = 3;
+  // from_user_id is the restored original owner UUIDv7.
+  princesspink.common.v1.Uuid from_user_id = 4;
+  // to_user_id is the prior transferee UUIDv7.
+  princesspink.common.v1.Uuid to_user_id = 5;
+  // reverted_by_gm_id is the managing GAME_MASTER UUIDv7.
+  princesspink.common.v1.Uuid reverted_by_gm_id = 6;
+  // reverted_at is the UTC commit timestamp.
+  google.protobuf.Timestamp reverted_at = 7;
+}
+
+// CharacterTransferCancelledEvent is published on subject "character.transfer.cancelled"
+// when an open transfer closes as DECLINED, CANCELLED, or EXPIRED.
+message CharacterTransferCancelledEvent {
+  // transfer_id is the CharacterTransfer UUIDv7.
+  princesspink.common.v1.Uuid transfer_id = 1;
+  // character_id is the character UUIDv7.
+  princesspink.common.v1.Uuid character_id = 2;
+  // group_id is populated when transfer_scope was IN_GROUP.
+  optional princesspink.common.v1.Uuid group_id = 3;
+  // final_status is DECLINED, CANCELLED, or EXPIRED.
+  TransferStatus final_status = 4;
+  // cancellation_reason clarifies CANCELLED closures.
+  TransferCancellationReason cancellation_reason = 5;
+  // closed_at is the UTC commit timestamp.
+  google.protobuf.Timestamp closed_at = 6;
+}
+
+// CharacterTransferSealedIrreversibleEvent is published on subject "character.transfer.sealed_irreversible"
+// when Group archival permanently locks completed IN_GROUP transfers in Group G.
+message CharacterTransferSealedIrreversibleEvent {
+  // group_id is the archived Group UUIDv7.
+  princesspink.common.v1.Uuid group_id = 1;
+  // sealed_transfer_count counts COMPLETED transfers flipped to is_reversible = false.
+  int32 sealed_transfer_count = 2;
+  // cancelled_pending_count counts PENDING offers cancelled with GROUP_ENDED.
+  int32 cancelled_pending_count = 3;
+  // sealed_at is the UTC archival sealing timestamp.
+  google.protobuf.Timestamp sealed_at = 4;
+}

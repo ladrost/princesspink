@@ -109,6 +109,10 @@ enum AuthorizationAction {
   AUTHORIZATION_ACTION_GDPR_SELF_SERVICE = 24;
   // AUTHORIZATION_ACTION_GDPR_ADMIN_MANAGE authorizes MFA-verified SYSTEM_ADMIN / DPO GDPR DSR oversight on /admin/users/gdpr* with fresh <= 5 min MFA step-up for resolutions and offline BANNED-user DSR fulfillment (ADR-0025).
   AUTHORIZATION_ACTION_GDPR_ADMIN_MANAGE = 25;
+  // AUTHORIZATION_ACTION_STATS_CHANGE_REQUEST_SUBMIT authorizes SCIENTIST-only literature-cited Research Change-Request submissions on /science/change-requests* without mutating live simulation parameters (ADR-0015, docs/BIOLOGY_SCIENTIST_GUIDE.md).
+  AUTHORIZATION_ACTION_STATS_CHANGE_REQUEST_SUBMIT = 26;
+  // AUTHORIZATION_ACTION_STATS_CHANGE_REQUEST_REVIEW authorizes MFA-verified SYSTEM_ADMIN triage and release status updates on /admin/science-requests* (ADR-0015, docs/BIOLOGY_SCIENTIST_GUIDE.md).
+  AUTHORIZATION_ACTION_STATS_CHANGE_REQUEST_REVIEW = 27;
 }
 
 // Group represents a campaign Group stored in user_admin.groups.

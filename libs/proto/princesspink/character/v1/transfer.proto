@@ -1,0 +1,319 @@
+// SPDX-License-Identifier: BSD-3-Clause
+
+// Package princesspink.character.v1 defines CharacterTransferService for
+// asynchronous Player-to-Player character ownership transfers (GIFT or REQUEST,
+// dual explicit acceptance, 1-week lazy UTC expiry, up to 3x initiator-only
+// prolongation, Group-scoped GM reversal until archival, and immediate
+// irreversibility for OUTSIDE_GROUP transfers) per Concept §2.11, ADR-0005,
+// and ADR-0014.
+syntax = "proto3";
+
+package princesspink.character.v1;
+
+import "google/protobuf/timestamp.proto";
+import "princesspink/common/v1/common.proto";
+
+option go_package = "github.com/ladrost/princesspink/libs/proto/gen/go/princesspink/character/v1;characterv1";
+
+// TransferType distinguishes owner-initiated gifts from recipient-initiated requests.
+enum TransferType {
+  // TRANSFER_TYPE_UNSPECIFIED indicates an unset transfer type.
+  TRANSFER_TYPE_UNSPECIFIED = 0;
+  // TRANSFER_TYPE_GIFT indicates the current owning Player initiated the offer (initiator == from_user_id).
+  TRANSFER_TYPE_GIFT = 1;
+  // TRANSFER_TYPE_REQUEST indicates a prospective recipient Player requested transfer (initiator == to_user_id).
+  TRANSFER_TYPE_REQUEST = 2;
+}
+
+// TransferScope distinguishes transfers inside a non-ARCHIVED Group from off-group transfers.
+enum TransferScope {
+  // TRANSFER_SCOPE_UNSPECIFIED indicates an unset transfer scope.
+  TRANSFER_SCOPE_UNSPECIFIED = 0;
+  // TRANSFER_SCOPE_IN_GROUP indicates the character lives in non-ARCHIVED Group G (reversible by G's GM until G archives).
+  TRANSFER_SCOPE_IN_GROUP = 1;
+  // TRANSFER_SCOPE_OUTSIDE_GROUP indicates the character is not in any active Group (permanently non-reversible at dual acceptance).
+  TRANSFER_SCOPE_OUTSIDE_GROUP = 2;
+}
+
+// TransferStatus tracks the asynchronous lifecycle of a character_transfers row.
+enum TransferStatus {
+  // TRANSFER_STATUS_UNSPECIFIED indicates an unset transfer status.
+  TRANSFER_STATUS_UNSPECIFIED = 0;
+  // TRANSFER_STATUS_PENDING indicates an open offer awaiting counterparty explicit acceptance before expires_at.
+  TRANSFER_STATUS_PENDING = 1;
+  // TRANSFER_STATUS_COMPLETED indicates both Players explicitly accepted and ownership transferred atomically.
+  TRANSFER_STATUS_COMPLETED = 2;
+  // TRANSFER_STATUS_REVERTED indicates Group G's managing GM reverted a completed IN_GROUP transfer prior to archival.
+  TRANSFER_STATUS_REVERTED = 3;
+  // TRANSFER_STATUS_DECLINED indicates the counterparty declined the offer.
+  TRANSFER_STATUS_DECLINED = 4;
+  // TRANSFER_STATUS_CANCELLED indicates initiator withdrawal or stale context (GROUP_ENDED, CONTEXT_CHANGED, USER_INACTIVE).
+  TRANSFER_STATUS_CANCELLED = 5;
+  // TRANSFER_STATUS_EXPIRED indicates the UTC wall-clock passed expires_at without dual acceptance.
+  TRANSFER_STATUS_EXPIRED = 6;
+}
+
+// TransferCancellationReason classifies why a PENDING transfer transitioned to CANCELLED.
+enum TransferCancellationReason {
+  // TRANSFER_CANCELLATION_REASON_UNSPECIFIED indicates no cancellation reason applies.
+  TRANSFER_CANCELLATION_REASON_UNSPECIFIED = 0;
+  // TRANSFER_CANCELLATION_REASON_INITIATOR_WITHDRAWN indicates initiator_user_id withdrew the pending offer.
+  TRANSFER_CANCELLATION_REASON_INITIATOR_WITHDRAWN = 1;
+  // TRANSFER_CANCELLATION_REASON_GROUP_ENDED indicates the IN_GROUP Group transitioned to ARCHIVED while pending.
+  TRANSFER_CANCELLATION_REASON_GROUP_ENDED = 2;
+  // TRANSFER_CANCELLATION_REASON_CONTEXT_CHANGED indicates the character joined/left a Group before acceptance.
+  TRANSFER_CANCELLATION_REASON_CONTEXT_CHANGED = 3;
+  // TRANSFER_CANCELLATION_REASON_USER_INACTIVE indicates a party became banned, restricted, or erased.
+  TRANSFER_CANCELLATION_REASON_USER_INACTIVE = 4;
+  // TRANSFER_CANCELLATION_REASON_GM_REVERSAL_SUPERSEDED indicates an administrative reversal superseded pending state.
+  TRANSFER_CANCELLATION_REASON_GM_REVERSAL_SUPERSEDED = 5;
+}
+
+// TransferFilterScope selects which transfers to list in ListTransfers.
+enum TransferFilterScope {
+  // TRANSFER_FILTER_SCOPE_UNSPECIFIED indicates an unset filter scope.
+  TRANSFER_FILTER_SCOPE_UNSPECIFIED = 0;
+  // TRANSFER_FILTER_SCOPE_INBOX lists transfers awaiting the caller's counterparty action.
+  TRANSFER_FILTER_SCOPE_INBOX = 1;
+  // TRANSFER_FILTER_SCOPE_OUTBOX lists transfers initiated by the caller.
+  TRANSFER_FILTER_SCOPE_OUTBOX = 2;
+  // TRANSFER_FILTER_SCOPE_ALL_USER lists all transfers involving actor as from_user_id or to_user_id.
+  TRANSFER_FILTER_SCOPE_ALL_USER = 3;
+  // TRANSFER_FILTER_SCOPE_GROUP_GM lists all IN_GROUP transfers inside group_id for its managing GAME_MASTER.
+  TRANSFER_FILTER_SCOPE_GROUP_GM = 4;
+}
+
+// CharacterTransfer represents a canonical row in character_registry.character_transfers (Concept §2.11).
+message CharacterTransfer {
+  // transfer_id is the permanent UUIDv7 primary key.
+  princesspink.common.v1.Uuid transfer_id = 1;
+  // character_id is the born/generated owned character UUIDv7 being transferred.
+  princesspink.common.v1.Uuid character_id = 2;
+  // character_name is the character's display name for UI review screens.
+  string character_name = 3;
+  // transfer_type selects GIFT (owner initiates) or REQUEST (recipient initiates).
+  TransferType transfer_type = 4;
+  // transfer_scope selects IN_GROUP (reversible by GM until Group archives) or OUTSIDE_GROUP (irreversible at completion).
+  TransferScope transfer_scope = 5;
+  // group_id is populated strictly when transfer_scope is TRANSFER_SCOPE_IN_GROUP.
+  optional princesspink.common.v1.Uuid group_id = 6;
+  // from_user_id is the relinquishing owning Player UUIDv7.
+  princesspink.common.v1.Uuid from_user_id = 7;
+  // to_user_id is the receiving Player UUIDv7 (always != from_user_id).
+  princesspink.common.v1.Uuid to_user_id = 8;
+  // initiator_user_id equals from_user_id for GIFT and to_user_id for REQUEST (sole user permitted to prolong).
+  princesspink.common.v1.Uuid initiator_user_id = 9;
+  // status indicates PENDING, COMPLETED, REVERTED, DECLINED, CANCELLED, or EXPIRED.
+  TransferStatus status = 10;
+  // cancellation_reason clarifies why a transfer entered CANCELLED, if applicable.
+  TransferCancellationReason cancellation_reason = 11;
+  // from_user_accepted_at records explicit acceptance by the relinquishing owner.
+  optional google.protobuf.Timestamp from_user_accepted_at = 12;
+  // to_user_accepted_at records explicit acceptance by the receiving Player.
+  optional google.protobuf.Timestamp to_user_accepted_at = 13;
+  // prolongation_count tracks +7d extensions enacted by initiator_user_id in [0..3].
+  int32 prolongation_count = 14;
+  // last_prolonged_at records the latest UTC prolongation timestamp, if prolonged.
+  optional google.protobuf.Timestamp last_prolonged_at = 15;
+  // expires_at is the UTC wall-clock expiration deadline (created_at + 7d initially, capped at +28d).
+  google.protobuf.Timestamp expires_at = 16;
+  // completed_at records when both Players had explicitly accepted, if COMPLETED or REVERTED.
+  optional google.protobuf.Timestamp completed_at = 17;
+  // is_reversible is true strictly for COMPLETED IN_GROUP transfers while Group G exists (!ARCHIVED).
+  bool is_reversible = 18;
+  // irreversible_at records when the transfer became permanently non-reversible, if applicable.
+  optional google.protobuf.Timestamp irreversible_at = 19;
+  // reverted_by_gm_id records the managing GM who reversed an IN_GROUP transfer, if REVERTED.
+  optional princesspink.common.v1.Uuid reverted_by_gm_id = 20;
+  // reverted_at records the UTC timestamp of GM reversal, if REVERTED.
+  optional google.protobuf.Timestamp reverted_at = 21;
+  // reversion_reason carries the mandatory non-explicit GM rationale when REVERTED.
+  string reversion_reason = 22;
+  // note carries the bounded policy-filtered initiator note (zero violence, zero nudity).
+  string note = 23;
+  // service_version identifies the character-registry release that persisted/updated this row.
+  string service_version = 24;
+  // created_at is the UTC timestamp when the offer/request was created.
+  google.protobuf.Timestamp created_at = 25;
+}
+
+// CharacterTransferService implements asynchronous dual-acceptance Player-to-Player
+// character ownership transfers with lazy 7-day UTC expiry, 3x initiator-only
+// prolongation, and Group-scoped GM reversal (Concept §2.11).
+service CharacterTransferService {
+  // InitiateTransfer creates a PENDING GIFT (from_user_id) or REQUEST (to_user_id) offer
+  // with 7-day UTC expiry and dual-acceptance initiator consent timestamp populated.
+  rpc InitiateTransfer(InitiateTransferRequest) returns (InitiateTransferResponse);
+
+  // AcceptTransfer records explicit counterparty acceptance prior to expires_at, verifies
+  // unchanged Group/account state under FOR UPDATE locks, and atomically updates owner_user_id.
+  rpc AcceptTransfer(AcceptTransferRequest) returns (AcceptTransferResponse);
+
+  // DeclineTransfer allows the counterparty to reject an open PENDING offer.
+  rpc DeclineTransfer(DeclineTransferRequest) returns (DeclineTransferResponse);
+
+  // ProlongTransfer allows strictly initiator_user_id to extend an open PENDING offer
+  // by +7 UTC days up to 3 times (max +28 days total from created_at).
+  rpc ProlongTransfer(ProlongTransferRequest) returns (ProlongTransferResponse);
+
+  // CancelTransfer allows initiator_user_id to withdraw an open PENDING offer.
+  rpc CancelTransfer(CancelTransferRequest) returns (CancelTransferResponse);
+
+  // RevertGroupTransfer allows strictly the managing GAME_MASTER of group_id to reverse the
+  // latest completed IN_GROUP transfer while Group G is not ARCHIVED (with audited rationale).
+  rpc RevertGroupTransfer(RevertGroupTransferRequest) returns (RevertGroupTransferResponse);
+
+  // GetTransfer retrieves a single CharacterTransfer authorized for from_user_id, to_user_id, or Group GM.
+  rpc GetTransfer(GetTransferRequest) returns (GetTransferResponse);
+
+  // ListTransfers lists cursor-paginated transfers (with lazy expiration finalization) for inbox, outbox, or GM view.
+  rpc ListTransfers(ListTransfersRequest) returns (ListTransfersResponse);
+}
+
+// InitiateTransferRequest starts a GIFT or REQUEST character transfer.
+message InitiateTransferRequest {
+  // actor identifies the initiating ACTIVE PLAYER or GAME_MASTER (personal roster only; SCIENTIST/SYSTEM_ADMIN denied).
+  princesspink.common.v1.ActorContext actor = 1;
+  // character_id is the born/generated owned character UUIDv7 to transfer.
+  princesspink.common.v1.Uuid character_id = 2;
+  // transfer_type selects GIFT (actor == current owner) or REQUEST (actor == prospective recipient).
+  TransferType transfer_type = 3;
+  // counterparty_user_id identifies the target recipient (for GIFT) or current owner (for REQUEST; verified server-side).
+  princesspink.common.v1.Uuid counterparty_user_id = 4;
+  // note carries an optional bounded zero-violence/zero-nudity initiator message.
+  string note = 5;
+}
+
+// InitiateTransferResponse returns the newly created PENDING CharacterTransfer.
+message InitiateTransferResponse {
+  // transfer is the persisted PENDING CharacterTransfer record.
+  CharacterTransfer transfer = 1;
+  // service_version identifies the character-registry build that created the transfer.
+  string service_version = 2;
+}
+
+// AcceptTransferRequest explicitly confirms counterparty acceptance to complete ownership transfer.
+message AcceptTransferRequest {
+  // actor identifies the counterparty (to_user_id for GIFT, from_user_id for REQUEST).
+  princesspink.common.v1.ActorContext actor = 1;
+  // transfer_id is the UUIDv7 of the open PENDING CharacterTransfer.
+  princesspink.common.v1.Uuid transfer_id = 2;
+  // expected_transfer_scope verifies UI/client acknowledgment of IN_GROUP vs. OUTSIDE_GROUP reversibility terms.
+  TransferScope expected_transfer_scope = 3;
+}
+
+// AcceptTransferResponse returns the COMPLETED CharacterTransfer with updated ownership and reversibility state.
+message AcceptTransferResponse {
+  // transfer is the COMPLETED CharacterTransfer record.
+  CharacterTransfer transfer = 1;
+  // service_version identifies the character-registry build that completed the transfer.
+  string service_version = 2;
+}
+
+// DeclineTransferRequest rejects an open PENDING transfer as the counterparty.
+message DeclineTransferRequest {
+  // actor identifies the counterparty declining the offer.
+  princesspink.common.v1.ActorContext actor = 1;
+  // transfer_id is the UUIDv7 of the open PENDING CharacterTransfer.
+  princesspink.common.v1.Uuid transfer_id = 2;
+}
+
+// DeclineTransferResponse returns the DECLINED CharacterTransfer.
+message DeclineTransferResponse {
+  // transfer is the updated DECLINED CharacterTransfer record.
+  CharacterTransfer transfer = 1;
+  // service_version identifies the character-registry build that recorded the decline.
+  string service_version = 2;
+}
+
+// ProlongTransferRequest extends an open PENDING offer by +7 UTC days strictly by initiator_user_id.
+message ProlongTransferRequest {
+  // actor must match transfer.initiator_user_id (counterparty, GM, and SYSTEM_ADMIN denied).
+  princesspink.common.v1.ActorContext actor = 1;
+  // transfer_id is the UUIDv7 of the open PENDING CharacterTransfer.
+  princesspink.common.v1.Uuid transfer_id = 2;
+}
+
+// ProlongTransferResponse returns the updated transfer with incremented prolongation_count and expires_at.
+message ProlongTransferResponse {
+  // transfer is the prolonged PENDING CharacterTransfer record.
+  CharacterTransfer transfer = 1;
+  // service_version identifies the character-registry build that prolonged the transfer.
+  string service_version = 2;
+}
+
+// CancelTransferRequest withdraws an open PENDING offer strictly by initiator_user_id.
+message CancelTransferRequest {
+  // actor must match transfer.initiator_user_id.
+  princesspink.common.v1.ActorContext actor = 1;
+  // transfer_id is the UUIDv7 of the open PENDING CharacterTransfer.
+  princesspink.common.v1.Uuid transfer_id = 2;
+}
+
+// CancelTransferResponse returns the CANCELLED CharacterTransfer.
+message CancelTransferResponse {
+  // transfer is the updated CANCELLED CharacterTransfer record.
+  CharacterTransfer transfer = 1;
+  // service_version identifies the character-registry build that cancelled the transfer.
+  string service_version = 2;
+}
+
+// RevertGroupTransferRequest reverses an IN_GROUP COMPLETED transfer strictly by Group G's managing GM.
+message RevertGroupTransferRequest {
+  // actor identifies the managing GAME_MASTER of group_id.
+  princesspink.common.v1.ActorContext actor = 1;
+  // group_id is the non-ARCHIVED Group UUIDv7 scoping the transfer.
+  princesspink.common.v1.Uuid group_id = 2;
+  // transfer_id is the UUIDv7 of the COMPLETED reversible IN_GROUP transfer (LIFO current-owner check enforced).
+  princesspink.common.v1.Uuid transfer_id = 3;
+  // reversion_reason carries the mandatory audited non-explicit rationale.
+  string reversion_reason = 4;
+}
+
+// RevertGroupTransferResponse returns the REVERTED CharacterTransfer record.
+message RevertGroupTransferResponse {
+  // transfer is the updated REVERTED CharacterTransfer record.
+  CharacterTransfer transfer = 1;
+  // service_version identifies the character-registry build that reverted the transfer.
+  string service_version = 2;
+}
+
+// GetTransferRequest retrieves one CharacterTransfer authorized for actor.
+message GetTransferRequest {
+  // actor identifies from_user_id, to_user_id, or managing GM of transfer.group_id.
+  princesspink.common.v1.ActorContext actor = 1;
+  // transfer_id is the UUIDv7 of the CharacterTransfer.
+  princesspink.common.v1.Uuid transfer_id = 2;
+}
+
+// GetTransferResponse returns the CharacterTransfer after lazy expiration evaluation.
+message GetTransferResponse {
+  // transfer is the CharacterTransfer record.
+  CharacterTransfer transfer = 1;
+  // service_version identifies the character-registry build that served the transfer.
+  string service_version = 2;
+}
+
+// ListTransfersRequest lists paginated transfers filtered by inbox, outbox, user, or GM Group scope.
+message ListTransfersRequest {
+  // actor identifies the authenticated PLAYER or GAME_MASTER.
+  princesspink.common.v1.ActorContext actor = 1;
+  // filter_scope selects INBOX, OUTBOX, ALL_USER, or GROUP_GM.
+  TransferFilterScope filter_scope = 2;
+  // group_id is required when filter_scope is TRANSFER_FILTER_SCOPE_GROUP_GM.
+  optional princesspink.common.v1.Uuid group_id = 3;
+  // status_filter optionally restricts results to a single TransferStatus.
+  TransferStatus status_filter = 4;
+  // page specifies UUIDv7 cursor pagination bounds.
+  princesspink.common.v1.PageRequest page = 5;
+}
+
+// ListTransfersResponse returns paginated CharacterTransfer records.
+message ListTransfersResponse {
+  // transfers lists matching CharacterTransfer records after lazy expiration finalization.
+  repeated CharacterTransfer transfers = 1;
+  // page_info carries pagination cursor state.
+  princesspink.common.v1.PageInfo page_info = 2;
+  // service_version identifies the character-registry build that listed transfers.
+  string service_version = 3;
+}

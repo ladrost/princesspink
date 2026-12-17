@@ -1,0 +1,541 @@
+// SPDX-License-Identifier: BSD-3-Clause
+
+// Package princesspink.character.v1 defines CharacterRegistryService — the
+// canonical System of Record for characters, immutable life history, biological
+// windows, lazy Desire Points recovery, strict 2-character simulation pair and
+// timeline validation, era-liveness verification, NPC ownership claims, and
+// GDPR Art. 15/20 exports (Concept §2.7–§2.15, ADR-0005, ADR-0014, ADR-0020,
+// ADR-0021, ADR-0025).
+syntax = "proto3";
+
+package princesspink.character.v1;
+
+import "google/protobuf/timestamp.proto";
+import "princesspink/character/v1/types.proto";
+import "princesspink/common/v1/common.proto";
+
+option go_package = "github.com/ladrost/princesspink/libs/proto/gen/go/princesspink/character/v1;characterv1";
+
+// OwnershipAgreementStatus tracks parental custody agreement resolution for Group-born children.
+enum OwnershipAgreementStatus {
+  // OWNERSHIP_AGREEMENT_STATUS_UNSPECIFIED indicates an unset agreement status.
+  OWNERSHIP_AGREEMENT_STATUS_UNSPECIFIED = 0;
+  // OWNERSHIP_AGREEMENT_STATUS_PENDING indicates awaiting parental decision while child lives as origin-group NPC.
+  OWNERSHIP_AGREEMENT_STATUS_PENDING = 1;
+  // OWNERSHIP_AGREEMENT_STATUS_AGREED indicates both parents (or sole PC parent) agreed on permanent owner_user_id.
+  OWNERSHIP_AGREEMENT_STATUS_AGREED = 2;
+  // OWNERSHIP_AGREEMENT_STATUS_CONTESTED indicates parental disagreement leaving child as unowned NPC.
+  OWNERSHIP_AGREEMENT_STATUS_CONTESTED = 3;
+  // OWNERSHIP_AGREEMENT_STATUS_CLOSED_PRENATAL_LOSS indicates automatic closure due to natural prenatal loss.
+  OWNERSHIP_AGREEMENT_STATUS_CLOSED_PRENATAL_LOSS = 4;
+}
+
+// OwnershipAgreement represents a row in character_registry.ownership_agreements.
+message OwnershipAgreement {
+  // agreement_id is the UUIDv7 primary key of the agreement.
+  princesspink.common.v1.Uuid agreement_id = 1;
+  // child_character_id is the UUIDv7 of the conceived or live-born child.
+  princesspink.common.v1.Uuid child_character_id = 2;
+  // origin_group_id is the Group UUIDv7 where the child was conceived/born (unset for standalone).
+  optional princesspink.common.v1.Uuid origin_group_id = 3;
+  // mother_owner_user_id is the owning Player of the mother at resolution time, if owned.
+  optional princesspink.common.v1.Uuid mother_owner_user_id = 4;
+  // father_owner_user_id is the owning Player of the father at resolution time, if owned.
+  optional princesspink.common.v1.Uuid father_owner_user_id = 5;
+  // proposed_owner_user_id is the nominated permanent owner_user_id.
+  optional princesspink.common.v1.Uuid proposed_owner_user_id = 6;
+  // status classifies PENDING, AGREED, CONTESTED, or CLOSED_PRENATAL_LOSS.
+  OwnershipAgreementStatus status = 7;
+  // mother_owner_accepted is true once the mother's owning Player consented.
+  bool mother_owner_accepted = 8;
+  // father_owner_accepted is true once the father's owning Player consented.
+  bool father_owner_accepted = 9;
+  // created_at is the UTC timestamp when the agreement was created.
+  google.protobuf.Timestamp created_at = 10;
+  // resolved_at is the UTC timestamp when finalized, if resolved.
+  optional google.protobuf.Timestamp resolved_at = 11;
+}
+
+// CharacterRegistryService manages canonical character state, temporal attribute
+// reconstruction, pair/timeline/window invariants, Desire Points recovery, and ownership workflows.
+service CharacterRegistryService {
+  // GetCharacterStateAtSimTick reconstructs canonical character state at simulated timestamp T_sim,
+  // applying §2.8.3 pregnancy-window precedence and monotonic rh_sensitized carry-over.
+  rpc GetCharacterStateAtSimTick(GetCharacterStateAtSimTickRequest) returns (GetCharacterStateAtSimTickResponse);
+
+  // ListPlayerCharacters lists characters owned by the caller with optional era-liveness checks for Group selection.
+  rpc ListPlayerCharacters(ListPlayerCharactersRequest) returns (ListPlayerCharactersResponse);
+
+  // ValidateSimulationPairAndTimelines atomically locks strictly two scalar UUIDs (male_character_id,
+  // female_character_id) in canonical UUID order to verify Rule 1-4 pair, timeline, fertility, and DP readiness (Concept §2.10).
+  rpc ValidateSimulationPairAndTimelines(ValidateSimulationPairAndTimelinesRequest) returns (ValidateSimulationPairAndTimelinesResponse);
+
+  // ValidateFemaleBiologicalWindow enforces all six biological, timeline, and Egg-Reserve gates
+  // before recording a conception or reappearance pregnancy in an already-simulated female (Concept §2.8.3).
+  rpc ValidateFemaleBiologicalWindow(ValidateFemaleBiologicalWindowRequest) returns (ValidateFemaleBiologicalWindowResponse);
+
+  // EvaluateDesireState serves as the single authoritative lazy DP recovery & adult male partner visual
+  // affinity evaluator consumed by attr-desire-points and sim-roleplay (ADR-0020, ADR-0021).
+  rpc EvaluateDesireState(EvaluateDesireStateRequest) returns (EvaluateDesireStateResponse);
+
+  // VerifyEraAliveOwnedCharacter synchronously confirms a Player-owned character is alive at reference_sim_date
+  // and not born in the target Group for user-admin.SelectGroupCharacter (Concept §2.7, §2.8.4).
+  rpc VerifyEraAliveOwnedCharacter(VerifyEraAliveOwnedCharacterRequest) returns (VerifyEraAliveOwnedCharacterResponse);
+
+  // VerifyUnownedNpcEligible synchronously confirms an unowned NPC is alive at reference_sim_date for
+  // GM activation or Player NPC_OWNERSHIP_CLAIM (Concept §2.7, §2.8.4).
+  rpc VerifyUnownedNpcEligible(VerifyUnownedNpcEligibleRequest) returns (VerifyUnownedNpcEligibleResponse);
+
+  // SealGroupTransfersIrreversible synchronously seals all COMPLETED IN_GROUP transfers for an archived
+  // Group as permanently non-reversible and cancels open PENDING offers (Concept §2.11).
+  rpc SealGroupTransfersIrreversible(SealGroupTransfersIrreversibleRequest) returns (SealGroupTransfersIrreversibleResponse);
+
+  // ApplyWeightAdjustment applies an audited GM weight change strictly during LIVE_PRIMARY play.
+  rpc ApplyWeightAdjustment(ApplyWeightAdjustmentRequest) returns (ApplyWeightAdjustmentResponse);
+
+  // ApplyHealthAdjustment applies a Player lifestyle or GM health adjustment strictly during LIVE_PRIMARY play.
+  rpc ApplyHealthAdjustment(ApplyHealthAdjustmentRequest) returns (ApplyHealthAdjustmentResponse);
+
+  // ToggleMedicalDrug toggles gender-eligible VIAGRA (MALE) or CONTRACEPTION_PILL (FEMALE) during LIVE_PRIMARY play.
+  rpc ToggleMedicalDrug(ToggleMedicalDrugRequest) returns (ToggleMedicalDrugResponse);
+
+  // ClaimUnownedNpc atomically assigns ownership of an eligible unowned NPC to a Player lacking an era-alive PC.
+  rpc ClaimUnownedNpc(ClaimUnownedNpcRequest) returns (ClaimUnownedNpcResponse);
+
+  // ResolveOwnershipAgreement records a parent Player's decision on custody of a Group-born child.
+  rpc ResolveOwnershipAgreement(ResolveOwnershipAgreementRequest) returns (ResolveOwnershipAgreementResponse);
+
+  // ListOwnershipAgreements lists pending or resolved parental custody agreements for the caller.
+  rpc ListOwnershipAgreements(ListOwnershipAgreementsRequest) returns (ListOwnershipAgreementsResponse);
+
+  // CollectUserDataExport implements UserDataExportCollector for GDPR Art. 15 / Art. 20 federated exports (ADR-0025).
+  rpc CollectUserDataExport(CollectUserDataExportRequest) returns (CollectUserDataExportResponse);
+}
+
+// GetCharacterStateAtSimTickRequest queries canonical character state as of at_sim.
+message GetCharacterStateAtSimTickRequest {
+  // actor optionally identifies an end-user caller; omitted strictly on authorized internal service calls carrying correlation_id.
+  optional princesspink.common.v1.ActorContext actor = 1;
+  // character_id is the permanent UUIDv7 of the character.
+  princesspink.common.v1.Uuid character_id = 2;
+  // at_sim is the target simulated clock timestamp T_sim.
+  google.protobuf.Timestamp at_sim = 3;
+  // group_id optionally specifies the active Group context (required to resolve LIVE_PRIMARY vs. REPLAY_IMMUTABLE and group_desire_checkpoints).
+  optional princesspink.common.v1.Uuid group_id = 4;
+  // discovery_mode selects REALISTIC_FOG vs. CLINICAL_TRANSPARENT filtering.
+  DiscoveryMode discovery_mode = 5;
+  // include_genome_digest requests phenotypic/locus summary inclusion when authorized.
+  bool include_genome_digest = 6;
+  // correlation_id propagates the UUIDv7 trace correlation identifier.
+  princesspink.common.v1.Uuid correlation_id = 7;
+}
+
+// GetCharacterStateAtSimTickResponse returns the resolved CharacterStateSnapshot at T_sim.
+message GetCharacterStateAtSimTickResponse {
+  // snapshot carries the complete canonical point-in-time character state.
+  CharacterStateSnapshot snapshot = 1;
+  // active_reappearance_pregnancy_id is populated when T_sim falls inside a §2.8.3 reappearance pregnancy window.
+  optional princesspink.common.v1.Uuid active_reappearance_pregnancy_id = 2;
+  // simulation_mode reflects LIVE_PRIMARY vs. REPLAY_IMMUTABLE for the resolved context.
+  SimulationMode simulation_mode = 3;
+  // is_immutable_replay is true when non-pregnancy manual edits must be blocked.
+  bool is_immutable_replay = 4;
+  // service_version identifies the character-registry build that served the snapshot.
+  string service_version = 5;
+}
+
+// ListPlayerCharactersRequest queries characters owned by the authenticated Player or Game Master.
+message ListPlayerCharactersRequest {
+  // actor identifies the authenticated PLAYER or GAME_MASTER.
+  princesspink.common.v1.ActorContext actor = 1;
+  // reference_sim_date optionally annotates era-liveness relative to a Group sim date.
+  optional princesspink.common.v1.SimDate reference_sim_date = 2;
+  // target_group_id optionally evaluates Group selection eligibility (excluding origin_group_id == target_group_id).
+  optional princesspink.common.v1.Uuid target_group_id = 3;
+  // only_era_eligible filters returned characters to those eligible for target_group_id at reference_sim_date.
+  bool only_era_eligible = 4;
+  // page specifies UUIDv7 cursor pagination bounds.
+  princesspink.common.v1.PageRequest page = 5;
+}
+
+// PlayerCharacterListItem pairs CharacterIdentity with computed era-eligibility indicators.
+message PlayerCharacterListItem {
+  // identity carries core identity and lifecycle state.
+  CharacterIdentity identity = 1;
+  // era_eligible is true when alive at reference_sim_date and not excluded by origin_group_id or active LIVE_PRIMARY conflict.
+  bool era_eligible = 2;
+  // active_group_id indicates a current non-ARCHIVED Group where the character participates, if any.
+  optional princesspink.common.v1.Uuid active_group_id = 3;
+  // current_simulation_mode indicates LIVE_PRIMARY or REPLAY_IMMUTABLE when active in a Group.
+  SimulationMode current_simulation_mode = 4;
+}
+
+// ListPlayerCharactersResponse returns paginated owned character summaries.
+message ListPlayerCharactersResponse {
+  // characters lists owned character items.
+  repeated PlayerCharacterListItem characters = 1;
+  // page_info carries cursor pagination metadata.
+  princesspink.common.v1.PageInfo page_info = 2;
+  // service_version identifies the character-registry build that listed the characters.
+  string service_version = 3;
+}
+
+// ValidateSimulationPairAndTimelinesRequest validates strictly two scalar character UUIDs
+// (1 MALE + 1 FEMALE, structurally never >2) for GROUP or PLAYER_STANDALONE simulation initiation.
+message ValidateSimulationPairAndTimelinesRequest {
+  // actor identifies the initiating GAME_MASTER (for GROUP) or mutual-owner PLAYER (for PLAYER_STANDALONE).
+  princesspink.common.v1.ActorContext actor = 1;
+  // scope selects SIMULATION_SCOPE_GROUP or SIMULATION_SCOPE_PLAYER_STANDALONE.
+  princesspink.common.v1.SimulationScope scope = 2;
+  // group_id is required when scope is SIMULATION_SCOPE_GROUP and must be unset for PLAYER_STANDALONE.
+  optional princesspink.common.v1.Uuid group_id = 3;
+  // male_character_id is the scalar UUIDv7 of the sole biological MALE participant.
+  princesspink.common.v1.Uuid male_character_id = 4;
+  // female_character_id is the scalar UUIDv7 of the sole biological FEMALE participant.
+  princesspink.common.v1.Uuid female_character_id = 5;
+  // simulated_at_sim is the simulation timestamp T_sim (current sim-clock for GROUP, chosen date/time for PLAYER_STANDALONE).
+  google.protobuf.Timestamp simulated_at_sim = 6;
+  // protection specifies encounter barrier protection declared for the simulation.
+  EncounterProtection protection = 7;
+  // is_gm_roleplay_event indicates a GM-initiated simulation-starting Role-Play Element (strictly rejected for PLAYER_STANDALONE).
+  bool is_gm_roleplay_event = 8;
+}
+
+// ValidateSimulationPairAndTimelinesResponse returns comprehensive readiness and denial details.
+message ValidateSimulationPairAndTimelinesResponse {
+  // valid is true only when all Concept §2.10 Rules 1-4 and ADR-0020/ADR-0021 readiness gates pass.
+  bool valid = 1;
+  // denial_code carries a structured code when valid is false (for example, "PRE_ADULT_BLOCKED", "MALE_REFRACTORY_LOCKOUT",
+  // "MALE_NO_ERECTION_ZERO_DESIRE", "CHARACTER_SATISFIED_ZERO_DESIRE", "MALE_UNWILLING_LOW_PARTNER_ATTRACTION", "TIMELINE_OVERLAP_FORBIDDEN").
+  string denial_code = 2;
+  // denial_reason provides a safe, non-sensitive explanation when valid is false.
+  string denial_reason = 3;
+  // eta_to_willing_sim estimates when a blocked DP/refractory pair becomes willing again, if finite.
+  optional google.protobuf.Timestamp eta_to_willing_sim = 4;
+  // male_desire carries the male character's evaluated DesirePointsSnapshot at simulated_at_sim.
+  optional DesirePointsSnapshot male_desire = 5;
+  // female_desire carries the female character's evaluated DesirePointsSnapshot at simulated_at_sim.
+  optional DesirePointsSnapshot female_desire = 6;
+  // partner_visual_affinity carries the evaluated dual-age-modulated male pair affinity (ADR-0021).
+  optional PartnerVisualAffinity partner_visual_affinity = 7;
+  // female_biological_window_eligible indicates whether all six ValidateFemaleBiologicalWindow gates pass for potential conception.
+  bool female_biological_window_eligible = 8;
+  // is_reappearance_pregnancy_candidate indicates whether conception would open a §2.8.3 reappearance pregnancy window.
+  bool is_reappearance_pregnancy_candidate = 9;
+  // service_version identifies the character-registry build that validated the pair.
+  string service_version = 10;
+}
+
+// ValidateFemaleBiologicalWindowRequest evaluates all six Concept §2.8.3 maternal window gates under FOR UPDATE locking.
+message ValidateFemaleBiologicalWindowRequest {
+  // mother_id is the permanent UUIDv7 of the female character.
+  princesspink.common.v1.Uuid mother_id = 1;
+  // group_id optionally identifies the Group initiating conception (unset for PLAYER_STANDALONE).
+  optional princesspink.common.v1.Uuid group_id = 2;
+  // candidate_conception_sim is the candidate simulated conception timestamp T_sim.
+  google.protobuf.Timestamp candidate_conception_sim = 3;
+  // projected_birth_date is the projected simulated delivery date for lookahead non-overlap verification.
+  princesspink.common.v1.SimDate projected_birth_date = 4;
+  // projected_recovery_end_sim is the projected end of postpartum recovery for lookahead verification.
+  google.protobuf.Timestamp projected_recovery_end_sim = 5;
+  // correlation_id propagates the UUIDv7 trace correlation identifier.
+  princesspink.common.v1.Uuid correlation_id = 6;
+}
+
+// ValidateFemaleBiologicalWindowResponse reports six-gate biological window eligibility.
+message ValidateFemaleBiologicalWindowResponse {
+  // eligible is true strictly when all six Concept §2.8.3 gates pass.
+  bool eligible = 1;
+  // denial_code classifies why conception is blocked when eligible is false.
+  string denial_code = 2;
+  // denial_reason provides a safe biological explanation when eligible is false.
+  string denial_reason = 3;
+  // is_reappearance_pregnancy is true when mother_id has COMPLETED life status or T_sim <= simulated_until_sim.
+  bool is_reappearance_pregnancy = 4;
+  // available_egg_count reports remaining unfertilized oocytes in mother_id's Egg-Reserve DB.
+  int32 available_egg_count = 5;
+  // next_conflicting_pregnancy_at_sim identifies the nearest conflicting prior/subsequent pregnancy, if any.
+  optional google.protobuf.Timestamp next_conflicting_pregnancy_at_sim = 6;
+  // service_version identifies the character-registry build that checked the biological window.
+  string service_version = 7;
+}
+
+// EvaluateDesireStateRequest invokes the authoritative lazy DP recovery & partner visual affinity evaluator.
+message EvaluateDesireStateRequest {
+  // actor optionally identifies an end-user caller; omitted on authorized internal attr-desire-points / sim-roleplay calls.
+  optional princesspink.common.v1.ActorContext actor = 1;
+  // character_id is the permanent UUIDv7 of the evaluated character.
+  princesspink.common.v1.Uuid character_id = 2;
+  // at_sim is the target simulated timestamp T_sim for piecewise saturating integration.
+  google.protobuf.Timestamp at_sim = 3;
+  // group_id optionally selects group_desire_checkpoints overlay for REPLAY_IMMUTABLE play.
+  optional princesspink.common.v1.Uuid group_id = 4;
+  // partner_character_id optionally triggers pair-context partner_breast_affinity and effective_encounter_dp evaluation.
+  optional princesspink.common.v1.Uuid partner_character_id = 5;
+  // discovery_mode governs REALISTIC_FOG modifier pill filtering.
+  DiscoveryMode discovery_mode = 6;
+  // correlation_id propagates the UUIDv7 trace correlation identifier.
+  princesspink.common.v1.Uuid correlation_id = 7;
+}
+
+// EvaluateDesireStateResponse returns the deterministic DesirePointsSnapshot and optional partner visual affinity.
+message EvaluateDesireStateResponse {
+  // desire_snapshot carries current/max DP, willingness, male erection achievability, ETA, and modifier pills.
+  DesirePointsSnapshot desire_snapshot = 1;
+  // partner_visual_affinity is populated when partner_character_id was provided for an adult 1 MALE + 1 FEMALE pair.
+  optional PartnerVisualAffinity partner_visual_affinity = 2;
+  // service_version identifies the character-registry build that evaluated Desire Points.
+  string service_version = 3;
+}
+
+// VerifyEraAliveOwnedCharacterRequest matches user-admin's CharacterOwnershipVerifier check for SelectGroupCharacter.
+message VerifyEraAliveOwnedCharacterRequest {
+  // group_id is the UUIDv7 of the target Group.
+  princesspink.common.v1.Uuid group_id = 1;
+  // owner_user_id is the UUIDv7 of the Player attempting to select the character.
+  princesspink.common.v1.Uuid owner_user_id = 2;
+  // character_id is the UUIDv7 of the candidate Player character.
+  princesspink.common.v1.Uuid character_id = 3;
+  // reference_sim_date is the Group's sim start/clock date T_sim.
+  princesspink.common.v1.SimDate reference_sim_date = 4;
+  // correlation_id propagates the UUIDv7 trace correlation identifier.
+  princesspink.common.v1.Uuid correlation_id = 5;
+}
+
+// VerifyEraAliveOwnedCharacterResponse returns point-in-time era-liveness and ownership verification.
+message VerifyEraAliveOwnedCharacterResponse {
+  // eligible is true only when owned by owner_user_id, alive at reference_sim_date, and playable in group_id.
+  bool eligible = 1;
+  // denial_code carries a structured code when eligible is false.
+  string denial_code = 2;
+  // denial_reason provides a non-sensitive explanation when eligible is false.
+  string denial_reason = 3;
+  // replay_immutable is true when the character would enter group_id in REPLAY_IMMUTABLE mode.
+  bool replay_immutable = 4;
+  // service_version identifies the character-registry build that verified eligibility.
+  string service_version = 5;
+}
+
+// VerifyUnownedNpcEligibleRequest verifies unowned NPC era-liveness for GM activation or Player claim.
+message VerifyUnownedNpcEligibleRequest {
+  // group_id is the target Group UUIDv7.
+  princesspink.common.v1.Uuid group_id = 1;
+  // character_id is the candidate NPC character UUIDv7.
+  princesspink.common.v1.Uuid character_id = 2;
+  // reference_sim_date is the Group's sim clock date T_sim.
+  princesspink.common.v1.SimDate reference_sim_date = 3;
+  // claimant_user_id is optionally set when checking eligibility for Player NPC_OWNERSHIP_CLAIM.
+  optional princesspink.common.v1.Uuid claimant_user_id = 4;
+  // allow_same_group_gm_npc permits claiming a GM_NPC created in group_id when configured in GROUP.simulation_config.
+  bool allow_same_group_gm_npc = 5;
+  // correlation_id propagates the UUIDv7 trace correlation identifier.
+  princesspink.common.v1.Uuid correlation_id = 6;
+}
+
+// VerifyUnownedNpcEligibleResponse returns NPC eligibility and replay mode indicators.
+message VerifyUnownedNpcEligibleResponse {
+  // eligible is true when owner_user_id is NULL and alive at reference_sim_date without blocking conflicts.
+  bool eligible = 1;
+  // denial_code carries a structured code when eligible is false.
+  string denial_code = 2;
+  // denial_reason provides a non-sensitive explanation when eligible is false.
+  string denial_reason = 3;
+  // replay_immutable is true when the NPC has already been simulated past reference_sim_date or COMPLETED.
+  bool replay_immutable = 4;
+  // service_version identifies the character-registry build that verified NPC eligibility.
+  string service_version = 5;
+}
+
+// SealGroupTransfersIrreversibleRequest seals IN_GROUP transfers upon Group archival (Concept §2.11).
+message SealGroupTransfersIrreversibleRequest {
+  // group_id is the UUIDv7 of the Group transitioning to GROUP_STATUS_ARCHIVED.
+  princesspink.common.v1.Uuid group_id = 1;
+  // archived_at is the UTC timestamp of Group archival.
+  google.protobuf.Timestamp archived_at = 2;
+  // correlation_id propagates the UUIDv7 trace correlation identifier.
+  princesspink.common.v1.Uuid correlation_id = 3;
+}
+
+// SealGroupTransfersIrreversibleResponse reports how many transfers were sealed or cancelled.
+message SealGroupTransfersIrreversibleResponse {
+  // sealed_transfer_count counts COMPLETED IN_GROUP transfers flipped permanently to is_reversible = false.
+  int32 sealed_transfer_count = 1;
+  // cancelled_pending_count counts open PENDING IN_GROUP transfers cancelled with GROUP_ENDED.
+  int32 cancelled_pending_count = 2;
+  // service_version identifies the character-registry build that sealed transfers.
+  string service_version = 3;
+}
+
+// ApplyWeightAdjustmentRequest performs a bounded GM weight update strictly in LIVE_PRIMARY mode.
+message ApplyWeightAdjustmentRequest {
+  // actor identifies the managing GAME_MASTER of group_id.
+  princesspink.common.v1.ActorContext actor = 1;
+  // group_id is the LIVE_PRIMARY Group UUIDv7.
+  princesspink.common.v1.Uuid group_id = 2;
+  // character_id is the target character UUIDv7 participating in group_id.
+  princesspink.common.v1.Uuid character_id = 3;
+  // new_weight_kg is the bounded updated body mass in kilograms.
+  float new_weight_kg = 4;
+  // reason is the mandatory audited non-explicit role-play rationale.
+  string reason = 5;
+  // at_sim is the Group's current simulated timestamp T_sim.
+  google.protobuf.Timestamp at_sim = 6;
+}
+
+// ApplyWeightAdjustmentResponse returns updated anthropometric state and immutable history entry.
+message ApplyWeightAdjustmentResponse {
+  // anthropometrics carries the updated height_cm and weight_kg.
+  AnthropometricState anthropometrics = 1;
+  // history_entry is the appended immutable character_attribute_history record.
+  AttributeHistoryEntry history_entry = 2;
+  // service_version identifies the character-registry build that applied the adjustment.
+  string service_version = 3;
+}
+
+// ApplyHealthAdjustmentRequest performs a bounded health/vaginismus adjustment strictly in LIVE_PRIMARY mode.
+message ApplyHealthAdjustmentRequest {
+  // actor identifies the owning PLAYER (lifestyle) or managing GAME_MASTER of group_id.
+  princesspink.common.v1.ActorContext actor = 1;
+  // group_id is the LIVE_PRIMARY Group UUIDv7.
+  princesspink.common.v1.Uuid group_id = 2;
+  // character_id is the target character UUIDv7.
+  princesspink.common.v1.Uuid character_id = 3;
+  // indicator_code selects which health/vaginismus indicator to adjust.
+  HealthIndicatorCode indicator_code = 4;
+  // new_value encodes the bounded target enum name or boolean string (for example, "HEALTHY_SPORTY", "false").
+  string new_value = 5;
+  // reason is the mandatory audited rationale.
+  string reason = 6;
+  // at_sim is the Group's current simulated timestamp T_sim.
+  google.protobuf.Timestamp at_sim = 7;
+}
+
+// ApplyHealthAdjustmentResponse returns updated health snapshot and immutable history entry.
+message ApplyHealthAdjustmentResponse {
+  // health carries the updated 9-indicator HealthProfileSnapshot.
+  HealthProfileSnapshot health = 1;
+  // history_entry is the appended immutable character_attribute_history record.
+  AttributeHistoryEntry history_entry = 2;
+  // service_version identifies the character-registry build that applied the health adjustment.
+  string service_version = 3;
+}
+
+// ToggleMedicalDrugRequest toggles gender-eligible VIAGRA or CONTRACEPTION_PILL strictly in LIVE_PRIMARY mode.
+message ToggleMedicalDrugRequest {
+  // actor identifies the owning PLAYER (or authorized LIVE_PRIMARY Group GM if configured).
+  princesspink.common.v1.ActorContext actor = 1;
+  // group_id is the LIVE_PRIMARY Group UUIDv7 where the character is active.
+  optional princesspink.common.v1.Uuid group_id = 2;
+  // character_id is the target character UUIDv7.
+  princesspink.common.v1.Uuid character_id = 3;
+  // drug_code selects MEDICAL_DRUG_CODE_VIAGRA (MALE) or MEDICAL_DRUG_CODE_CONTRACEPTION_PILL (FEMALE).
+  MedicalDrugCode drug_code = 4;
+  // active indicates whether to start (true) or stop (false) the regimen.
+  bool active = 5;
+  // at_sim is the simulated clock timestamp T_sim when the toggle takes effect.
+  google.protobuf.Timestamp at_sim = 6;
+}
+
+// ToggleMedicalDrugResponse returns the persisted medication state and history entry.
+message ToggleMedicalDrugResponse {
+  // drug is the updated ActiveMedicalDrug record.
+  ActiveMedicalDrug drug = 1;
+  // history_entry is the appended immutable character_attribute_history record.
+  AttributeHistoryEntry history_entry = 2;
+  // service_version identifies the character-registry build that updated medication state.
+  string service_version = 3;
+}
+
+// ClaimUnownedNpcRequest executes an atomic NPC_OWNERSHIP_CLAIM for a Player lacking an era-alive PC.
+message ClaimUnownedNpcRequest {
+  // actor identifies the authenticated PLAYER claiming ownership (must have zero era-alive owned PCs).
+  princesspink.common.v1.ActorContext actor = 1;
+  // target_group_id is the Group UUIDv7 anchoring era-liveness at reference_sim_date.
+  princesspink.common.v1.Uuid target_group_id = 2;
+  // character_id is the unowned NPC UUIDv7 being claimed.
+  princesspink.common.v1.Uuid character_id = 3;
+  // reference_sim_date is the Group's sim clock date T_sim.
+  princesspink.common.v1.SimDate reference_sim_date = 4;
+  // allow_same_group_gm_npc reflects GROUP.simulation_config policy.
+  bool allow_same_group_gm_npc = 5;
+  // requires_gm_approval records whether claim enters PENDING_GM_APPROVAL vs. immediate CLAIMED.
+  bool requires_gm_approval = 6;
+  // approved_by_gm_id is optionally populated when a GM finalizes a pending claim.
+  optional princesspink.common.v1.Uuid approved_by_gm_id = 7;
+}
+
+// ClaimUnownedNpcResponse returns the claimed character identity and claim status.
+message ClaimUnownedNpcResponse {
+  // character is the updated CharacterIdentity.
+  CharacterIdentity character = 1;
+  // claim_status reports "CLAIMED" or "PENDING_GM_APPROVAL".
+  string claim_status = 2;
+  // replay_immutable is true when the claimed NPC already had completed/past simulated history.
+  bool replay_immutable = 3;
+  // service_version identifies the character-registry build that processed the claim.
+  string service_version = 4;
+}
+
+// ResolveOwnershipAgreementRequest records a parent Player's decision on a child's custody agreement.
+message ResolveOwnershipAgreementRequest {
+  // actor identifies an owning parent Player of the mother or father.
+  princesspink.common.v1.ActorContext actor = 1;
+  // agreement_id is the UUIDv7 of the PENDING OwnershipAgreement.
+  princesspink.common.v1.Uuid agreement_id = 2;
+  // accept indicates true to consent to proposed_owner_user_id or false to decline/contest.
+  bool accept = 3;
+  // proposed_owner_user_id optionally proposes/confirms the target owner_user_id (must be one of the biological parents' Players).
+  optional princesspink.common.v1.Uuid proposed_owner_user_id = 4;
+}
+
+// ResolveOwnershipAgreementResponse returns the updated OwnershipAgreement and child identity.
+message ResolveOwnershipAgreementResponse {
+  // agreement is the updated OwnershipAgreement record.
+  OwnershipAgreement agreement = 1;
+  // child is the child's updated CharacterIdentity (with owner_user_id set once AGREED).
+  CharacterIdentity child = 2;
+  // service_version identifies the character-registry build that resolved the agreement.
+  string service_version = 3;
+}
+
+// ListOwnershipAgreementsRequest queries parental custody agreements involving the caller.
+message ListOwnershipAgreementsRequest {
+  // actor identifies the authenticated PLAYER or GAME_MASTER.
+  princesspink.common.v1.ActorContext actor = 1;
+  // status_filter optionally filters agreements to one OwnershipAgreementStatus.
+  OwnershipAgreementStatus status_filter = 2;
+  // page specifies UUIDv7 cursor pagination bounds.
+  princesspink.common.v1.PageRequest page = 3;
+}
+
+// ListOwnershipAgreementsResponse returns paginated OwnershipAgreement records.
+message ListOwnershipAgreementsResponse {
+  // agreements lists matching OwnershipAgreement records.
+  repeated OwnershipAgreement agreements = 1;
+  // page_info carries cursor pagination state.
+  princesspink.common.v1.PageInfo page_info = 2;
+  // service_version identifies the character-registry build that listed agreements.
+  string service_version = 3;
+}
+
+// CollectUserDataExportRequest requests a user's character-registry personal data section under GDPR Art. 15/20.
+message CollectUserDataExportRequest {
+  // user_id is the permanent UUIDv7 of the data subject.
+  princesspink.common.v1.Uuid user_id = 1;
+  // role is the data subject's current platform role.
+  princesspink.common.v1.Role role = 2;
+  // correlation_id links federated export collection across services.
+  princesspink.common.v1.Uuid correlation_id = 3;
+}
+
+// CollectUserDataExportResponse returns the sanitized UTF-8 JSON export section for character-registry.
+message CollectUserDataExportResponse {
+  // context_name is the canonical bounded-context identifier ("character-registry").
+  string context_name = 1;
+  // payload_json holds owned character summaries and own transfer history (zero third-party owner PII or unowned secrets).
+  bytes payload_json = 2;
+  // has_data is true when the data subject holds exportable records in character_registry.*.
+  bool has_data = 3;
+  // service_version identifies the character-registry build that collected the export section.
+  string service_version = 4;
+}

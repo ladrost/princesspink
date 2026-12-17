@@ -362,9 +362,10 @@ paths:
       description: >-
         Verifies credentials in constant time with dummy hashing on unknown
         emails. Issues `HttpOnly; Secure; SameSite=Strict` refresh cookie and
-        short-lived Ed25519 access token—or returns `mfa_required: true` with a
-        short-lived challenge token (also emitting `user.session.prewarming`
-        for Eco Modus Tier 1 when `SCIENTIST` enters MFA).
+        short-lived FIPS 204 `ML-DSA-65` (with transitional `Ed25519` `EdDSA`)
+        access token—or returns `mfa_required: true` with a short-lived
+        challenge token (also emitting `user.session.prewarming` for Eco Modus
+        Tier 1 when `SCIENTIST` enters MFA).
       security:
         - PreSessionCsrf: []
       requestBody:
@@ -475,7 +476,7 @@ paths:
     post:
       tags: [Auth]
       operationId: refreshSession
-      summary: Rotate refresh cookie and renew short-lived Ed25519 access token
+      summary: Rotate refresh cookie and renew short-lived ML-DSA-65 / Ed25519 access token
       description: >-
         Exchanges the `HttpOnly; Secure; SameSite=Strict` refresh cookie (even
         after the short-lived access JWT has expired) for a rotated token within
@@ -1692,7 +1693,7 @@ paths:
       summary: Create a Group invitation token (managing GM)
       description: >-
         Issues a single-use 256-bit `crypto/rand` invitation token (stored
-        exclusively as a SHA-256 hash in `user_admin.group_invitations`).
+        exclusively as a SHA-384 hash in `user_admin.group_invitations`).
       parameters:
         - $ref: '#/components/parameters/GroupIdPath'
       requestBody:
@@ -1813,7 +1814,7 @@ components:
       description: >-
         `HttpOnly; Secure; SameSite=Strict` rotating 256-bit refresh-token
         cookie scoped strictly to `/api/v1/auth/refresh` and `/api/v1/auth/logout`,
-        enabling renewal after the short-lived Ed25519 access JWT expires.
+        enabling renewal after the short-lived `ML-DSA-65` / `Ed25519` access JWT expires.
     CsrfTokenHeader:
       type: apiKey
       in: header
@@ -1835,17 +1836,18 @@ components:
       scheme: bearer
       bearerFormat: JWT
       description: >-
-        Short-lived (10-15 min) Ed25519 (`EdDSA`) access JWT issued by
-        `user-admin` carrying `kid` in the JOSE header and strictly non-PII
-        payload claims (`sub`, `role`, `sid`, `mfa`, optional `mfa_at`,
-        `scope`, `jti`, `iss`, `aud`, `iat`, `exp`).
+        Short-lived (10-15 min) FIPS 204 `ML-DSA-65` (with transitional
+        `Ed25519` `EdDSA`) access JWT issued by `user-admin` carrying `kid` in
+        the JOSE header and strictly non-PII payload claims (`sub`, `role`,
+        `sid`, `mfa`, optional `mfa_at`, `scope`, `jti`, `iss`, `aud`, `iat`,
+        `exp`).
 
   headers:
     ETag:
       description: Strong content digest validator for public static pages.
       schema:
         type: string
-        example: '"sha256-3a7bd3e2360a3d29eea436fcfb7e44c7"'
+        example: '"sha384-38b060a751ac96384cd9327eb1b1e36a21fdb71114be07434c0cc7bf63f6e1da"'
     PrivateNoStore:
       description: Mandatory non-cacheable directive for auth and authenticated routes.
       schema:
@@ -2646,7 +2648,7 @@ components:
           $ref: '#/components/schemas/UUIDv7'
         invite_token:
           type: string
-          description: One-time 256-bit `crypto/rand` invitation token (stored as SHA-256 hash).
+          description: One-time 256-bit `crypto/rand` invitation token (stored as SHA-384 hash).
         expires_at:
           type: string
           format: date-time

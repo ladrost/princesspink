@@ -1,0 +1,718 @@
+// SPDX-License-Identifier: BSD-3-Clause
+
+// Package princesspink.chat.v1 defines the gRPC contracts for PrincessPink's
+// real-time chat and World Chat Server selection bounded context implemented by
+// services/chat-world-registry/ and services/chat-service/ over mandatory cloud
+// mTLS (ADR-0002, ADR-0005, ADR-0012, ADR-0014, ADR-0022, ADR-0024, ADR-0025).
+syntax = "proto3";
+
+package princesspink.chat.v1;
+
+import "google/protobuf/timestamp.proto";
+import "princesspink/common/v1/common.proto";
+
+option go_package = "github.com/ladrost/princesspink/libs/proto/gen/go/princesspink/chat/v1;chatv1";
+
+// WorldServerCategory classifies starter and regional World Chat Servers.
+enum WorldServerCategory {
+  // WORLD_SERVER_CATEGORY_UNSPECIFIED indicates an unset world server category.
+  WORLD_SERVER_CATEGORY_UNSPECIFIED = 0;
+  // WORLD_SERVER_CATEGORY_GENERAL indicates a general RPG community lobby realm.
+  WORLD_SERVER_CATEGORY_GENERAL = 1;
+  // WORLD_SERVER_CATEGORY_ROLEPLAY indicates an in-character tabletop storytelling realm.
+  WORLD_SERVER_CATEGORY_ROLEPLAY = 2;
+  // WORLD_SERVER_CATEGORY_SCIENCE indicates a biological mechanics discussion realm for Players and GMs.
+  WORLD_SERVER_CATEGORY_SCIENCE = 3;
+  // WORLD_SERVER_CATEGORY_NEWCOMER indicates a newcomer-friendly onboarding chat realm.
+  WORLD_SERVER_CATEGORY_NEWCOMER = 4;
+}
+
+// WorldServerStatus represents the authoritative operational availability of a World Chat Server.
+enum WorldServerStatus {
+  // WORLD_SERVER_STATUS_UNSPECIFIED indicates an unset world server status.
+  WORLD_SERVER_STATUS_UNSPECIFIED = 0;
+  // WORLD_SERVER_STATUS_ONLINE indicates an open, healthy World Chat Server accepting users.
+  WORLD_SERVER_STATUS_ONLINE = 1;
+  // WORLD_SERVER_STATUS_HIGH_LOAD indicates an active World Chat Server nearing max_capacity.
+  WORLD_SERVER_STATUS_HIGH_LOAD = 2;
+  // WORLD_SERVER_STATUS_FULL indicates a server at max_capacity excluded from automatic recommendation.
+  WORLD_SERVER_STATUS_FULL = 3;
+  // WORLD_SERVER_STATUS_MAINTENANCE indicates an offline server under SYSTEM_ADMIN maintenance.
+  WORLD_SERVER_STATUS_MAINTENANCE = 4;
+  // WORLD_SERVER_STATUS_DRAINING indicates a server winding down connections prior to maintenance.
+  WORLD_SERVER_STATUS_DRAINING = 5;
+}
+
+// PopulationBand exposes low-cardinality occupancy buckets for UI and /portal/worlds display.
+enum PopulationBand {
+  // POPULATION_BAND_UNSPECIFIED indicates an unset population band.
+  POPULATION_BAND_UNSPECIFIED = 0;
+  // POPULATION_BAND_LOW indicates comfortable spare capacity (< 40% occupancy).
+  POPULATION_BAND_LOW = 1;
+  // POPULATION_BAND_MEDIUM indicates moderate balanced activity (40% to < 75% occupancy).
+  POPULATION_BAND_MEDIUM = 2;
+  // POPULATION_BAND_HIGH indicates heavy activity (75% to < 100% occupancy).
+  POPULATION_BAND_HIGH = 3;
+  // POPULATION_BAND_FULL indicates 100% occupancy (active_occupancy >= max_capacity).
+  POPULATION_BAND_FULL = 4;
+}
+
+// ChannelType enforces the exclusive channel subtype in chat.channels (GLOBAL, GROUP, or DIRECT).
+enum ChannelType {
+  // CHANNEL_TYPE_UNSPECIFIED indicates an unset channel type.
+  CHANNEL_TYPE_UNSPECIFIED = 0;
+  // CHANNEL_TYPE_GLOBAL identifies the single global chat channel tied to a WorldServer.
+  CHANNEL_TYPE_GLOBAL = 1;
+  // CHANNEL_TYPE_GROUP identifies the isolated campaign chat channel tied to a Group.
+  CHANNEL_TYPE_GROUP = 2;
+  // CHANNEL_TYPE_DIRECT identifies a 1-to-1 private Direct Message channel (dm_user_low_id < dm_user_high_id).
+  CHANNEL_TYPE_DIRECT = 3;
+}
+
+// BlockScope distinguishes global user blocking from muting in chat.user_blocks.
+enum BlockScope {
+  // BLOCK_SCOPE_UNSPECIFIED indicates an unset block scope.
+  BLOCK_SCOPE_UNSPECIFIED = 0;
+  // BLOCK_SCOPE_BLOCK suppresses messages, DMs, and CHARACTER_TRANSFER REQUESTs across all World Servers.
+  BLOCK_SCOPE_BLOCK = 1;
+  // BLOCK_SCOPE_MUTE hides incoming messages from the blocked user locally across World Servers.
+  BLOCK_SCOPE_MUTE = 2;
+}
+
+// ModerationAction classifies immutable audit actions recorded in chat.moderation_logs.
+enum ModerationAction {
+  // MODERATION_ACTION_UNSPECIFIED indicates an unset moderation action.
+  MODERATION_ACTION_UNSPECIFIED = 0;
+  // MODERATION_ACTION_REDACT_MESSAGE marks an offending chat message as redacted ([redacted]).
+  MODERATION_ACTION_REDACT_MESSAGE = 1;
+  // MODERATION_ACTION_MUTE_IN_GROUP temporarily mutes a participant inside a specific Group channel.
+  MODERATION_ACTION_MUTE_IN_GROUP = 2;
+  // MODERATION_ACTION_REPORT_CONTENT records a Player/GM content-safety report for review.
+  MODERATION_ACTION_REPORT_CONTENT = 3;
+  // MODERATION_ACTION_FILTER_REJECTED records an automated zero-violence/zero-nudity content block.
+  MODERATION_ACTION_FILTER_REJECTED = 4;
+}
+
+// MessageKind classifies the structured rendering flavor of a chat message.
+enum MessageKind {
+  // MESSAGE_KIND_UNSPECIFIED indicates an unset message kind.
+  MESSAGE_KIND_UNSPECIFIED = 0;
+  // MESSAGE_KIND_USER_TEXT represents an authored non-explicit chat message (1..2000 chars).
+  MESSAGE_KIND_USER_TEXT = 1;
+  // MESSAGE_KIND_TABLETOP_EVENT_CARD represents a structured non-explicit d20 roll or Group event summary card.
+  MESSAGE_KIND_TABLETOP_EVENT_CARD = 2;
+  // MESSAGE_KIND_SYSTEM_NOTICE represents a non-sensitive server or channel lifecycle notice.
+  MESSAGE_KIND_SYSTEM_NOTICE = 3;
+}
+
+// WorldServer represents a logical World Chat Server registered in chat.world_servers (ADR-0002).
+message WorldServer {
+  // world_server_id is the permanent UUIDv7 identifier of the World Chat Server.
+  princesspink.common.v1.Uuid world_server_id = 1;
+  // slug is the unique machine slug (for example, "world-global-1").
+  string slug = 2;
+  // display_name is the user-visible realm name.
+  string display_name = 3;
+  // region identifies the geographic or logical realm region (for example, "eu-central").
+  string region = 4;
+  // language identifies the primary BCP-47 realm language tag (for example, "en", "de").
+  string language = 5;
+  // category classifies GENERAL, ROLEPLAY, SCIENCE, or NEWCOMER focus.
+  WorldServerCategory category = 6;
+  // status reports current operational status (ONLINE, HIGH_LOAD, FULL, MAINTENANCE, DRAINING).
+  WorldServerStatus status = 7;
+  // max_capacity is the maximum concurrent user capacity before reporting FULL.
+  int32 max_capacity = 8;
+  // active_occupancy is the current count of connected sessions assigned to this World Server.
+  int32 active_occupancy = 9;
+  // population_band summarizes occupancy without leaking raw session internals.
+  PopulationBand population_band = 10;
+  // global_channel_id is the UUIDv7 of the single GLOBAL channel bound to this World Server.
+  optional princesspink.common.v1.Uuid global_channel_id = 11;
+  // created_at is the UTC timestamp when this server was registered.
+  google.protobuf.Timestamp created_at = 12;
+  // updated_at is the UTC timestamp of the latest status or metadata update.
+  google.protobuf.Timestamp updated_at = 13;
+}
+
+// WorldServerOccupancy summarizes real-time capacity and population band for a single World Chat Server.
+message WorldServerOccupancy {
+  // world_server_id is the UUIDv7 identifier of the World Chat Server.
+  princesspink.common.v1.Uuid world_server_id = 1;
+  // slug is the unique machine slug of the server.
+  string slug = 2;
+  // status is the current WorldServerStatus.
+  WorldServerStatus status = 3;
+  // active_occupancy is the current concurrent user count.
+  int32 active_occupancy = 4;
+  // max_capacity is the configured capacity ceiling.
+  int32 max_capacity = 5;
+  // population_band is the low-cardinality occupancy bucket (LOW, MEDIUM, HIGH, FULL).
+  PopulationBand population_band = 6;
+  // updated_at is the UTC timestamp of this occupancy observation.
+  google.protobuf.Timestamp updated_at = 7;
+}
+
+// ChatChannel represents a GLOBAL, GROUP, or DIRECT channel in chat.channels.
+message ChatChannel {
+  // channel_id is the permanent UUIDv7 identifier of the channel.
+  princesspink.common.v1.Uuid channel_id = 1;
+  // channel_type distinguishes GLOBAL, GROUP, and DIRECT channels.
+  ChannelType channel_type = 2;
+  // world_server_id is populated strictly when channel_type is CHANNEL_TYPE_GLOBAL.
+  optional princesspink.common.v1.Uuid world_server_id = 3;
+  // group_id is populated strictly when channel_type is CHANNEL_TYPE_GROUP.
+  optional princesspink.common.v1.Uuid group_id = 4;
+  // dm_user_low_id holds the lexicographically smaller user UUIDv7 strictly when channel_type is DIRECT.
+  optional princesspink.common.v1.Uuid dm_user_low_id = 5;
+  // dm_user_high_id holds the lexicographically larger user UUIDv7 strictly when channel_type is DIRECT.
+  optional princesspink.common.v1.Uuid dm_user_high_id = 6;
+  // custom_name optionally holds the decrypted custom Group channel label.
+  optional string custom_name = 7;
+  // last_read_message_id holds the caller's latest read cursor in this channel, if any.
+  optional princesspink.common.v1.Uuid last_read_message_id = 8;
+  // unread_count estimates unread messages newer than last_read_message_id.
+  int32 unread_count = 9;
+  // created_at is the UTC timestamp when the channel row was created.
+  google.protobuf.Timestamp created_at = 10;
+}
+
+// TabletopEventCard carries non-explicit structured d20 roll or Group chronicle metadata inside Group Chat.
+message TabletopEventCard {
+  // event_code identifies the non-explicit domain event or check kind.
+  string event_code = 1;
+  // summary holds a sanitized tabletop summary line (zero nudity, zero violence).
+  string summary = 2;
+  // group_id links the card to the originating campaign Group.
+  optional princesspink.common.v1.Uuid group_id = 3;
+  // d20_roll optionally carries the server-rolled 1..20 die outcome when applicable.
+  optional int32 d20_roll = 4;
+  // d20_outcome optionally classifies the tabletop result tier (for example, "CRITICAL_SUCCESS").
+  optional string d20_outcome = 5;
+}
+
+// ChatMessage represents a persisted and decrypted message from chat.messages.
+message ChatMessage {
+  // message_id is the time-ordered RFC 9562 UUIDv7 primary key of the message.
+  princesspink.common.v1.Uuid message_id = 1;
+  // channel_id is the UUIDv7 of the owning ChatChannel.
+  princesspink.common.v1.Uuid channel_id = 2;
+  // channel_type distinguishes GLOBAL, GROUP, and DIRECT delivery scope.
+  ChannelType channel_type = 3;
+  // world_server_id is set when channel_type is CHANNEL_TYPE_GLOBAL.
+  optional princesspink.common.v1.Uuid world_server_id = 4;
+  // group_id is set when channel_type is CHANNEL_TYPE_GROUP.
+  optional princesspink.common.v1.Uuid group_id = 5;
+  // sender_user_id is the permanent UUIDv7 of the message author.
+  princesspink.common.v1.Uuid sender_user_id = 6;
+  // message_kind distinguishes standard text, tabletop event cards, and system notices.
+  MessageKind message_kind = 7;
+  // body carries the decrypted plaintext content (or "[redacted]" / "[erased]" when redacted).
+  string body = 8;
+  // tabletop_card optionally supplies structured non-explicit tabletop card metadata.
+  optional TabletopEventCard tabletop_card = 9;
+  // body_char_len records the persisted UTF-8 character count (1..2000).
+  int32 body_char_len = 10;
+  // is_redacted is true when moderated or scrubbed under GDPR Art. 17 erasure.
+  bool is_redacted = 11;
+  // sent_at is the UTC timestamp when the message was persisted.
+  google.protobuf.Timestamp sent_at = 12;
+}
+
+// UserBlockRecord represents a global user block or mute entry in chat.user_blocks.
+message UserBlockRecord {
+  // blocker_user_id is the UUIDv7 of the user who created the block or mute.
+  princesspink.common.v1.Uuid blocker_user_id = 1;
+  // blocked_user_id is the UUIDv7 of the target blocked or muted user.
+  princesspink.common.v1.Uuid blocked_user_id = 2;
+  // scope specifies BLOCK or MUTE.
+  BlockScope scope = 3;
+  // created_at is the UTC timestamp when the block took effect.
+  google.protobuf.Timestamp created_at = 4;
+}
+
+// ModerationLogRecord represents an immutable append-only entry in chat.moderation_logs.
+message ModerationLogRecord {
+  // moderation_log_id is the UUIDv7 primary key of the moderation entry.
+  princesspink.common.v1.Uuid moderation_log_id = 1;
+  // channel_id identifies the channel where moderation occurred.
+  princesspink.common.v1.Uuid channel_id = 2;
+  // message_id optionally identifies the moderated message.
+  optional princesspink.common.v1.Uuid message_id = 3;
+  // actor_user_id is the UUIDv7 of the GM, Player reporter, or system moderator.
+  princesspink.common.v1.Uuid actor_user_id = 4;
+  // target_user_id optionally identifies the target user.
+  optional princesspink.common.v1.Uuid target_user_id = 5;
+  // action classifies the moderation action performed.
+  ModerationAction action = 6;
+  // reason carries the decrypted non-explicit moderation rationale.
+  string reason = 7;
+  // service_version identifies the chat-service release that recorded the log.
+  string service_version = 8;
+  // occurred_at is the UTC timestamp when moderation committed.
+  google.protobuf.Timestamp occurred_at = 9;
+}
+
+// ChatWorldRegistryService manages starter/regional World Chat Servers, real-time
+// occupancy bands, load-aware server recommendations, and operator status transitions (ADR-0002).
+service ChatWorldRegistryService {
+  // ListWorldServers returns paginated World Chat Servers optionally filtered by language, region, or category.
+  rpc ListWorldServers(ListWorldServersRequest) returns (ListWorldServersResponse);
+
+  // GetWorldServer fetches metadata and global_channel_id for one World Chat Server by ID or slug.
+  rpc GetWorldServer(GetWorldServerRequest) returns (GetWorldServerResponse);
+
+  // RecommendWorldServer selects the optimal available World Chat Server excluding MAINTENANCE, DRAINING, and FULL realms.
+  rpc RecommendWorldServer(RecommendWorldServerRequest) returns (RecommendWorldServerResponse);
+
+  // GetWorldServerOccupancy retrieves current active occupancy, max capacity, and PopulationBand for one World Server.
+  rpc GetWorldServerOccupancy(GetWorldServerOccupancyRequest) returns (GetWorldServerOccupancyResponse);
+
+  // UpdateWorldServerOccupancy adjusts active session occupancy and emits chat.world_server.status_changed when bands shift.
+  rpc UpdateWorldServerOccupancy(UpdateWorldServerOccupancyRequest) returns (UpdateWorldServerOccupancyResponse);
+
+  // SetWorldServerStatus allows MFA-verified SYSTEM_ADMIN to transition a World Server between ONLINE, DRAINING, and MAINTENANCE.
+  rpc SetWorldServerStatus(SetWorldServerStatusRequest) returns (SetWorldServerStatusResponse);
+}
+
+// ChatService manages World, Group, and Direct Message channels, per-channel HKDF-SHA-384 AEAD
+// message storage, zero-disconnect World Server switching, global blocks, moderation, and GDPR exports.
+service ChatService {
+  // SendMessage validates authorization, Group/DM access, global blocks, rate limits, and zero-violence/zero-nudity
+  // rules, persists the encrypted message, and emits a non-PII notification on CHAT_WORLD, CHAT_GROUP, or CHAT_DM.
+  rpc SendMessage(SendMessageRequest) returns (SendMessageResponse);
+
+  // SwitchWorldServer atomically updates chat.user_world_preferences with anti-hopping cooldown enforcement
+  // without closing the caller's WebSocket or interrupting Group and DM streams (ADR-0002).
+  rpc SwitchWorldServer(SwitchWorldServerRequest) returns (SwitchWorldServerResponse);
+
+  // GetActiveWorldServer retrieves the caller's current World Chat Server preference (or assigns a recommended starter realm).
+  rpc GetActiveWorldServer(GetActiveWorldServerRequest) returns (GetActiveWorldServerResponse);
+
+  // FetchChannelHistory retrieves decrypted cursor-paginated chat history (clamped at limit <= 50) for an authorized channel.
+  rpc FetchChannelHistory(FetchChannelHistoryRequest) returns (FetchChannelHistoryResponse);
+
+  // ListUserChannels returns accessible World, Group, and DM channels with unread counts for /chat UI initialization.
+  rpc ListUserChannels(ListUserChannelsRequest) returns (ListUserChannelsResponse);
+
+  // MarkChannelRead advances chat.channel_read_markers for an authorized user and channel.
+  rpc MarkChannelRead(MarkChannelReadRequest) returns (MarkChannelReadResponse);
+
+  // BlockUser creates or updates a global chat.user_blocks entry across all World Chat Servers.
+  rpc BlockUser(BlockUserRequest) returns (BlockUserResponse);
+
+  // UnblockUser removes a global block or mute from chat.user_blocks.
+  rpc UnblockUser(UnblockUserRequest) returns (UnblockUserResponse);
+
+  // ListBlockedUsers returns the caller's active global blocks and mutes.
+  rpc ListBlockedUsers(ListBlockedUsersRequest) returns (ListBlockedUsersResponse);
+
+  // CheckUsersBlocked evaluates whether either user has blocked the other (consumed by character-registry for CHARACTER_TRANSFER REQUESTs).
+  rpc CheckUsersBlocked(CheckUsersBlockedRequest) returns (CheckUsersBlockedResponse);
+
+  // ModerateMessage performs Group-GM redaction/muting or Player/GM safety reporting into immutable chat.moderation_logs.
+  rpc ModerateMessage(ModerateMessageRequest) returns (ModerateMessageResponse);
+
+  // CollectUserDataExport implements UserDataExportCollector for GDPR Art. 15 / Art. 20 federated exports (ADR-0025).
+  rpc CollectUserDataExport(CollectUserDataExportRequest) returns (CollectUserDataExportResponse);
+}
+
+// ListWorldServersRequest queries available World Chat Servers with optional filters.
+message ListWorldServersRequest {
+  // actor optionally identifies the authenticated PLAYER/GAME_MASTER (or internal portal/gateway snapshot refresh).
+  optional princesspink.common.v1.ActorContext actor = 1;
+  // language_filter optionally restricts results to a BCP-47 language tag.
+  optional string language_filter = 2;
+  // region_filter optionally restricts results to a geographic region code.
+  optional string region_filter = 3;
+  // category_filter optionally restricts results to one WorldServerCategory.
+  WorldServerCategory category_filter = 4;
+  // exclude_unavailable omits MAINTENANCE, DRAINING, and FULL servers when true.
+  bool exclude_unavailable = 5;
+  // page specifies UUIDv7 cursor pagination bounds.
+  princesspink.common.v1.PageRequest page = 6;
+}
+
+// ListWorldServersResponse returns paginated WorldServer records.
+message ListWorldServersResponse {
+  // servers lists matching WorldServer records.
+  repeated WorldServer servers = 1;
+  // page_info carries cursor pagination metadata.
+  princesspink.common.v1.PageInfo page_info = 2;
+  // service_version identifies the chat-world-registry build that served the list.
+  string service_version = 3;
+}
+
+// GetWorldServerRequest looks up a World Chat Server by UUIDv7 or slug.
+message GetWorldServerRequest {
+  // world_server_id selects the server by UUIDv7 when set.
+  optional princesspink.common.v1.Uuid world_server_id = 1;
+  // slug selects the server by unique slug when world_server_id is omitted.
+  optional string slug = 2;
+  // correlation_id propagates the UUIDv7 trace correlation identifier.
+  optional princesspink.common.v1.Uuid correlation_id = 3;
+}
+
+// GetWorldServerResponse returns the requested WorldServer metadata.
+message GetWorldServerResponse {
+  // server is the matching WorldServer record.
+  WorldServer server = 1;
+  // service_version identifies the chat-world-registry build that served the record.
+  string service_version = 2;
+}
+
+// RecommendWorldServerRequest asks for the least-loaded eligible World Chat Server.
+message RecommendWorldServerRequest {
+  // user_id identifies the PLAYER or GAME_MASTER entering World Chat.
+  princesspink.common.v1.Uuid user_id = 1;
+  // preferred_language optionally biases selection toward a BCP-47 language tag.
+  optional string preferred_language = 2;
+  // preferred_region optionally biases selection toward a region code.
+  optional string preferred_region = 3;
+  // preferred_category optionally biases selection toward a WorldServerCategory.
+  WorldServerCategory preferred_category = 4;
+  // correlation_id propagates the UUIDv7 trace correlation identifier.
+  princesspink.common.v1.Uuid correlation_id = 5;
+}
+
+// RecommendWorldServerResponse returns the recommended open WorldServer.
+message RecommendWorldServerResponse {
+  // server is the recommended available WorldServer (never MAINTENANCE, DRAINING, or FULL).
+  WorldServer server = 1;
+  // selection_reason describes why this realm was selected (for example, "preferred_language_balanced").
+  string selection_reason = 2;
+  // service_version identifies the chat-world-registry build that computed the recommendation.
+  string service_version = 3;
+}
+
+// GetWorldServerOccupancyRequest queries real-time capacity and population band for one World Server.
+message GetWorldServerOccupancyRequest {
+  // world_server_id is the UUIDv7 of the target World Chat Server.
+  princesspink.common.v1.Uuid world_server_id = 1;
+  // correlation_id propagates the UUIDv7 trace correlation identifier.
+  optional princesspink.common.v1.Uuid correlation_id = 2;
+}
+
+// GetWorldServerOccupancyResponse returns the WorldServerOccupancy snapshot.
+message GetWorldServerOccupancyResponse {
+  // occupancy carries current occupancy, max capacity, status, and PopulationBand.
+  WorldServerOccupancy occupancy = 1;
+  // service_version identifies the chat-world-registry build that served the occupancy.
+  string service_version = 2;
+}
+
+// UpdateWorldServerOccupancyRequest reports an absolute or relative occupancy adjustment from frontend-chat / chat-service.
+message UpdateWorldServerOccupancyRequest {
+  // world_server_id is the UUIDv7 of the target World Chat Server.
+  princesspink.common.v1.Uuid world_server_id = 1;
+  // absolute_occupancy sets the exact connected count when non-negative; negative values apply occupancy_delta instead.
+  optional int32 absolute_occupancy = 2;
+  // occupancy_delta applies a signed session count change when absolute_occupancy is omitted.
+  int32 occupancy_delta = 3;
+  // correlation_id propagates the UUIDv7 trace correlation identifier.
+  princesspink.common.v1.Uuid correlation_id = 4;
+}
+
+// UpdateWorldServerOccupancyResponse returns updated occupancy and any band transition.
+message UpdateWorldServerOccupancyResponse {
+  // occupancy is the updated WorldServerOccupancy snapshot.
+  WorldServerOccupancy occupancy = 1;
+  // status_changed is true when status or PopulationBand transitioned during this update.
+  bool status_changed = 2;
+  // service_version identifies the chat-world-registry build that updated occupancy.
+  string service_version = 3;
+}
+
+// SetWorldServerStatusRequest transitions a World Server status (MFA-verified SYSTEM_ADMIN only).
+message SetWorldServerStatusRequest {
+  // actor identifies the MFA-verified SYSTEM_ADMIN enacting the status transition.
+  princesspink.common.v1.ActorContext actor = 1;
+  // world_server_id is the UUIDv7 of the target World Chat Server.
+  princesspink.common.v1.Uuid world_server_id = 2;
+  // target_status selects ONLINE, DRAINING, or MAINTENANCE.
+  WorldServerStatus target_status = 3;
+  // rationale is the audited operational reason for the transition.
+  string rationale = 4;
+}
+
+// SetWorldServerStatusResponse returns the updated WorldServer metadata.
+message SetWorldServerStatusResponse {
+  // server is the updated WorldServer record.
+  WorldServer server = 1;
+  // service_version identifies the chat-world-registry build that updated the status.
+  string service_version = 2;
+}
+
+// SendMessageRequest delivers a message to a World, Group, or Direct Message channel.
+message SendMessageRequest {
+  // actor identifies the authenticated PLAYER or GAME_MASTER sending the message.
+  princesspink.common.v1.ActorContext actor = 1;
+  // client_msg_id is the client-generated RFC 9562 UUIDv7 ensuring idempotent retry handling.
+  princesspink.common.v1.Uuid client_msg_id = 2;
+  // channel_type specifies GLOBAL, GROUP, or DIRECT.
+  ChannelType channel_type = 3;
+  // channel_id optionally targets an existing resolved channel directly.
+  optional princesspink.common.v1.Uuid channel_id = 4;
+  // world_server_id targets the GLOBAL channel of this World Server when channel_type is GLOBAL.
+  optional princesspink.common.v1.Uuid world_server_id = 5;
+  // group_id targets the GROUP channel of this campaign Group when channel_type is GROUP.
+  optional princesspink.common.v1.Uuid group_id = 6;
+  // recipient_user_id targets a 1-to-1 DIRECT channel with this user when channel_type is DIRECT.
+  optional princesspink.common.v1.Uuid recipient_user_id = 7;
+  // message_kind classifies USER_TEXT, TABLETOP_EVENT_CARD, or SYSTEM_NOTICE.
+  MessageKind message_kind = 8;
+  // body carries the non-empty plaintext message (1..2000 UTF-8 characters) validated against safety policy.
+  string body = 9;
+  // tabletop_card optionally carries structured non-explicit tabletop d20 / event summary fields.
+  optional TabletopEventCard tabletop_card = 10;
+}
+
+// SendMessageResponse returns the persisted message and resolved channel metadata.
+message SendMessageResponse {
+  // message is the persisted ChatMessage record.
+  ChatMessage message = 1;
+  // channel is the resolved ChatChannel (auto-created for DIRECT or GROUP if first message).
+  ChatChannel channel = 2;
+  // deduplicated is true when client_msg_id matched a previously accepted message.
+  bool deduplicated = 3;
+  // service_version identifies the chat-service build that persisted the message.
+  string service_version = 4;
+}
+
+// SwitchWorldServerRequest switches the caller's active World Chat Server without disconnecting wss://.
+message SwitchWorldServerRequest {
+  // actor identifies the authenticated PLAYER or GAME_MASTER switching World Servers.
+  princesspink.common.v1.ActorContext actor = 1;
+  // target_world_server_id is the UUIDv7 of the destination World Chat Server.
+  princesspink.common.v1.Uuid target_world_server_id = 2;
+  // history_limit optionally requests recent GLOBAL channel messages (clamped to [0, 50]).
+  int32 history_limit = 3;
+}
+
+// SwitchWorldServerResponse confirms the live World Server switch and supplies recent channel history.
+message SwitchWorldServerResponse {
+  // world_server is the active target WorldServer metadata.
+  WorldServer world_server = 1;
+  // global_channel is the GLOBAL ChatChannel for world_server.
+  ChatChannel global_channel = 2;
+  // recent_messages lists up to history_limit recent messages on the target World Server.
+  repeated ChatMessage recent_messages = 3;
+  // cooldown_seconds reports the anti-hopping cooldown applied before the next switch.
+  int32 cooldown_seconds = 4;
+  // service_version identifies the chat-service build that switched the World Server.
+  string service_version = 5;
+}
+
+// GetActiveWorldServerRequest retrieves or initializes the caller's preferred World Chat Server.
+message GetActiveWorldServerRequest {
+  // actor identifies the authenticated PLAYER or GAME_MASTER.
+  princesspink.common.v1.ActorContext actor = 1;
+}
+
+// GetActiveWorldServerResponse returns the caller's active WorldServer and its GLOBAL channel.
+message GetActiveWorldServerResponse {
+  // world_server is the user's currently selected (or newly recommended) WorldServer.
+  WorldServer world_server = 1;
+  // global_channel is the corresponding GLOBAL ChatChannel.
+  ChatChannel global_channel = 2;
+  // service_version identifies the chat-service build that served the preference.
+  string service_version = 3;
+}
+
+// FetchChannelHistoryRequest retrieves keyset-paginated message history for one authorized channel.
+message FetchChannelHistoryRequest {
+  // actor identifies the authenticated PLAYER or GAME_MASTER requesting history.
+  princesspink.common.v1.ActorContext actor = 1;
+  // channel_id targets a known ChatChannel directly when set.
+  optional princesspink.common.v1.Uuid channel_id = 2;
+  // channel_type optionally pairs with group_id, world_server_id, or peer_user_id when channel_id is omitted.
+  ChannelType channel_type = 3;
+  // world_server_id selects the GLOBAL channel when channel_id is omitted.
+  optional princesspink.common.v1.Uuid world_server_id = 4;
+  // group_id selects the GROUP channel when channel_id is omitted.
+  optional princesspink.common.v1.Uuid group_id = 5;
+  // peer_user_id selects the DIRECT channel with this peer when channel_id is omitted.
+  optional princesspink.common.v1.Uuid peer_user_id = 6;
+  // before_message_id fetches messages strictly older than this UUIDv7 cursor (scrollback).
+  optional princesspink.common.v1.Uuid before_message_id = 7;
+  // after_message_id fetches messages strictly newer than this UUIDv7 cursor (reconnect/notification catch-up).
+  optional princesspink.common.v1.Uuid after_message_id = 8;
+  // limit caps returned messages (clamped server-side to [1, 50] per websocket-contracts-v1.md).
+  int32 limit = 9;
+}
+
+// FetchChannelHistoryResponse returns decrypted messages and pagination cursors.
+message FetchChannelHistoryResponse {
+  // channel is the resolved ChatChannel metadata.
+  ChatChannel channel = 1;
+  // messages lists decrypted ChatMessage items (with blocked-user messages filtered per user_blocks).
+  repeated ChatMessage messages = 2;
+  // has_more indicates whether additional messages exist beyond this page.
+  bool has_more = 3;
+  // service_version identifies the chat-service build that fetched history.
+  string service_version = 4;
+}
+
+// ListUserChannelsRequest lists accessible World, Group, and DM channels for the caller.
+message ListUserChannelsRequest {
+  // actor identifies the authenticated PLAYER or GAME_MASTER.
+  princesspink.common.v1.ActorContext actor = 1;
+  // channel_type_filter optionally limits returned channels to GLOBAL, GROUP, or DIRECT.
+  ChannelType channel_type_filter = 2;
+  // page specifies UUIDv7 cursor pagination bounds.
+  princesspink.common.v1.PageRequest page = 3;
+}
+
+// ListUserChannelsResponse returns paginated ChatChannel metadata with unread indicators.
+message ListUserChannelsResponse {
+  // channels lists accessible channels for actor.
+  repeated ChatChannel channels = 1;
+  // page_info carries pagination cursor state.
+  princesspink.common.v1.PageInfo page_info = 2;
+  // service_version identifies the chat-service build that listed the channels.
+  string service_version = 3;
+}
+
+// MarkChannelReadRequest advances the caller's read marker in a channel.
+message MarkChannelReadRequest {
+  // actor identifies the authenticated PLAYER or GAME_MASTER updating their read marker.
+  princesspink.common.v1.ActorContext actor = 1;
+  // channel_id is the UUIDv7 of the target ChatChannel.
+  princesspink.common.v1.Uuid channel_id = 2;
+  // last_read_message_id is the UUIDv7 of the newest ChatMessage read by actor.
+  princesspink.common.v1.Uuid last_read_message_id = 3;
+}
+
+// MarkChannelReadResponse confirms the updated read marker.
+message MarkChannelReadResponse {
+  // channel_id is the UUIDv7 of the updated channel.
+  princesspink.common.v1.Uuid channel_id = 1;
+  // last_read_message_id is the persisted latest read message UUIDv7.
+  princesspink.common.v1.Uuid last_read_message_id = 2;
+  // updated_at is the UTC timestamp when the marker was stored.
+  google.protobuf.Timestamp updated_at = 3;
+  // service_version identifies the chat-service build that updated the marker.
+  string service_version = 4;
+}
+
+// BlockUserRequest adds or updates a global block or mute in chat.user_blocks.
+message BlockUserRequest {
+  // actor identifies the authenticated PLAYER or GAME_MASTER enacting the block.
+  princesspink.common.v1.ActorContext actor = 1;
+  // blocked_user_id is the UUIDv7 of the target user to block or mute (must differ from actor.user_id).
+  princesspink.common.v1.Uuid blocked_user_id = 2;
+  // scope selects BLOCK or MUTE.
+  BlockScope scope = 3;
+}
+
+// BlockUserResponse confirms the persisted global UserBlockRecord.
+message BlockUserResponse {
+  // block is the persisted UserBlockRecord.
+  UserBlockRecord block = 1;
+  // service_version identifies the chat-service build that recorded the block.
+  string service_version = 2;
+}
+
+// UnblockUserRequest removes an existing block or mute from chat.user_blocks.
+message UnblockUserRequest {
+  // actor identifies the authenticated PLAYER or GAME_MASTER removing the block.
+  princesspink.common.v1.ActorContext actor = 1;
+  // blocked_user_id is the UUIDv7 of the previously blocked or muted user.
+  princesspink.common.v1.Uuid blocked_user_id = 2;
+}
+
+// UnblockUserResponse confirms removal of the global block.
+message UnblockUserResponse {
+  // removed is true when an active block record was deleted.
+  bool removed = 1;
+  // service_version identifies the chat-service build that removed the block.
+  string service_version = 2;
+}
+
+// ListBlockedUsersRequest lists global blocks and mutes configured by the caller.
+message ListBlockedUsersRequest {
+  // actor identifies the authenticated PLAYER or GAME_MASTER.
+  princesspink.common.v1.ActorContext actor = 1;
+  // page specifies cursor pagination bounds.
+  princesspink.common.v1.PageRequest page = 2;
+}
+
+// ListBlockedUsersResponse returns paginated UserBlockRecord entries.
+message ListBlockedUsersResponse {
+  // blocks lists active global block and mute entries created by actor.
+  repeated UserBlockRecord blocks = 1;
+  // page_info carries pagination cursor state.
+  princesspink.common.v1.PageInfo page_info = 2;
+  // service_version identifies the chat-service build that listed the blocks.
+  string service_version = 3;
+}
+
+// CheckUsersBlockedRequest verifies whether a bidirectional block exists between two users.
+message CheckUsersBlockedRequest {
+  // user_a_id is the UUIDv7 of the first user (for example, transfer initiator).
+  princesspink.common.v1.Uuid user_a_id = 1;
+  // user_b_id is the UUIDv7 of the second user (for example, character owner).
+  princesspink.common.v1.Uuid user_b_id = 2;
+  // correlation_id propagates the UUIDv7 trace correlation identifier.
+  princesspink.common.v1.Uuid correlation_id = 3;
+}
+
+// CheckUsersBlockedResponse reports whether either user has a BLOCK entry against the other.
+message CheckUsersBlockedResponse {
+  // blocked is true if user_a_id blocked user_b_id or user_b_id blocked user_a_id with scope BLOCK.
+  bool blocked = 1;
+  // a_blocked_b is true when user_a_id has blocked user_b_id.
+  bool a_blocked_b = 2;
+  // b_blocked_a is true when user_b_id has blocked user_a_id.
+  bool b_blocked_a = 3;
+  // service_version identifies the chat-service build that evaluated the block check.
+  string service_version = 4;
+}
+
+// ModerateMessageRequest performs Group-GM moderation or Player/GM safety reporting.
+message ModerateMessageRequest {
+  // actor identifies the authenticated user performing moderation or submitting a report.
+  princesspink.common.v1.ActorContext actor = 1;
+  // channel_id identifies the target ChatChannel.
+  princesspink.common.v1.Uuid channel_id = 2;
+  // message_id optionally identifies the specific ChatMessage being redacted or reported.
+  optional princesspink.common.v1.Uuid message_id = 3;
+  // target_user_id optionally identifies the user being muted in a Group or reported.
+  optional princesspink.common.v1.Uuid target_user_id = 4;
+  // action selects REDACT_MESSAGE, MUTE_IN_GROUP, or REPORT_CONTENT.
+  ModerationAction action = 5;
+  // reason carries the mandatory non-explicit moderation rationale.
+  string reason = 6;
+}
+
+// ModerateMessageResponse returns the immutable ModerationLogRecord.
+message ModerateMessageResponse {
+  // log is the persisted append-only ModerationLogRecord.
+  ModerationLogRecord log = 1;
+  // message_redacted is true when the target message was marked is_redacted = true.
+  bool message_redacted = 2;
+  // service_version identifies the chat-service build that recorded moderation.
+  string service_version = 3;
+}
+
+// CollectUserDataExportRequest requests a user's chat-service personal data section under GDPR Art. 15/20.
+message CollectUserDataExportRequest {
+  // user_id is the permanent UUIDv7 of the data subject.
+  princesspink.common.v1.Uuid user_id = 1;
+  // role is the data subject's current platform role.
+  princesspink.common.v1.Role role = 2;
+  // correlation_id links federated export collection across services.
+  princesspink.common.v1.Uuid correlation_id = 3;
+}
+
+// CollectUserDataExportResponse returns the sanitized UTF-8 JSON export section for chat-service.
+message CollectUserDataExportResponse {
+  // context_name is the canonical bounded-context identifier ("chat-service").
+  string context_name = 1;
+  // payload_json holds strictly the user's own sent messages, preferences, and blocks (zero third-party PII).
+  bytes payload_json = 2;
+  // has_data is true when the data subject holds exportable records in chat.*.
+  bool has_data = 3;
+  // service_version identifies the chat-service build that collected the export section.
+  string service_version = 4;
+}

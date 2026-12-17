@@ -1,0 +1,108 @@
+// SPDX-License-Identifier: BSD-3-Clause
+
+// Package princesspink.character.v1 defines PortraitRendererService for deterministic
+// stylized head-and-shoulders comic-art face portraits (Concept §1.3, §2.5, ADR-0021).
+// By design and structural enforcement, this contract carries ZERO breast-attribute
+// or below-shoulder anatomy fields.
+syntax = "proto3";
+
+package princesspink.character.v1;
+
+import "google/protobuf/timestamp.proto";
+import "princesspink/character/v1/types.proto";
+import "princesspink/common/v1/common.proto";
+
+option go_package = "github.com/ladrost/princesspink/libs/proto/gen/go/princesspink/character/v1;characterv1";
+
+// PortraitFormat selects the encoded image output format emitted by portrait-renderer.
+enum PortraitFormat {
+  // PORTRAIT_FORMAT_UNSPECIFIED indicates an unset portrait output format.
+  PORTRAIT_FORMAT_UNSPECIFIED = 0;
+  // PORTRAIT_FORMAT_SVG renders deterministic inline-safe vector SVG art.
+  PORTRAIT_FORMAT_SVG = 1;
+  // PORTRAIT_FORMAT_PNG renders pure-Go rasterized PNG image bytes.
+  PORTRAIT_FORMAT_PNG = 2;
+}
+
+// PortraitAgeStage classifies head-and-shoulders developmental facial proportions.
+enum PortraitAgeStage {
+  // PORTRAIT_AGE_STAGE_UNSPECIFIED indicates an unset portrait age stage.
+  PORTRAIT_AGE_STAGE_UNSPECIFIED = 0;
+  // PORTRAIT_AGE_STAGE_NEWBORN represents newborn facial proportions.
+  PORTRAIT_AGE_STAGE_NEWBORN = 1;
+  // PORTRAIT_AGE_STAGE_INFANT represents infant facial proportions.
+  PORTRAIT_AGE_STAGE_INFANT = 2;
+  // PORTRAIT_AGE_STAGE_CHILD represents childhood facial proportions.
+  PORTRAIT_AGE_STAGE_CHILD = 3;
+  // PORTRAIT_AGE_STAGE_ADOLESCENT represents adolescent facial proportions.
+  PORTRAIT_AGE_STAGE_ADOLESCENT = 4;
+  // PORTRAIT_AGE_STAGE_ADULT represents adult facial proportions.
+  PORTRAIT_AGE_STAGE_ADULT = 5;
+  // PORTRAIT_AGE_STAGE_ELDER represents elder facial proportions and aging lines.
+  PORTRAIT_AGE_STAGE_ELDER = 6;
+}
+
+// PortraitFacialTraits carries strictly head-and-shoulders facial phenotype parameters
+// derived from attr-portrait-traits. Contains zero breast or below-shoulder attributes (ADR-0021).
+message PortraitFacialTraits {
+  // character_id is the permanent UUIDv7 of the portrayed character.
+  princesspink.common.v1.Uuid character_id = 1;
+  // gender is biological sex guiding facial framing and styling cues.
+  Gender gender = 2;
+  // age_stage selects developmental facial proportions.
+  PortraitAgeStage age_stage = 3;
+  // eye_color specifies the expressed iris color at T_sim.
+  string eye_color = 4;
+  // hair_color specifies the expressed hair color at T_sim.
+  string hair_color = 5;
+  // skin_color specifies the expressed skin pigmentation tone at T_sim.
+  string skin_color = 6;
+  // facial_geometry_seed is the deterministic PRNG seed driving comic-art jawline/brow/hair silhouette.
+  uint64 facial_geometry_seed = 7;
+  // portrait_frame_code optionally specifies an unlocked cosmetic head-and-shoulders frame from gamification-service.
+  optional string portrait_frame_code = 8;
+  // deceased_grayscale_hint renders a subtle memorial framing treatment when true.
+  bool deceased_grayscale_hint = 9;
+}
+
+// PortraitRendererService generates deterministic head-and-shoulders comic-art
+// face portraits strictly behind the login wall and ownership/GM authorization.
+service PortraitRendererService {
+  // RenderPortrait authorizes actor access and returns a deterministic SVG or PNG
+  // head-and-shoulders comic portrait with strong ETag and SHA-384 integrity digests.
+  rpc RenderPortrait(RenderPortraitRequest) returns (RenderPortraitResponse);
+}
+
+// RenderPortraitRequest requests deterministic head-and-shoulders portrait rendering.
+message RenderPortraitRequest {
+  // actor identifies the authenticated owning PLAYER or authorized Group GAME_MASTER.
+  princesspink.common.v1.ActorContext actor = 1;
+  // character_id is the permanent UUIDv7 of the character to render.
+  princesspink.common.v1.Uuid character_id = 2;
+  // group_id optionally specifies the campaign Group context for GM supervisory views.
+  optional princesspink.common.v1.Uuid group_id = 3;
+  // at_sim specifies the simulated clock timestamp T_sim for age-stage and pigmentation state.
+  google.protobuf.Timestamp at_sim = 4;
+  // format selects SVG or PNG output.
+  PortraitFormat format = 5;
+  // facial_traits optionally supplies pre-computed attr-portrait-traits output; fetched internally if omitted.
+  optional PortraitFacialTraits facial_traits = 6;
+  // if_none_match_etag optionally carries a cached private ETag validator.
+  optional string if_none_match_etag = 7;
+}
+
+// RenderPortraitResponse returns the rendered portrait bytes or not_modified indicator.
+message RenderPortraitResponse {
+  // not_modified is true when if_none_match_etag matches the deterministic portrait ETag.
+  bool not_modified = 1;
+  // image_bytes holds sanitized SVG UTF-8 markup or PNG binary image data (empty when not_modified is true).
+  bytes image_bytes = 2;
+  // content_type holds "image/svg+xml; charset=utf-8" or "image/png".
+  string content_type = 3;
+  // etag is the strong quoted validator derived from content_sha384.
+  string etag = 4;
+  // content_sha384 is the 96-char hex SHA-384 digest of image_bytes.
+  string content_sha384 = 5;
+  // service_version identifies the portrait-renderer build that produced the image.
+  string service_version = 6;
+}
