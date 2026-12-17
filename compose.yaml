@@ -2,7 +2,7 @@
 # PrincessPink — Local Linux Development & Test Stack (ADR-0001, ADR-0017, ADR-0023, ADR-0024)
 #
 # Usage:
-#   make dev-up                                    # Start PostgreSQL 19+, AES-256 encrypted NATS JetStream & USERS_GOVERNANCE
+#   make dev-up                                    # Start PostgreSQL 19+ (4 schemas/10 roles), AES-256 NATS JetStream (6 streams + ECO_STATE KV)
 #   make setup-local                               # Idempotently migrate, seal SYSTEM_ADMIN bootstrap, and start user-admin
 #   make setup-verify                              # Run non-destructive Phase 1 Stage 8 verification & gdpr-sweep --dry-run
 #   COMPOSE_PROFILES=observability make dev-up     # Also start local OpenTelemetry Collector & Prometheus
@@ -52,6 +52,9 @@ services:
       - ./deploy/local/postgres/entrypoint.sh:/usr/local/bin/pp-postgres-entrypoint.sh:ro
       - ./deploy/local/postgres/healthcheck.sh:/usr/local/bin/pp-postgres-healthcheck.sh:ro
       - ./deploy/local/postgres/initdb/01-init-user-admin.sql:/docker-entrypoint-initdb.d/01-init-user-admin.sql:ro
+      - ./deploy/local/postgres/initdb/02-init-website.sql:/docker-entrypoint-initdb.d/02-init-website.sql:ro
+      - ./deploy/local/postgres/initdb/03-init-chat.sql:/docker-entrypoint-initdb.d/03-init-chat.sql:ro
+      - ./deploy/local/postgres/initdb/04-init-character-registry.sql:/docker-entrypoint-initdb.d/04-init-character-registry.sql:ro
     secrets:
       - source: pg_superuser_password
         target: pg-superuser-password
@@ -59,6 +62,20 @@ services:
         target: user-admin-migrator-password
       - source: user_admin_app_password
         target: user-admin-app-password
+      - source: website_migrator_password
+        target: website-migrator-password
+      - source: website_app_password
+        target: website-app-password
+      - source: chat_migrator_password
+        target: chat-migrator-password
+      - source: chat_world_registry_app_password
+        target: chat-world-registry-app-password
+      - source: chat_service_app_password
+        target: chat-service-app-password
+      - source: character_registry_migrator_password
+        target: character-registry-migrator-password
+      - source: character_registry_app_password
+        target: character-registry-app-password
     healthcheck:
       test: ["CMD", "bash", "/usr/local/bin/pp-postgres-healthcheck.sh"]
       interval: 5s
@@ -66,6 +83,31 @@ services:
       retries: 15
       start_period: 15s
     restart: unless-stopped
+    networks:
+      - princesspink-local
+
+  postgres-init:
+    image: postgres:19-alpine
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PGHOST: postgres
+      PGPORT: "5432"
+      PGUSER: postgres
+      PGDATABASE: princesspink
+      INITDB_DIR: /etc/pp-postgres-initdb
+      PG_PASS_FILE: /run/secrets/pg-superuser-password
+    entrypoint:
+      - "bash"
+      - "/usr/local/bin/pp-postgres-init-schemas.sh"
+    volumes:
+      - ./deploy/local/postgres/init-schemas.sh:/usr/local/bin/pp-postgres-init-schemas.sh:ro
+      - ./deploy/local/postgres/initdb:/etc/pp-postgres-initdb:ro
+    secrets:
+      - source: pg_superuser_password
+        target: pg-superuser-password
+    restart: "no"
     networks:
       - princesspink-local
 
@@ -228,6 +270,8 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      postgres-init:
+        condition: service_completed_successfully
       nats:
         condition: service_healthy
       nats-init:
@@ -289,6 +333,20 @@ secrets:
     file: ./.local/secrets/user-admin-migrator-password
   user_admin_app_password:
     file: ./.local/secrets/user-admin-app-password
+  website_migrator_password:
+    file: ./.local/secrets/website-migrator-password
+  website_app_password:
+    file: ./.local/secrets/website-app-password
+  chat_migrator_password:
+    file: ./.local/secrets/chat-migrator-password
+  chat_world_registry_app_password:
+    file: ./.local/secrets/chat-world-registry-app-password
+  chat_service_app_password:
+    file: ./.local/secrets/chat-service-app-password
+  character_registry_migrator_password:
+    file: ./.local/secrets/character-registry-migrator-password
+  character_registry_app_password:
+    file: ./.local/secrets/character-registry-app-password
   nats_js_key:
     file: ./.local/secrets/nats-js-key
   kek_user_admin:

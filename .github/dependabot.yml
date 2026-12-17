@@ -9,6 +9,7 @@ updates:
     directories:
       - "/libs/*"
       - "/services/*"
+      - "/tools/*"
     schedule:
       interval: "weekly"
     groups:

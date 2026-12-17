@@ -97,11 +97,18 @@ BUILD_DATE    := $(shell date -u +"%Y-%m-%dT%H:%M:%SZ")
 # ------------------------------------------------------------------------------
 LIBS_MODULES    := $(sort $(patsubst %/go.mod,%,$(shell find libs -name go.mod 2>/dev/null)))
 SERVICE_MODULES := $(sort $(patsubst %/go.mod,%,$(shell find services -mindepth 2 -maxdepth 2 -name go.mod 2>/dev/null)))
-ALL_MODULES     := $(strip $(LIBS_MODULES) $(SERVICE_MODULES))
+TOOLS_MODULES   := $(sort $(patsubst %/go.mod,%,$(shell find tools -mindepth 2 -maxdepth 2 -name go.mod 2>/dev/null)))
+ALL_MODULES     := $(strip $(LIBS_MODULES) $(SERVICE_MODULES) $(TOOLS_MODULES))
 SERVICES        := $(patsubst services/%,%,$(SERVICE_MODULES))
 
+# Reference SQLite dataset generation & verification settings (ADR-0020, ADR-0021, ADR-0024).
+REFDATA_DIR              ?= data/refdata
+REFDATA_SIGNING_KEY_FILE ?= .local/secrets/refdata-signing-key
+REFDATA_SIGNING_KEY_ID   ?= princesspink-refdata-mldsa65-2026-v1
+REFDATA_BUILT_AT         ?=
+
 # Optional single-module or single-service scope:
-#   - MODULE=<path>   (e.g. `make check MODULE=libs/uuid` or `make check MODULE=services/user-admin`)
+#   - MODULE=<path>   (e.g. `make check MODULE=libs/uuid`, `MODULE=services/user-admin`, or `MODULE=tools/refdata`)
 #   - SERVICE=<name>  (shorthand for `services/<name>`, e.g. `make test-race SERVICE=user-admin`)
 SERVICE_NAME := $(patsubst %/,%,$(strip $(SERVICE)))
 MODULE_PATH  := $(patsubst ./%,%,$(patsubst %/,%,$(strip $(MODULE))))
@@ -117,15 +124,20 @@ endif
 endif
 
 ifneq ($(MODULE_PATH),)
-ifeq ($(filter libs/% services/%,$(MODULE_PATH)),)
-$(error Invalid MODULE='$(MODULE)': expected a module path under libs/ or services/ (e.g. MODULE=libs/uuid or MODULE=services/user-admin))
+ifeq ($(filter libs/% services/% tools/%,$(MODULE_PATH)),)
+$(error Invalid MODULE='$(MODULE)': expected a module path under libs/, services/, or tools/ (e.g. MODULE=libs/uuid, MODULE=services/user-admin, or MODULE=tools/refdata))
 endif
 ifneq ($(or $(filter-out 1,$(words $(MODULE_PATH))),$(findstring ..,$(MODULE_PATH)),$(findstring //,$(MODULE_PATH)),$(findstring /./,$(MODULE_PATH)),$(filter %/.,$(MODULE_PATH))),)
-$(error Invalid MODULE='$(MODULE)': expected a clean module path under libs/ or services/ (e.g. MODULE=libs/uuid or MODULE=services/user-admin))
+$(error Invalid MODULE='$(MODULE)': expected a clean module path under libs/, services/, or tools/ (e.g. MODULE=libs/uuid, MODULE=services/user-admin, or MODULE=tools/refdata))
 endif
 ifneq ($(filter services/%,$(MODULE_PATH)),)
 ifneq ($(findstring /,$(patsubst services/%,%,$(MODULE_PATH))),)
 $(error Invalid MODULE='$(MODULE)': service modules live directly under services/<name> (e.g. MODULE=services/user-admin))
+endif
+endif
+ifneq ($(filter tools/%,$(MODULE_PATH)),)
+ifneq ($(findstring /,$(patsubst tools/%,%,$(MODULE_PATH))),)
+$(error Invalid MODULE='$(MODULE)': tool modules live directly under tools/<name> (e.g. MODULE=tools/refdata))
 endif
 endif
 endif
@@ -147,7 +159,7 @@ TARGET_SERVICES := $(SERVICE_NAME)
 else
 SCOPE_MODULE    :=
 TARGET_MODULES  := $(ALL_MODULES)
-FMT_DIRS        := libs services
+FMT_DIRS        := libs services tools
 TARGET_SERVICES := $(SERVICES)
 endif
 
@@ -172,6 +184,7 @@ help: ## Display this help message
 	@printf "  make build SERVICE=sim-gamete-surface     # Build a single static Linux microservice binary\n"
 	@printf "  make dev-up && make setup-local           # Start local PG 19+/NATS & run idempotent Phase 1 setup\n"
 	@printf "  make setup-verify                         # Run non-destructive Phase 1 Stage 8 verification\n"
+	@printf "  make refdata-verify                       # Verify ML-DSA-65 + SHA-384 signed SQLite reference datasets\n"
 	@printf "  make proto-lint                           # Lint Protobuf contracts under libs/proto/\n"
 	@printf "  make proto-gen-check                      # Verify committed Go stubs under libs/proto/gen/go/\n"
 	@printf "  make docker-build SERVICE=sim-dna         # Build versioned Linux container image\n"
@@ -663,7 +676,7 @@ versions: ## List all discovered libs/* and services/* modules with their indepe
 			invalid=1; \
 			continue; \
 		fi; \
-		if [[ "$$mod" == libs/* ]]; then \
+		if [[ "$$mod" == libs/* || "$$mod" == tools/* ]]; then \
 			tag="$$mod/v$$ver"; \
 		else \
 			svc="$${mod#services/}"; \
@@ -699,7 +712,7 @@ tag: ## Create annotated tag ('libs/<name>/v<VERSION>' for MODULE=libs/<name>, o
 		echo "Error: invalid semantic version in $$ver_file (expected single-line MAJOR.MINOR.PATCH, e.g. 0.1.0)." >&2; \
 		exit 1; \
 	fi; \
-	if [[ "$$mod" == libs/* ]]; then \
+	if [[ "$$mod" == libs/* || "$$mod" == tools/* ]]; then \
 		tag="$$mod/v$$ver"; \
 		label="$$mod"; \
 		is_lib=1; \
@@ -892,6 +905,21 @@ setup-reset-local: require-linux-host ## Wipe local Compose volumes & generated 
 		exit 1; \
 	fi; \
 	DOCKER="$(DOCKER)" ./deploy/local/setup-reset-local.sh
+
+.PHONY: refdata-build
+refdata-build: require-linux-host ## Build and ML-DSA-65 sign Phase 2 read-only SQLite reference datasets (CGO_ENABLED=0)
+	@./deploy/local/init-secrets.sh; \
+	key_path="$(REFDATA_SIGNING_KEY_FILE)"; \
+	if [[ "$$key_path" != /* ]]; then key_path="$(CURDIR)/$$key_path"; fi; \
+	out_dir="$(REFDATA_DIR)"; \
+	if [[ "$$out_dir" != /* ]]; then out_dir="$(CURDIR)/$$out_dir"; fi; \
+	(cd tools/refdata && CGO_ENABLED=$(CGO_ENABLED) GOOS=$(GOOS) GOARCH=$(GOARCH) $(GO) run ./cmd/refdata build --out-dir "$$out_dir" --signing-key-file "$$key_path" --signing-key-id "$(REFDATA_SIGNING_KEY_ID)" --built-at "$(REFDATA_BUILT_AT)")
+
+.PHONY: refdata-verify
+refdata-verify: require-linux-host ## Verify ML-DSA-65 + SHA-384 signed SQLite datasets (?mode=ro&immutable=1, CGO_ENABLED=0) & tamper fail-fast
+	@ref_dir="$(REFDATA_DIR)"; \
+	if [[ "$$ref_dir" != /* ]]; then ref_dir="$(CURDIR)/$$ref_dir"; fi; \
+	(cd tools/refdata && CGO_ENABLED=$(CGO_ENABLED) GOOS=$(GOOS) GOARCH=$(GOARCH) $(GO) run ./cmd/refdata verify --dir "$$ref_dir" --tamper-self-test)
 
 # ------------------------------------------------------------------------------
 # Developer Tooling & Cleanup

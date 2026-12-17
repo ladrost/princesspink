@@ -58,6 +58,7 @@ jobs:
       integration_modules: ${{ steps.detect.outputs.integration_modules }}
       has_integration_modules: ${{ steps.detect.outputs.has_integration_modules }}
       run_proto: ${{ steps.detect.outputs.run_proto }}
+      run_refdata: ${{ steps.detect.outputs.run_refdata }}
       run_qodana: ${{ steps.detect.outputs.run_qodana }}
       golangci_lint_version: ${{ steps.detect.outputs.golangci_lint_version }}
       govulncheck_version: ${{ steps.detect.outputs.govulncheck_version }}
@@ -78,6 +79,7 @@ jobs:
             {
               find libs -name go.mod 2>/dev/null || true
               find services -mindepth 2 -maxdepth 2 -name go.mod 2>/dev/null || true
+              find tools -mindepth 2 -maxdepth 2 -name go.mod 2>/dev/null || true
             } | sort -u
           )
 
@@ -117,6 +119,7 @@ jobs:
             {
               find libs -name go.mod 2>/dev/null || true
               find services -mindepth 2 -maxdepth 2 -name go.mod 2>/dev/null || true
+              find tools -mindepth 2 -maxdepth 2 -name go.mod 2>/dev/null || true
             } | sed 's|/go\.mod$||' | sort -u
           )
 
@@ -137,7 +140,7 @@ jobs:
               mapfile -t changed_files < <(git -c core.quotepath=false diff --name-only --no-renames "${PR_BASE_SHA}...HEAD")
             fi
             for path in "${changed_files[@]}"; do
-              if [[ "${path}" =~ ^(libs|services)/([^/]+)/ ]]; then
+              if [[ "${path}" =~ ^(libs|services|tools)/([^/]+)/ ]]; then
                 candidate="${BASH_REMATCH[1]}/${BASH_REMATCH[2]}"
                 if [ -d "${candidate}" ] && [ -z "${seen_modules[${candidate}]+x}" ]; then
                   modules+=("${candidate}")
@@ -232,6 +235,13 @@ jobs:
                 fi
                 kind="lib"
                 scope_arg="MODULE=${mod}"
+              elif [[ "$mod" == tools/* ]]; then
+                if [[ ! "$mod" =~ ^tools/[A-Za-z0-9._-]+$ ]]; then
+                  echo "Error: invalid tool module path '${mod}'." >&2
+                  exit 1
+                fi
+                kind="tool"
+                scope_arg="MODULE=${mod}"
               else
                 echo "Error: unexpected module path '${mod}'." >&2
                 exit 1
@@ -287,12 +297,14 @@ jobs:
             {
               find libs -name go.mod 2>/dev/null || true
               find services -mindepth 2 -maxdepth 2 -name go.mod 2>/dev/null || true
+              find tools -mindepth 2 -maxdepth 2 -name go.mod 2>/dev/null || true
             } | sed 's|/go\.mod$||' | sort -u
           )
 
           full_workspace="false"
           go_check_all="false"
           proto_changed="false"
+          refdata_changed="false"
           qodana_changed="false"
           full_workspace_reasons=()
           declare -A changed_modules=()
@@ -328,6 +340,9 @@ jobs:
                   ;;
                 libs/proto/*)
                   proto_changed="true"
+                  ;;
+                data/refdata/*|tools/refdata/*)
+                  refdata_changed="true"
                   ;;
               esac
 
@@ -419,6 +434,11 @@ jobs:
             run_proto="true"
           fi
 
+          run_refdata="false"
+          if [ "${full_workspace}" = "true" ] || [ "${refdata_changed}" = "true" ]; then
+            run_refdata="true"
+          fi
+
           run_qodana="false"
           if [ "${#all_modules[@]}" -gt 0 ] && { [ "${full_workspace}" = "true" ] || [ "${qodana_changed}" = "true" ] || [ "${#changed_modules[@]}" -gt 0 ]; }; then
             run_qodana="true"
@@ -433,6 +453,7 @@ jobs:
             echo "integration_modules=${integration_modules_json}"
             echo "has_integration_modules=${has_integration_modules}"
             echo "run_proto=${run_proto}"
+            echo "run_refdata=${run_refdata}"
             echo "run_qodana=${run_qodana}"
             echo "golangci_lint_version=${golangci_lint_version}"
             echo "govulncheck_version=${govulncheck_version}"
@@ -445,6 +466,7 @@ jobs:
           echo "sim_modules=${sim_modules_json}"
           echo "integration_modules=${integration_modules_json}"
           echo "run_proto=${run_proto}"
+          echo "run_refdata=${run_refdata}"
           echo "run_qodana=${run_qodana}"
           echo "tools: golangci-lint=${golangci_lint_version}, govulncheck=${govulncheck_version}, buf=${buf_version}"
 
@@ -589,6 +611,31 @@ jobs:
 
       - name: Verify committed Protobuf Go stubs (buf generate clean-diff)
         run: make proto-gen-check
+
+  refdata:
+    name: Reference Datasets (ML-DSA-65 + SHA-384)
+    needs:
+      - changes
+    if: needs.changes.outputs.run_refdata == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Go ${{ env.GO_VERSION }}
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: true
+          cache-dependency-path: |
+            tools/refdata/go.mod
+            tools/refdata/go.sum
+
+      - name: Verify signed read-only SQLite reference datasets and tamper checks
+        run: make refdata-verify
 
   test-sim:
     name: Simulation Tests (${{ matrix.module }})
@@ -765,6 +812,7 @@ jobs:
       - go-check
       - qodana
       - proto
+      - refdata
       - test-sim
       - test-integration
     if: always()
@@ -777,11 +825,13 @@ jobs:
           GO_CHECK_RESULT: ${{ needs.go-check.result }}
           QODANA_RESULT: ${{ needs.qodana.result }}
           PROTO_RESULT: ${{ needs.proto.result }}
+          REFDATA_RESULT: ${{ needs.refdata.result }}
           TEST_SIM_RESULT: ${{ needs.test-sim.result }}
           TEST_INTEGRATION_RESULT: ${{ needs.test-integration.result }}
           HAS_MODULES: ${{ needs.changes.outputs.has_modules }}
           RUN_QODANA: ${{ needs.changes.outputs.run_qodana }}
           RUN_PROTO: ${{ needs.changes.outputs.run_proto }}
+          RUN_REFDATA: ${{ needs.changes.outputs.run_refdata }}
           HAS_SIM_MODULES: ${{ needs.changes.outputs.has_sim_modules }}
           HAS_INTEGRATION_MODULES: ${{ needs.changes.outputs.has_integration_modules }}
         run: |
@@ -811,6 +861,7 @@ jobs:
           check_gate "go-check" "${HAS_MODULES}" "${GO_CHECK_RESULT}"
           check_gate "qodana" "${RUN_QODANA}" "${QODANA_RESULT}"
           check_gate "proto" "${RUN_PROTO}" "${PROTO_RESULT}"
+          check_gate "refdata" "${RUN_REFDATA}" "${REFDATA_RESULT}"
           check_gate "test-sim" "${HAS_SIM_MODULES}" "${TEST_SIM_RESULT}"
           check_gate "test-integration" "${HAS_INTEGRATION_MODULES}" "${TEST_INTEGRATION_RESULT}"
 

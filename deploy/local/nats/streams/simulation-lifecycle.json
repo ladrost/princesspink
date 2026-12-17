@@ -1,0 +1,25 @@
+{
+  "name": "SIMULATION_LIFECYCLE",
+  "description": "PrincessPink character history, biology, lineage transfers, roleplay, and gamification domain events (zero PII; ADR-0018, ADR-0020, ADR-0021, ADR-0024).",
+  "subjects": [
+    "sim.>",
+    "character.>",
+    "roleplay.>",
+    "gamification.>"
+  ],
+  "retention": "limits",
+  "max_consumers": -1,
+  "max_msgs": -1,
+  "max_msgs_per_subject": -1,
+  "max_bytes": 536870912,
+  "max_age": 2592000000000000,
+  "max_msg_size": 1048576,
+  "storage": "file",
+  "num_replicas": 1,
+  "discard": "old",
+  "duplicate_window": 120000000000,
+  "allow_direct": true,
+  "deny_delete": false,
+  "deny_purge": false,
+  "allow_rollup_hdrs": false
+}
