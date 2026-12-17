@@ -262,7 +262,7 @@ type GdprServiceDeps struct {
 	SLAMetrics GdprSLAMetricsRecorder
 
 	// Passwords verifies current passwords and seals irreversible password tombstones.
-	Passwords *uacrypto.PasswordHasher
+	Passwords PasswordHasher
 
 	// TOTP verifies RFC 6238 codes during export and erasure re-authentication.
 	TOTP *uacrypto.TOTPEngine
@@ -303,7 +303,7 @@ type GdprService struct {
 	outbox           OutboxEnqueuer
 	presence         PresenceRecorder
 	slaMetrics       GdprSLAMetricsRecorder
-	passwords        *uacrypto.PasswordHasher
+	passwords        PasswordHasher
 	totp             *uacrypto.TOTPEngine
 	erasureKeyMgr    *uacrypto.UserErasureKeyManager
 	exportCollectors []UserDataExportCollector

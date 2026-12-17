@@ -56,7 +56,7 @@ type StoredMFACredential struct {
 // hashed recovery codes in user_admin.mfa_credentials and
 // user_admin.mfa_recovery_codes (ADR-0010, ADR-0024).
 type MFARepository struct {
-	pool *pgxpool.Pool
+	pool DBTX
 }
 
 // NewMFARepository constructs an [MFARepository] backed by pool.
@@ -64,7 +64,14 @@ func NewMFARepository(pool *pgxpool.Pool) (*MFARepository, error) {
 	if pool == nil {
 		return nil, fmt.Errorf("%w: postgres pool is nil", domain.ErrInvalidArgument)
 	}
-	return &MFARepository{pool: pool}, nil
+	return newMFARepository(pool)
+}
+
+func newMFARepository(db DBTX) (*MFARepository, error) {
+	if db == nil {
+		return nil, fmt.Errorf("%w: postgres pool is nil", domain.ErrInvalidArgument)
+	}
+	return &MFARepository{pool: db}, nil
 }
 
 // DeletePendingTOTPCredentials removes unconfirmed TOTP enrollment rows for

@@ -86,7 +86,7 @@ type RoleGovernanceServiceDeps struct {
 	Outbox OutboxEnqueuer
 
 	// Passwords hashes bootstrap passwords via OWASP Argon2id + AEAD.
-	Passwords *uacrypto.PasswordHasher
+	Passwords PasswordHasher
 
 	// BlindIndex computes 48-byte HMAC-SHA-384 email blind indexes.
 	BlindIndex *uacrypto.BlindIndexer
@@ -144,7 +144,7 @@ type BootstrapServiceDeps struct {
 	Outbox OutboxEnqueuer
 
 	// Passwords hashes the initial bootstrap password via Argon2id + AEAD.
-	Passwords *uacrypto.PasswordHasher
+	Passwords PasswordHasher
 
 	// BlindIndex computes the 48-byte HMAC-SHA-384 email blind index.
 	BlindIndex *uacrypto.BlindIndexer
@@ -536,7 +536,7 @@ type RoleGovernanceService struct {
 	tokens        GovernanceTokenInvalidator
 	audit         AuditWriter
 	outbox        OutboxEnqueuer
-	passwords     *uacrypto.PasswordHasher
+	passwords     PasswordHasher
 	blindIndex    *uacrypto.BlindIndexer
 	erasureKeyMgr *uacrypto.UserErasureKeyManager
 	charVerifier  CharacterOwnershipVerifier
@@ -610,7 +610,7 @@ type BootstrapService struct {
 	eco               EcoPolicyStore
 	audit             AuditWriter
 	outbox            OutboxEnqueuer
-	passwords         *uacrypto.PasswordHasher
+	passwords         PasswordHasher
 	blindIndex        *uacrypto.BlindIndexer
 	erasureKeyMgr     *uacrypto.UserErasureKeyManager
 	logger            *slog.Logger
@@ -853,7 +853,7 @@ type bootstrapCoreDeps struct {
 	eco               EcoPolicyStore
 	audit             AuditWriter
 	outbox            OutboxEnqueuer
-	passwords         *uacrypto.PasswordHasher
+	passwords         PasswordHasher
 	blindIndex        *uacrypto.BlindIndexer
 	erasureKeyMgr     *uacrypto.UserErasureKeyManager
 	logger            *slog.Logger

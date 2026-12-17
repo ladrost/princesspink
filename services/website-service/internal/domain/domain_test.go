@@ -157,3 +157,117 @@ func TestPortalPayloadValidationAndETagHelpers(t *testing.T) {
 		t.Fatal("ETagMatches matched unequal ETag")
 	}
 }
+
+func TestDomainEnumsAndOutboxEventValidation(t *testing.T) {
+	t.Parallel()
+
+	for _, r := range []domain.Role{domain.RolePlayer, domain.RoleGameMaster, domain.RoleSystemAdmin, domain.RoleScientist} {
+		parsed, err := domain.ParseRole(strings.ToLower(r.String()))
+		if err != nil || !parsed.IsValid() || parsed != r {
+			t.Fatalf("ParseRole(%s) = (%v, %v)", r, parsed, err)
+		}
+	}
+	if _, err := domain.ParseRole("OWNER"); !errors.Is(err, domain.ErrInvalidArgument) {
+		t.Fatalf("ParseRole(OWNER) = %v", err)
+	}
+
+	for _, pt := range []domain.PageType{domain.PageTypeLandingPage, domain.PageTypeImprint, domain.PageTypePrivacyPolicy, domain.PageTypeCustomStatic} {
+		parsed, err := domain.ParsePageType(pt.String())
+		if err != nil || !parsed.IsValid() || parsed != pt {
+			t.Fatalf("ParsePageType(%s) = (%v, %v)", pt, parsed, err)
+		}
+		_, hasSysSlug := pt.SystemSlug()
+		if hasSysSlug != pt.IsSystemPage() {
+			t.Fatalf("SystemSlug/IsSystemPage mismatch for %s", pt)
+		}
+		if pt.IsSystemPage() && pt.AccessScope() != domain.PageAccessScopePublic {
+			t.Fatalf("expected PUBLIC access scope for %s", pt)
+		}
+		if !pt.IsSystemPage() && pt.AccessScope() != domain.PageAccessScopeAuthenticatedRBAC {
+			t.Fatalf("expected AUTHENTICATED_RBAC for %s", pt)
+		}
+	}
+	if _, err := domain.ParsePageType("UNKNOWN"); !errors.Is(err, domain.ErrInvalidArgument) {
+		t.Fatalf("ParsePageType(UNKNOWN) = %v", err)
+	}
+
+	for _, s := range []domain.PageAccessScope{domain.PageAccessScopePublic, domain.PageAccessScopeAuthenticatedRBAC} {
+		parsed, err := domain.ParsePageAccessScope(s.String())
+		if err != nil || !parsed.IsValid() || parsed != s {
+			t.Fatalf("ParsePageAccessScope(%s) = (%v, %v)", s, parsed, err)
+		}
+	}
+	if _, err := domain.ParsePageAccessScope("BAD"); !errors.Is(err, domain.ErrInvalidArgument) {
+		t.Fatalf("ParsePageAccessScope(BAD) = %v", err)
+	}
+
+	for _, st := range []domain.PageRevisionStatus{domain.PageRevisionStatusDraft, domain.PageRevisionStatusPublished} {
+		parsed, err := domain.ParsePageRevisionStatus(st.String())
+		if err != nil || !parsed.IsValid() || parsed != st {
+			t.Fatalf("ParsePageRevisionStatus(%s) = (%v, %v)", st, parsed, err)
+		}
+	}
+	if _, err := domain.ParsePageRevisionStatus("ARCHIVED"); !errors.Is(err, domain.ErrInvalidArgument) {
+		t.Fatalf("ParsePageRevisionStatus(ARCHIVED) = %v", err)
+	}
+
+	for _, wk := range []domain.PortalWidgetKey{
+		domain.PortalWidgetWorldChatDirectory,
+		domain.PortalWidgetPopulationStats,
+		domain.PortalWidgetCommunityAlmanacs,
+		domain.PortalWidgetCodexStats,
+		domain.PortalWidgetPlatformStatus,
+	} {
+		parsed, err := domain.ParsePortalWidgetKey(strings.ToUpper(wk.String()))
+		if err != nil || !parsed.IsValid() || parsed != wk {
+			t.Fatalf("ParsePortalWidgetKey(%s) = (%v, %v)", wk, parsed, err)
+		}
+		if len(wk.AllowedRolePolicy()) == 0 {
+			t.Fatalf("AllowedRolePolicy(%s) is empty", wk)
+		}
+		if wk == domain.PortalWidgetPlatformStatus && !wk.IsRoleAllowed(domain.RoleSystemAdmin) {
+			t.Fatalf("expected SYSTEM_ADMIN allowed on platform_status")
+		}
+	}
+	if _, err := domain.ParsePortalWidgetKey("unknown_widget"); !errors.Is(err, domain.ErrInvalidArgument) {
+		t.Fatalf("ParsePortalWidgetKey(unknown) = %v", err)
+	}
+	if domain.PortalWidgetKey("bad").AllowedRolePolicy() != nil {
+		t.Fatal("expected nil AllowedRolePolicy for invalid widget key")
+	}
+
+	if err := (domain.OutboxEvent{Payload: []byte("x")}).Validate(); !errors.Is(err, domain.ErrInvalidArgument) {
+		t.Fatalf("OutboxEvent(empty subject) = %v", err)
+	}
+	if err := (domain.OutboxEvent{Subject: "website.page.published"}).Validate(); !errors.Is(err, domain.ErrInvalidArgument) {
+		t.Fatalf("OutboxEvent(empty payload) = %v", err)
+	}
+	if err := (domain.OutboxEvent{Subject: "website.page.published", Payload: []byte("ok")}).Validate(); err != nil {
+		t.Fatalf("OutboxEvent(valid) = %v", err)
+	}
+
+	if _, err := domain.ValidateTitle(" \x00bad "); !errors.Is(err, domain.ErrInvalidArgument) {
+		t.Fatalf("ValidateTitle(ctrl) = %v", err)
+	}
+	if _, err := domain.ValidateTitle(strings.Repeat("a", 250)); !errors.Is(err, domain.ErrInvalidArgument) {
+		t.Fatalf("ValidateTitle(too long) = %v", err)
+	}
+	if _, err := domain.ValidateMetaDescription(strings.Repeat("a", 501)); !errors.Is(err, domain.ErrInvalidArgument) {
+		t.Fatalf("ValidateMetaDescription(too long) = %v", err)
+	}
+	if _, err := domain.ValidateChangeSummary("ok\x01"); !errors.Is(err, domain.ErrInvalidArgument) {
+		t.Fatalf("ValidateChangeSummary(ctrl) = %v", err)
+	}
+	if _, err := domain.ValidateRationale("hi"); !errors.Is(err, domain.ErrInvalidArgument) {
+		t.Fatalf("ValidateRationale(too short) = %v", err)
+	}
+	if _, err := domain.ValidateRationale("Valid rollback rationale 2026"); err != nil {
+		t.Fatalf("ValidateRationale(valid) = %v", err)
+	}
+	if _, err := domain.ValidateAllowedRoles(domain.PageTypeCustomStatic, []domain.Role{"INVALID"}, true); !errors.Is(err, domain.ErrInvalidArgument) {
+		t.Fatalf("ValidateAllowedRoles(invalid) = %v", err)
+	}
+	if err := domain.ValidateShowcaseConfig(domain.PageAccessScopeAuthenticatedRBAC, map[string]any{"k": "bad\x00"}); !errors.Is(err, domain.ErrInvalidArgument) {
+		t.Fatalf("ValidateShowcaseConfig(ctrl) = %v", err)
+	}
+}

@@ -850,4 +850,58 @@ func TestPortalSnapshotsGracefulDegradationAndGDPRConsumer(t *testing.T) {
 	if err != nil || statusSnap == nil {
 		t.Fatalf("expected healthy platform_status snapshot after partial errgroup failure, got %+v err=%v", statusSnap, err)
 	}
+
+	// Cover constructor validation, PreviewPageDraft, 304 ETag, ListPages, ListPageRevisions, GetPageRevision, and Bootstrap guards.
+	if _, nilErr := service.NewWebsiteService(nil, snaps, authz, svccfg.PortalConfig{}, false, "", nil, nil); !errors.Is(nilErr, domain.ErrInvalidArgument) {
+		t.Fatalf("NewWebsiteService(nil pages) = %v", nilErr)
+	}
+	if _, nilErr := service.NewWebsiteService(pages, nil, authz, svccfg.PortalConfig{}, false, "", nil, nil); !errors.Is(nilErr, domain.ErrInvalidArgument) {
+		t.Fatalf("NewWebsiteService(nil snaps) = %v", nilErr)
+	}
+	if _, nilErr := service.NewWebsiteService(pages, snaps, nil, svccfg.PortalConfig{}, false, "", nil, nil); !errors.Is(nilErr, domain.ErrInvalidArgument) {
+		t.Fatalf("NewWebsiteService(nil authz) = %v", nilErr)
+	}
+	if _, bootErr := service.Bootstrap(ctx, nil, domain.NewMarkdownCompiler(), "0.1.0", nil); !errors.Is(bootErr, domain.ErrInvalidArgument) {
+		t.Fatalf("Bootstrap(nil store) = %v", bootErr)
+	}
+
+	adminActor := domain.Actor{UserID: adminID, Role: domain.RoleSystemAdmin, MFAVerified: true}
+	if _, bootErr := service.Bootstrap(ctx, pages, nil, "0.1.0", nil); bootErr != nil {
+		t.Fatalf("Bootstrap(nil compiler uses default): %v", bootErr)
+	}
+	pubRes, err := svc.GetPublicSystemPage(ctx, domain.PublicSystemPageLandingPage, "en", "")
+	if err != nil || pubRes.NotModified {
+		t.Fatalf("GetPublicSystemPage: (%+v, %v)", pubRes, err)
+	}
+	pub304, err := svc.GetPublicSystemPage(ctx, domain.PublicSystemPageLandingPage, "en", pubRes.View.ETag)
+	if err != nil || !pub304.NotModified {
+		t.Fatalf("GetPublicSystemPage(304): (%+v, %v)", pub304, err)
+	}
+	if _, prevErr := svc.PreviewPageDraft(ctx, adminActor, domain.PageTypeLandingPage, "T", "D", "# Hi", map[string]any{"widget": "x"}); !errors.Is(prevErr, domain.ErrProtectedSystemPage) {
+		t.Fatalf("PreviewPageDraft(PUBLIC showcase) = %v", prevErr)
+	}
+	prevOK, err := svc.PreviewPageDraft(ctx, adminActor, domain.PageTypeLandingPage, "T", "D", "# Hi", nil)
+	if err != nil || prevOK.RenderedHTML == "" {
+		t.Fatalf("PreviewPageDraft(valid): (%+v, %v)", prevOK, err)
+	}
+	listed, err := svc.ListPages(ctx, adminActor, nil, "")
+	if err != nil || len(listed) == 0 {
+		t.Fatalf("ListPages: (%d, %v)", len(listed), err)
+	}
+	revs, err := svc.ListPageRevisions(ctx, adminActor, listed[0].ID)
+	if err != nil || len(revs) == 0 {
+		t.Fatalf("ListPageRevisions: (%d, %v)", len(revs), err)
+	}
+	if _, gotRev, revErr := svc.GetPageRevision(ctx, adminActor, listed[0].ID, revs[0].ID); revErr != nil || gotRev.ID != revs[0].ID {
+		t.Fatalf("GetPageRevision: (%+v, %v)", gotRev, revErr)
+	}
+	if _, snapErr := svc.GetPortalSnapshot(ctx, adminActor, "invalid"); !errors.Is(snapErr, domain.ErrInvalidArgument) {
+		t.Fatalf("GetPortalSnapshot(invalid key) = %v", snapErr)
+	}
+	if _, upSnapErr := svc.UpsertPortalSnapshot(ctx, service.UpsertSnapshotInput{WidgetKey: "invalid", SourceService: "svc", PayloadJSON: []byte("{}")}); !errors.Is(upSnapErr, domain.ErrInvalidArgument) {
+		t.Fatalf("UpsertPortalSnapshot(invalid key) = %v", upSnapErr)
+	}
+	if _, unpubSysErr := svc.UnpublishCustomPage(ctx, adminActor, pubRes.View.Page.ID, pubRes.View.Page.Version, "bad attempt"); !errors.Is(unpubSysErr, domain.ErrProtectedSystemPage) {
+		t.Fatalf("UnpublishCustomPage(system page) = %v", unpubSysErr)
+	}
 }

@@ -252,7 +252,23 @@ type NotificationDispatcher interface {
 	DispatchPasswordReset(ctx context.Context, userID uuid.UserID, email, token string, expiresAt time.Time) error
 }
 
-// Compile-time assertions that PostgreSQL repositories satisfy consumer-side ports.
+// PasswordHasher executes password hashing, constant-time verification,
+// unknown-account dummy equalization, and GDPR Art. 17 tombstone sealing.
+type PasswordHasher interface {
+	// HashPassword hashes and seals password bound to userID.
+	HashPassword(ctx context.Context, userID uuid.UserID, password string) ([]byte, error)
+
+	// VerifyPassword verifies password against sealedHash bound to userID.
+	VerifyPassword(ctx context.Context, userID uuid.UserID, password string, sealedHash []byte) (uacrypto.PasswordVerifyResult, error)
+
+	// VerifyDummy equalizes latency on unknown or non-active login lookups.
+	VerifyDummy(ctx context.Context, candidatePassword string) error
+
+	// SealTombstonePassword produces an unmatchable password_hash_enc tombstone for userID.
+	SealTombstonePassword(ctx context.Context, userID uuid.UserID) ([]byte, error)
+}
+
+// Compile-time assertions that PostgreSQL repositories and crypto engines satisfy consumer-side ports.
 var (
 	_ UserStore             = (*repository.UserRepository)(nil)
 	_ UserErasureKeyTxStore = (*repository.UserErasureKeyRepository)(nil)
@@ -261,4 +277,5 @@ var (
 	_ EmailChangeTokenStore = (*repository.AuthTokenRepository)(nil)
 	_ SessionStore          = (*repository.SessionRepository)(nil)
 	_ MFAStore              = (*repository.MFARepository)(nil)
+	_ PasswordHasher        = (*uacrypto.PasswordHasher)(nil)
 )

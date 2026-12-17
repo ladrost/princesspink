@@ -132,7 +132,7 @@ type MembershipTransition struct {
 // user_admin.groups, user_admin.group_memberships, and
 // user_admin.group_invitations (ADR-0001, ADR-0010, ADR-0024).
 type GroupRepository struct {
-	pool    *pgxpool.Pool
+	pool    DBTX
 	keyRing *crypto.KeyRing
 }
 
@@ -143,11 +143,18 @@ func NewGroupRepository(pool *pgxpool.Pool, keyRing *crypto.KeyRing) (*GroupRepo
 	if pool == nil {
 		return nil, fmt.Errorf("%w: postgres pool is nil", domain.ErrInvalidArgument)
 	}
+	return newGroupRepository(pool, keyRing)
+}
+
+func newGroupRepository(db DBTX, keyRing *crypto.KeyRing) (*GroupRepository, error) {
+	if db == nil {
+		return nil, fmt.Errorf("%w: postgres pool is nil", domain.ErrInvalidArgument)
+	}
 	if keyRing == nil {
 		return nil, fmt.Errorf("%w: schema key ring is nil", domain.ErrInvalidArgument)
 	}
 	return &GroupRepository{
-		pool:    pool,
+		pool:    db,
 		keyRing: keyRing,
 	}, nil
 }

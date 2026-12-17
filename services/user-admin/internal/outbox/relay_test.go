@@ -5,10 +5,15 @@ package outbox_test
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/nats-io/nats.go"
+	"github.com/nats-io/nats.go/jetstream"
+
+	sharedcfg "github.com/ladrost/princesspink/libs/config"
 	"github.com/ladrost/princesspink/libs/uuid"
 	svccfg "github.com/ladrost/princesspink/services/user-admin/internal/config"
 	"github.com/ladrost/princesspink/services/user-admin/internal/domain"
@@ -166,5 +171,136 @@ func TestRelayFlushOncePropagatesPublishError(t *testing.T) {
 	count, err := relay.FlushOnce(context.Background())
 	if !errors.Is(err, wantErr) || count != 0 || store.remaining() != 1 {
 		t.Fatalf("FlushOnce() = (%d, %v), remaining=%d; want 0, %v, 1", count, err, store.remaining(), wantErr)
+	}
+}
+
+type fakeJetStream struct {
+	jetstream.JetStream
+	lastStreamCfg jetstream.StreamConfig
+	createErr     error
+	lastPubMsg    *nats.Msg
+	pubErr        error
+}
+
+func (f *fakeJetStream) CreateOrUpdateStream(_ context.Context, cfg jetstream.StreamConfig) (jetstream.Stream, error) {
+	f.lastStreamCfg = cfg
+	if f.createErr != nil {
+		return nil, f.createErr
+	}
+	return nil, nil
+}
+
+func (f *fakeJetStream) PublishMsg(_ context.Context, msg *nats.Msg, _ ...jetstream.PublishOpt) (*jetstream.PubAck, error) {
+	f.lastPubMsg = msg
+	if f.pubErr != nil {
+		return nil, f.pubErr
+	}
+	return &jetstream.PubAck{Stream: f.lastStreamCfg.Name, Sequence: 1}, nil
+}
+
+func TestConnectNATSValidationEnsureStreamAndJetStreamPublisher(t *testing.T) {
+	t.Parallel()
+
+	if _, _, err := outbox.ConnectNATS(sharedcfg.EnvironmentLocal, sharedcfg.NATSConfig{}, sharedcfg.EncryptionConfig{}, nil); err == nil {
+		t.Fatal("expected error for empty NATSConfig")
+	}
+	cloudCfg := sharedcfg.NATSConfig{
+		URL:                   "nats://127.0.0.1:4222",
+		ConnectTimeout:        time.Second,
+		ReconnectWait:         time.Second,
+		MaxReconnects:         1,
+		DrainTimeout:          time.Second,
+		TLSEnabled:            false,
+		TLSInsecureSkipVerify: true,
+	}
+	if _, _, err := outbox.ConnectNATS(sharedcfg.EnvironmentProd, cloudCfg, sharedcfg.EncryptionConfig{TLSRequirePQ: true}, nil); err == nil {
+		t.Fatal("expected cloud plaintext rejection from ConnectNATS")
+	}
+	if _, _, err := outbox.ConnectNATS(sharedcfg.EnvironmentLocal, sharedcfg.NATSConfig{
+		URL:            "nats://127.0.0.1:1",
+		ConnectTimeout: 50 * time.Millisecond,
+		ReconnectWait:  50 * time.Millisecond,
+		MaxReconnects:  0,
+		DrainTimeout:   50 * time.Millisecond,
+		TLSMinVersion:  "1.3",
+		Token:          sharedcfg.NewSecret("tok"),
+	}, sharedcfg.EncryptionConfig{}, nil); err == nil || !strings.Contains(err.Error(), "connect nats") {
+		t.Fatalf("expected unreachable local nats connect error, got %v", err)
+	}
+
+	if _, err := outbox.EnsureGovernanceStream(context.Background(), nil, "", 0); !errors.Is(err, domain.ErrInvalidArgument) {
+		t.Fatalf("EnsureGovernanceStream(nil) = %v", err)
+	}
+	js := &fakeJetStream{}
+	if _, err := outbox.EnsureGovernanceStream(context.Background(), js, "", 0); err != nil {
+		t.Fatalf("EnsureGovernanceStream(defaults) = %v", err)
+	}
+	if js.lastStreamCfg.Name != outbox.DefaultGovernanceStreamName || js.lastStreamCfg.Replicas != 1 {
+		t.Fatalf("unexpected stream config: %+v", js.lastStreamCfg)
+	}
+	js.createErr = errors.New("stream err")
+	if _, err := outbox.EnsureGovernanceStream(context.Background(), js, "CUSTOM", 3); err == nil {
+		t.Fatal("expected stream error")
+	}
+
+	if _, err := outbox.NewJetStreamPublisher(nil, nil); !errors.Is(err, domain.ErrInvalidArgument) {
+		t.Fatalf("NewJetStreamPublisher(nil) = %v", err)
+	}
+	pub, err := outbox.NewJetStreamPublisher(js, nil)
+	if err != nil {
+		t.Fatalf("NewJetStreamPublisher: %v", err)
+	}
+	evID, err := uuid.NewV7()
+	if err != nil {
+		t.Fatalf("NewV7: %v", err)
+	}
+	if pubErr := pub.Publish(context.Background(), domain.OutboxEvent{
+		ID:      evID,
+		Subject: "user.registered",
+		Payload: []byte("hello"),
+		Headers: map[string]string{"x-test": "ok", "": "skip"},
+	}); pubErr != nil {
+		t.Fatalf("Publish: %v", pubErr)
+	}
+	if js.lastPubMsg == nil || js.lastPubMsg.Subject != "user.registered" || js.lastPubMsg.Header.Get("x-test") != "ok" {
+		t.Fatalf("unexpected published nats msg: %+v", js.lastPubMsg)
+	}
+	js.pubErr = errors.New("publish boom")
+	if pubErr := pub.Publish(context.Background(), domain.OutboxEvent{ID: evID, Subject: "user.registered", Payload: []byte("hello")}); pubErr == nil {
+		t.Fatal("expected Publish error")
+	}
+
+	if _, nilErr := outbox.NewRelay(nil, pub, svccfg.OutboxConfig{PollInterval: time.Second, BatchSize: 1, PublishTimeout: time.Second, StreamName: outbox.DefaultGovernanceStreamName}, nil, nil); !errors.Is(nilErr, domain.ErrInvalidArgument) {
+		t.Fatalf("NewRelay(nil store) = %v", nilErr)
+	}
+	if _, nilErr := outbox.NewRelay(&memoryBatchStore{}, nil, svccfg.OutboxConfig{PollInterval: time.Second, BatchSize: 1, PublishTimeout: time.Second, StreamName: outbox.DefaultGovernanceStreamName}, nil, nil); !errors.Is(nilErr, domain.ErrInvalidArgument) {
+		t.Fatalf("NewRelay(nil pub) = %v", nilErr)
+	}
+	if _, cfgErr := outbox.NewRelay(&memoryBatchStore{}, pub, svccfg.OutboxConfig{}, nil, nil); cfgErr == nil {
+		t.Fatal("expected invalid OutboxConfig error")
+	}
+
+	// Verify Start -> double Start rejection -> clean Shutdown -> idempotent Shutdown.
+	rStore := &memoryBatchStore{}
+	r, err := outbox.NewRelay(rStore, pub, svccfg.OutboxConfig{
+		PollInterval: 15 * time.Millisecond, BatchSize: 5, PublishTimeout: time.Second, StreamName: outbox.DefaultGovernanceStreamName,
+	}, nil, nil)
+	if err != nil {
+		t.Fatalf("NewRelay: %v", err)
+	}
+	if startErr := r.Start(context.Background()); startErr != nil {
+		t.Fatalf("Relay.Start: %v", startErr)
+	}
+	if startErr2 := r.Start(context.Background()); !errors.Is(startErr2, domain.ErrFailedPrecondition) {
+		t.Fatalf("double Relay.Start = %v, want ErrFailedPrecondition", startErr2)
+	}
+	time.Sleep(25 * time.Millisecond)
+	shutCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if shutErr := r.Shutdown(shutCtx); shutErr != nil {
+		t.Fatalf("Relay.Shutdown: %v", shutErr)
+	}
+	if shutErr2 := r.Shutdown(shutCtx); shutErr2 != nil {
+		t.Fatalf("idempotent Relay.Shutdown: %v", shutErr2)
 	}
 }

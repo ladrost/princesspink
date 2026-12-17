@@ -32,9 +32,16 @@ type DBTX interface {
 	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
 }
 
+type txBeginner interface {
+	DBTX
+	BeginTx(ctx context.Context, txOptions pgx.TxOptions) (pgx.Tx, error)
+}
+
 var (
-	_ DBTX = (*pgxpool.Pool)(nil)
-	_ DBTX = (pgx.Tx)(nil)
+	_ DBTX       = (*pgxpool.Pool)(nil)
+	_ DBTX       = (pgx.Tx)(nil)
+	_ txBeginner = (*pgxpool.Pool)(nil)
+	_ txBeginner = (*pgxpool.Conn)(nil)
 )
 
 // NewPool constructs a hardened PostgreSQL 19+ [*pgxpool.Pool] from typed
@@ -190,7 +197,7 @@ func verifyPoolReady(ctx context.Context, pool *pgxpool.Pool, timeout time.Durat
 }
 
 // withTx executes fn inside a PostgreSQL transaction on pool with isoLevel.
-func withTx(ctx context.Context, pool *pgxpool.Pool, isoLevel pgx.TxIsoLevel, fn func(ctx context.Context, tx pgx.Tx) error) error {
+func withTx(ctx context.Context, pool txBeginner, isoLevel pgx.TxIsoLevel, fn func(ctx context.Context, tx pgx.Tx) error) (retErr error) {
 	if pool == nil {
 		return fmt.Errorf("%w: postgres pool is nil", domain.ErrInvalidArgument)
 	}
@@ -198,11 +205,22 @@ func withTx(ctx context.Context, pool *pgxpool.Pool, isoLevel pgx.TxIsoLevel, fn
 		return fmt.Errorf("%w: transaction callback is nil", domain.ErrInvalidArgument)
 	}
 
-	err := pgx.BeginTxFunc(ctx, pool, pgx.TxOptions{IsoLevel: isoLevel}, func(tx pgx.Tx) error {
-		return fn(ctx, tx)
-	})
+	tx, err := pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: isoLevel})
 	if err != nil {
+		return fmt.Errorf("begin postgres transaction: %w", mapPGError(err))
+	}
+
+	defer func() {
+		if rbErr := tx.Rollback(ctx); rbErr != nil && !errors.Is(rbErr, pgx.ErrTxClosed) && retErr == nil {
+			retErr = fmt.Errorf("rollback postgres transaction: %w", rbErr)
+		}
+	}()
+
+	if err := fn(ctx, tx); err != nil {
 		return mapPGError(err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit postgres transaction: %w", mapPGError(err))
 	}
 	return nil
 }

@@ -418,19 +418,38 @@ type UserAdminExportSnapshot struct {
 	AuditLogs []ExportAuditRecord
 }
 
+type sweepConn interface {
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+	Release()
+}
+
 // GdprRepository persists and queries GDPR Data-Subject Requests, encrypted
 // Art. 15/20 export artifacts, Art. 19 recipient acknowledgments, and sanitized
 // export snapshots in PostgreSQL 19+ (ADR-0024, ADR-0025).
 type GdprRepository struct {
-	pool    *pgxpool.Pool
-	keyRing *crypto.KeyRing
-	audits  *AuditRecorder
+	pool        DBTX
+	acquireConn func(ctx context.Context) (sweepConn, error)
+	keyRing     *crypto.KeyRing
+	audits      *AuditRecorder
 }
 
 // NewGdprRepository constructs a [GdprRepository] backed by pool and
 // user-admin's schema [crypto.KeyRing].
 func NewGdprRepository(pool *pgxpool.Pool, keyRing *crypto.KeyRing) (*GdprRepository, error) {
 	if pool == nil {
+		return nil, fmt.Errorf("%w: postgres pool is nil", domain.ErrInvalidArgument)
+	}
+	return newGdprRepository(pool, func(ctx context.Context) (sweepConn, error) {
+		return pool.Acquire(ctx)
+	}, keyRing)
+}
+
+func newGdprRepository(
+	db DBTX,
+	acquireConn func(ctx context.Context) (sweepConn, error),
+	keyRing *crypto.KeyRing,
+) (*GdprRepository, error) {
+	if db == nil {
 		return nil, fmt.Errorf("%w: postgres pool is nil", domain.ErrInvalidArgument)
 	}
 	if keyRing == nil {
@@ -441,9 +460,10 @@ func NewGdprRepository(pool *pgxpool.Pool, keyRing *crypto.KeyRing) (*GdprReposi
 		return nil, fmt.Errorf("create audit opener for gdpr repository: %w", err)
 	}
 	return &GdprRepository{
-		pool:    pool,
-		keyRing: keyRing,
-		audits:  audits,
+		pool:        db,
+		acquireConn: acquireConn,
+		keyRing:     keyRing,
+		audits:      audits,
 	}, nil
 }
 
@@ -1463,14 +1483,14 @@ func (r *GdprRepository) WithSweepAdvisoryLock(
 	lockID int64,
 	fn func(ctx context.Context) error,
 ) (acquired bool, err error) {
-	if r == nil || r.pool == nil {
+	if r == nil || r.acquireConn == nil {
 		return false, fmt.Errorf("%w: postgres pool is nil", domain.ErrInvalidArgument)
 	}
 	if fn == nil {
 		return false, fmt.Errorf("%w: sweep callback is nil", domain.ErrInvalidArgument)
 	}
 
-	conn, err := r.pool.Acquire(ctx)
+	conn, err := r.acquireConn(ctx)
 	if err != nil {
 		return false, fmt.Errorf("acquire pgx connection for gdpr-sweep advisory lock: %w", err)
 	}

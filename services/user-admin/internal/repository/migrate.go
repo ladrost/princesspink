@@ -136,6 +136,37 @@ func Migrate(
 	if pool == nil {
 		return MigrationReport{}, fmt.Errorf("%w: postgres pool is nil", domain.ErrInvalidArgument)
 	}
+	return runMigrate(ctx, func(lockCtx context.Context, l *slog.Logger, fn func(txBeginner) error) error {
+		conn, err := pool.Acquire(lockCtx)
+		if err != nil {
+			return fmt.Errorf("acquire postgres connection for migration: %w", err)
+		}
+		defer conn.Release()
+
+		if _, lockErr := conn.Exec(lockCtx, `SELECT pg_advisory_lock($1)`, migrateAdvisoryLockKey); lockErr != nil {
+			return fmt.Errorf("acquire migration advisory lock: %w", lockErr)
+		}
+		defer func() {
+			// Use a non-canceled background context for unlocking if ctx expired
+			// mid-run; conn.Release() will also clean up on disconnect.
+			unlockCtx := context.WithoutCancel(lockCtx)
+			if _, unlockErr := conn.Exec(unlockCtx, `SELECT pg_advisory_unlock($1)`, migrateAdvisoryLockKey); unlockErr != nil {
+				l.WarnContext(unlockCtx, "failed to release migration advisory lock", slog.String("error", unlockErr.Error()))
+			}
+		}()
+		return fn(conn)
+	}, encCfg, logger)
+}
+
+func runMigrate(
+	ctx context.Context,
+	withLock func(ctx context.Context, logger *slog.Logger, fn func(conn txBeginner) error) error,
+	encCfg sharedcfg.EncryptionConfig,
+	logger *slog.Logger,
+) (MigrationReport, error) {
+	if withLock == nil {
+		return MigrationReport{}, fmt.Errorf("%w: lock runner is nil", domain.ErrInvalidArgument)
+	}
 	if logger == nil {
 		logger = slog.New(slog.DiscardHandler)
 	}
@@ -150,108 +181,95 @@ func Migrate(
 		return MigrationReport{}, err
 	}
 
-	// Acquire a dedicated connection so session-level pg_advisory_lock and
-	// pg_advisory_unlock execute reliably on the same PostgreSQL backend.
-	conn, err := pool.Acquire(ctx)
-	if err != nil {
-		return MigrationReport{}, fmt.Errorf("acquire postgres connection for migration: %w", err)
-	}
-	defer conn.Release()
-
-	if _, lockErr := conn.Exec(ctx, `SELECT pg_advisory_lock($1)`, migrateAdvisoryLockKey); lockErr != nil {
-		return MigrationReport{}, fmt.Errorf("acquire migration advisory lock: %w", lockErr)
-	}
-	defer func() {
-		// Use a non-canceled background context for unlocking if ctx expired
-		// mid-run; conn.Release() will also clean up on disconnect.
-		unlockCtx := context.WithoutCancel(ctx)
-		if _, unlockErr := conn.Exec(unlockCtx, `SELECT pg_advisory_unlock($1)`, migrateAdvisoryLockKey); unlockErr != nil {
-			logger.WarnContext(unlockCtx, "failed to release migration advisory lock", slog.String("error", unlockErr.Error()))
+	var report MigrationReport
+	if lockErr := withLock(ctx, logger, func(conn txBeginner) error {
+		baseline, err := VerifyPostgresBaseline(ctx, conn)
+		if err != nil {
+			return err
 		}
-	}()
-
-	baseline, err := VerifyPostgresBaseline(ctx, conn.Conn())
-	if err != nil {
-		return MigrationReport{}, err
-	}
-	logger.InfoContext(ctx, "verified postgresql 19+ baseline",
-		slog.Int("server_version_num", baseline.ServerVersionNum),
-		slog.String("data_checksums", baseline.DataChecksums),
-		slog.String("io_method", baseline.IOMethod),
-	)
-
-	if ledgerErr := ensureMigrationLedger(ctx, conn.Conn()); ledgerErr != nil {
-		return MigrationReport{}, ledgerErr
-	}
-
-	applied, err := loadAppliedMigrations(ctx, conn.Conn())
-	if err != nil {
-		return MigrationReport{}, err
-	}
-
-	var newlyApplied []int64
-	for _, m := range migrations {
-		if applied[m.version] {
-			continue
-		}
-
-		tx, txErr := conn.BeginTx(ctx, pgx.TxOptions{})
-		if txErr != nil {
-			return MigrationReport{}, fmt.Errorf("begin migration v%d (%s): %w", m.version, m.name, txErr)
-		}
-
-		if _, execErr := tx.Exec(ctx, m.sql); execErr != nil {
-			if rbErr := tx.Rollback(ctx); rbErr != nil && !errors.Is(rbErr, pgx.ErrTxClosed) {
-				return MigrationReport{}, errors.Join(
-					fmt.Errorf("apply migration v%d (%s): %w", m.version, m.name, execErr),
-					fmt.Errorf("rollback migration v%d (%s): %w", m.version, m.name, rbErr),
-				)
-			}
-			return MigrationReport{}, fmt.Errorf("apply migration v%d (%s): %w", m.version, m.name, execErr)
-		}
-
-		if _, recErr := tx.Exec(
-			ctx,
-			`INSERT INTO user_admin.schema_migrations (version) VALUES ($1) ON CONFLICT (version) DO NOTHING`,
-			m.version,
-		); recErr != nil {
-			if rbErr := tx.Rollback(ctx); rbErr != nil && !errors.Is(rbErr, pgx.ErrTxClosed) {
-				return MigrationReport{}, errors.Join(
-					fmt.Errorf("record migration v%d (%s): %w", m.version, m.name, recErr),
-					fmt.Errorf("rollback migration v%d (%s): %w", m.version, m.name, rbErr),
-				)
-			}
-			return MigrationReport{}, fmt.Errorf("record migration v%d (%s): %w", m.version, m.name, recErr)
-		}
-
-		if commitErr := tx.Commit(ctx); commitErr != nil {
-			return MigrationReport{}, fmt.Errorf("commit migration v%d (%s): %w", m.version, m.name, commitErr)
-		}
-
-		newlyApplied = append(newlyApplied, m.version)
-		logger.InfoContext(ctx, "applied user_admin migration",
-			slog.Int64("migration_version", m.version),
-			slog.String("migration_file", m.name),
+		logger.InfoContext(ctx, "verified postgresql 19+ baseline",
+			slog.Int("server_version_num", baseline.ServerVersionNum),
+			slog.String("data_checksums", baseline.DataChecksums),
+			slog.String("io_method", baseline.IOMethod),
 		)
+
+		if ledgerErr := ensureMigrationLedger(ctx, conn); ledgerErr != nil {
+			return ledgerErr
+		}
+
+		applied, err := loadAppliedMigrations(ctx, conn)
+		if err != nil {
+			return err
+		}
+
+		var newlyApplied []int64
+		for _, m := range migrations {
+			if applied[m.version] {
+				continue
+			}
+
+			tx, txErr := conn.BeginTx(ctx, pgx.TxOptions{})
+			if txErr != nil {
+				return fmt.Errorf("begin migration v%d (%s): %w", m.version, m.name, txErr)
+			}
+
+			if _, execErr := tx.Exec(ctx, m.sql); execErr != nil {
+				if rbErr := tx.Rollback(ctx); rbErr != nil && !errors.Is(rbErr, pgx.ErrTxClosed) {
+					return errors.Join(
+						fmt.Errorf("apply migration v%d (%s): %w", m.version, m.name, execErr),
+						fmt.Errorf("rollback migration v%d (%s): %w", m.version, m.name, rbErr),
+					)
+				}
+				return fmt.Errorf("apply migration v%d (%s): %w", m.version, m.name, execErr)
+			}
+
+			if _, recErr := tx.Exec(
+				ctx,
+				`INSERT INTO user_admin.schema_migrations (version) VALUES ($1) ON CONFLICT (version) DO NOTHING`,
+				m.version,
+			); recErr != nil {
+				if rbErr := tx.Rollback(ctx); rbErr != nil && !errors.Is(rbErr, pgx.ErrTxClosed) {
+					return errors.Join(
+						fmt.Errorf("record migration v%d (%s): %w", m.version, m.name, recErr),
+						fmt.Errorf("rollback migration v%d (%s): %w", m.version, m.name, rbErr),
+					)
+				}
+				return fmt.Errorf("record migration v%d (%s): %w", m.version, m.name, recErr)
+			}
+
+			if commitErr := tx.Commit(ctx); commitErr != nil {
+				return fmt.Errorf("commit migration v%d (%s): %w", m.version, m.name, commitErr)
+			}
+
+			newlyApplied = append(newlyApplied, m.version)
+			logger.InfoContext(ctx, "applied user_admin migration",
+				slog.Int64("migration_version", m.version),
+				slog.String("migration_file", m.name),
+			)
+		}
+
+		activeKey, err := ensureActiveSchemaDEK(ctx, conn, kek, encCfg.AEADAlgorithm)
+		if err != nil {
+			return err
+		}
+
+		logger.InfoContext(ctx, "verified active user_admin encryption key",
+			slog.Uint64("key_version", uint64(activeKey.KeyVersion)),
+			slog.String("wrap_alg", activeKey.WrapAlg),
+			slog.String("aead_alg", activeKey.AEADAlg.String()),
+			slog.String("status", string(activeKey.Status)),
+		)
+
+		report = MigrationReport{
+			Baseline:        baseline,
+			AppliedVersions: newlyApplied,
+			ActiveSchemaKey: activeKey,
+		}
+		return nil
+	}); lockErr != nil {
+		return MigrationReport{}, lockErr
 	}
-
-	activeKey, err := ensureActiveSchemaDEK(ctx, conn.Conn(), kek, encCfg.AEADAlgorithm)
-	if err != nil {
-		return MigrationReport{}, err
-	}
-
-	logger.InfoContext(ctx, "verified active user_admin encryption key",
-		slog.Uint64("key_version", uint64(activeKey.KeyVersion)),
-		slog.String("wrap_alg", activeKey.WrapAlg),
-		slog.String("aead_alg", activeKey.AEADAlg.String()),
-		slog.String("status", string(activeKey.Status)),
-	)
-
-	return MigrationReport{
-		Baseline:        baseline,
-		AppliedVersions: newlyApplied,
-		ActiveSchemaKey: activeKey,
-	}, nil
+	return report, nil
 }
 
 func ensureMigrationLedger(ctx context.Context, db DBTX) error {

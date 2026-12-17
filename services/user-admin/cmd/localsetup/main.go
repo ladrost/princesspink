@@ -17,7 +17,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgxpool"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
@@ -261,7 +260,7 @@ func runVerify(ctx context.Context, args []string, stdout io.Writer) error {
 	return err
 }
 
-func verifyPostgresBaselineAndSchema(ctx context.Context, pool *pgxpool.Pool, rawKEK []byte) error {
+func verifyPostgresBaselineAndSchema(ctx context.Context, pool repository.DBTX, rawKEK []byte) error {
 	baseline, err := repository.VerifyPostgresBaseline(ctx, pool)
 	if err != nil {
 		return fmt.Errorf("verify PG 19+ baseline: %w", err)
@@ -421,7 +420,7 @@ func verifyHTTPProbes(ctx context.Context, adminAddr string) error {
 	return nil
 }
 
-func verifyGRPCAndSecurityGates(ctx context.Context, pool *pgxpool.Pool, grpcAddr string) (err error) {
+func verifyGRPCAndSecurityGates(ctx context.Context, pool repository.DBTX, grpcAddr string) (err error) {
 	conn, err := grpc.NewClient(grpcAddr, grpc.WithTransportCredentials(insecure.NewCredentials()))
 	if err != nil {
 		return fmt.Errorf("connect gRPC %s: %w", grpcAddr, err)

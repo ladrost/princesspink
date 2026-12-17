@@ -144,6 +144,22 @@ func Migrate(
 	if pool == nil {
 		return MigrationReport{}, fmt.Errorf("%w: postgres pool is nil", domain.ErrInvalidArgument)
 	}
+	return runMigrate(ctx, func(lockCtx context.Context, l *slog.Logger, fn func(conn txBeginner) error) error {
+		return withMigrationAdvisoryLock(lockCtx, pool, l, func(conn *pgxpool.Conn) error {
+			return fn(conn)
+		})
+	}, encCfg, logger)
+}
+
+func runMigrate(
+	ctx context.Context,
+	withLock func(ctx context.Context, logger *slog.Logger, fn func(conn txBeginner) error) error,
+	encCfg sharedcfg.EncryptionConfig,
+	logger *slog.Logger,
+) (MigrationReport, error) {
+	if withLock == nil {
+		return MigrationReport{}, fmt.Errorf("%w: lock runner is nil", domain.ErrInvalidArgument)
+	}
 	if logger == nil {
 		logger = slog.New(slog.DiscardHandler)
 	}
@@ -159,7 +175,7 @@ func Migrate(
 	}
 
 	var report MigrationReport
-	lockErr := withMigrationAdvisoryLock(ctx, pool, logger, func(conn *pgxpool.Conn) error {
+	lockErr := withLock(ctx, logger, func(conn txBeginner) error {
 		baseline, applied, prepErr := prepareMigrationSession(ctx, conn, logger)
 		if prepErr != nil {
 			return prepErr
@@ -180,7 +196,7 @@ func Migrate(
 			)
 		}
 
-		activeKey, keyErr := ensureActiveSchemaDEK(ctx, conn.Conn(), kek, encCfg.AEADAlgorithm)
+		activeKey, keyErr := ensureActiveSchemaDEK(ctx, conn, kek, encCfg.AEADAlgorithm)
 		if keyErr != nil {
 			return keyErr
 		}
@@ -227,10 +243,10 @@ func withMigrationAdvisoryLock(
 
 func prepareMigrationSession(
 	ctx context.Context,
-	conn *pgxpool.Conn,
+	conn DBTX,
 	logger *slog.Logger,
 ) (PostgresBaseline, map[int64]bool, error) {
-	baseline, err := VerifyPostgresBaseline(ctx, conn.Conn())
+	baseline, err := VerifyPostgresBaseline(ctx, conn)
 	if err != nil {
 		return PostgresBaseline{}, nil, err
 	}
@@ -240,23 +256,23 @@ func prepareMigrationSession(
 		slog.String("io_method", baseline.IOMethod),
 	)
 
-	if ledgerErr := ensureMigrationLedger(ctx, conn.Conn()); ledgerErr != nil {
+	if ledgerErr := ensureMigrationLedger(ctx, conn); ledgerErr != nil {
 		return PostgresBaseline{}, nil, ledgerErr
 	}
-	applied, err := loadAppliedMigrations(ctx, conn.Conn())
+	applied, err := loadAppliedMigrations(ctx, conn)
 	if err != nil {
 		return PostgresBaseline{}, nil, err
 	}
 	return baseline, applied, nil
 }
 
-func applySingleMigration(ctx context.Context, conn *pgxpool.Conn, m migrationFile) error {
-	return pgx.BeginTxFunc(ctx, conn, pgx.TxOptions{}, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, m.sql); err != nil {
+func applySingleMigration(ctx context.Context, conn txBeginner, m migrationFile) error {
+	return withTx(ctx, conn, pgx.ReadCommitted, func(txCtx context.Context, tx pgx.Tx) error {
+		if _, err := tx.Exec(txCtx, m.sql); err != nil {
 			return fmt.Errorf("apply migration v%d (%s): %w", m.version, m.name, err)
 		}
 		const recordSQL = `INSERT INTO website.schema_migrations (version) VALUES ($1) ON CONFLICT (version) DO NOTHING`
-		if _, err := tx.Exec(ctx, recordSQL, m.version); err != nil {
+		if _, err := tx.Exec(txCtx, recordSQL, m.version); err != nil {
 			return fmt.Errorf("record migration v%d (%s): %w", m.version, m.name, err)
 		}
 		return nil
