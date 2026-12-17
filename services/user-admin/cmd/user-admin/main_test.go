@@ -556,41 +556,39 @@ func TestRunHealthcheckAndCLISubcommandErrors(t *testing.T) {
 	// Verify cliStorage.Close handles zero-value safely.
 	(&cliStorage{}).Close()
 
-	// Verify runServeLifecycle returns error cleanly when relay fails to start.
-	h := testkit.NewHarness(t, "cli-err-kid", nil)
-	rt, err := telemetry.Init(context.Background(), telemetry.Config{
-		Service:   h.Config.Service,
-		Telemetry: sharedcfg.TelemetryConfig{TraceSampleRatio: 0},
-		Server:    sharedcfg.ServerConfig{Host: "127.0.0.1", AdminPort: 0},
-	}, sharedcfg.NewBuildInfo("0.1.0", "test", "now"))
-	if err != nil {
-		t.Fatalf("telemetry.Init: %v", err)
-	}
-	t.Cleanup(func() {
-		shutCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		defer cancel()
-		if shutErr := rt.Shutdown(shutCtx); shutErr != nil {
-			t.Logf("rt.Shutdown: %v", shutErr)
+	// Verify runServeLifecycle returns errors cleanly for invalid listener addresses
+	// and when the outbox relay fails to start.
+	for _, tc := range []struct {
+		name  string
+		admin string
+		grpc  string
+		relay serveOutboxRelay
+	}{
+		{name: "invalid admin addr", admin: "invalid-addr", grpc: "127.0.0.1:0"},
+		{name: "invalid grpc addr", admin: "127.0.0.1:0", grpc: "invalid-addr"},
+		{name: "relay start failure", admin: "127.0.0.1:0", grpc: "127.0.0.1:0", relay: failingOutboxRelay{}},
+	} {
+		if lcErr := runServeLifecycle(context.Background(), serveLifecycleConfig{
+			AdminServer: stubLifecycleServer{addr: tc.admin},
+			GRPCServer:  stubLifecycleServer{addr: tc.grpc},
+			OutboxRelay: tc.relay,
+			DrainNATS:   func() error { return nil },
+		}); lcErr == nil {
+			t.Fatalf("%s: expected runServeLifecycle error", tc.name)
 		}
-	})
-	adminSrv, err := rt.NewAdminServer()
-	if err != nil {
-		t.Fatalf("NewAdminServer: %v", err)
-	}
-	grpcSrv, err := transport.NewGRPCServer(h.Config, sharedcfg.NewBuildInfo("0.1.0", "test", "now"), h.Foundation, nil, rt, transport.WithGRPCAddr("127.0.0.1", 0))
-	if err != nil {
-		t.Fatalf("NewGRPCServer: %v", err)
-	}
-	if lcErr := runServeLifecycle(context.Background(), serveLifecycleConfig{
-		Runtime:     rt,
-		AdminServer: adminSrv,
-		GRPCServer:  grpcSrv,
-		OutboxRelay: failingOutboxRelay{},
-		DrainNATS:   func() error { return nil },
-	}); lcErr == nil {
-		t.Fatal("expected runServeLifecycle error when relay fails to start")
 	}
 }
+
+type stubLifecycleServer struct {
+	addr string
+}
+
+func (s stubLifecycleServer) Addr() string              { return s.addr }
+func (stubLifecycleServer) Serve(ln net.Listener) error { return ln.Close() }
+func (stubLifecycleServer) Shutdown(context.Context) error {
+	return nil
+}
+func (stubLifecycleServer) MarkNotServing() {}
 
 type failingOutboxRelay struct{}
 

@@ -18,7 +18,6 @@ import (
 	sharedcfg "github.com/ladrost/princesspink/libs/config"
 	sharedcrypto "github.com/ladrost/princesspink/libs/crypto"
 	useradminv1 "github.com/ladrost/princesspink/libs/proto/gen/go/princesspink/useradmin/v1"
-	"github.com/ladrost/princesspink/libs/telemetry"
 	"github.com/ladrost/princesspink/libs/uuid"
 	svccfg "github.com/ladrost/princesspink/services/website-service/internal/config"
 	"github.com/ladrost/princesspink/services/website-service/internal/domain"
@@ -125,21 +124,17 @@ func TestRunVersionHealthcheckAndLifecycleHelpers(t *testing.T) {
 		t.Fatalf("unexpected unconfiguredAuthorizer error: %v", authErr)
 	}
 
-	rt, err := telemetry.Init(t.Context(), telemetry.Config{
+	obsCfg := svccfg.Config{
+		Log:       sharedcfg.LogConfig{Level: "info", Format: "json"},
 		Service:   sharedcfg.ServiceInfo{Name: "website-service", Namespace: "website", Environment: sharedcfg.EnvironmentLocal},
 		Telemetry: sharedcfg.TelemetryConfig{TraceSampleRatio: 0},
 		Server:    sharedcfg.ServerConfig{Host: "127.0.0.1", AdminPort: 0},
-	}, sharedcfg.NewBuildInfo("0.1.0", "test", "now"))
-	if err != nil {
-		t.Fatalf("telemetry.Init: %v", err)
 	}
-	defer func() {
-		shutCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		defer cancel()
-		if shutErr := rt.Shutdown(shutCtx); shutErr != nil {
-			t.Logf("rt.Shutdown: %v", shutErr)
-		}
-	}()
+	logger, rt, obsCleanup, err := initObservability(t.Context(), obsCfg, sharedcfg.NewBuildInfo("0.1.0", "test", "now"))
+	if err != nil || logger == nil || rt == nil {
+		t.Fatalf("initObservability: (%v, %v)", rt, err)
+	}
+	defer obsCleanup()
 
 	dek, err := sharedcrypto.GenerateDEK()
 	if err != nil {
@@ -180,42 +175,19 @@ func TestRunVersionHealthcheckAndLifecycleHelpers(t *testing.T) {
 		t.Fatalf("expected full shutdown sequence, relay=%+v nats=%v", relay, natsDrained)
 	}
 
-	// Cover initObservability, wireUpstreamClients, and openPoolAndKeyRing validation branches.
-	obsCfg := struct {
-		log sharedcfg.LogConfig
-		svc sharedcfg.ServiceInfo
-		tel sharedcfg.TelemetryConfig
-		srv sharedcfg.ServerConfig
-		pg  sharedcfg.PostgresConfig
-		enc sharedcfg.EncryptionConfig
-	}{
-		log: sharedcfg.LogConfig{Level: "info", Format: "json"},
-		svc: sharedcfg.ServiceInfo{Name: "website-service", Namespace: "website", Environment: sharedcfg.EnvironmentLocal},
-		tel: sharedcfg.TelemetryConfig{TraceSampleRatio: 0},
-		srv: sharedcfg.ServerConfig{Host: "127.0.0.1", AdminPort: 0},
-	}
-	logger, obsRT, obsCleanup, err := initObservability(t.Context(), svccfg.Config{
-		Log:       obsCfg.log,
-		Service:   obsCfg.svc,
-		Telemetry: obsCfg.tel,
-		Server:    obsCfg.srv,
-	}, sharedcfg.NewBuildInfo("0.1.0", "test", "now"))
-	if err != nil || logger == nil || obsRT == nil {
-		t.Fatalf("initObservability: (%v, %v)", obsRT, err)
-	}
+	// Cover wireUpstreamClients and openPoolAndKeyRing validation branches.
 	wiring, err := wireUpstreamClients(t.Context(), svccfg.Config{
-		Service: obsCfg.svc,
+		Service: obsCfg.Service,
 		Upstreams: svccfg.UpstreamClientsConfig{
 			UserAdminTarget:         "127.0.0.1:50051",
 			ChatWorldRegistryTarget: "127.0.0.1:50052",
 			CallTimeout:             time.Second,
 		},
-	}, "0.1.0", obsRT, logger)
+	}, "0.1.0", rt, logger)
 	if err != nil {
 		t.Fatalf("wireUpstreamClients(local targets): %v", err)
 	}
 	wiring.closeConns()
-	obsCleanup()
 
 	if _, _, err := openPoolAndKeyRing(t.Context(), sharedcfg.PostgresConfig{}, sharedcfg.EnvironmentLocal, sharedcfg.EncryptionConfig{}); err == nil {
 		t.Fatal("expected openPoolAndKeyRing error on empty postgres config")

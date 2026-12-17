@@ -137,25 +137,32 @@ func Migrate(
 		return MigrationReport{}, fmt.Errorf("%w: postgres pool is nil", domain.ErrInvalidArgument)
 	}
 	return runMigrate(ctx, func(lockCtx context.Context, l *slog.Logger, fn func(txBeginner) error) error {
-		conn, err := pool.Acquire(lockCtx)
-		if err != nil {
-			return fmt.Errorf("acquire postgres connection for migration: %w", err)
-		}
-		defer conn.Release()
-
-		if _, lockErr := conn.Exec(lockCtx, `SELECT pg_advisory_lock($1)`, migrateAdvisoryLockKey); lockErr != nil {
-			return fmt.Errorf("acquire migration advisory lock: %w", lockErr)
-		}
-		defer func() {
-			// Use a non-canceled background context for unlocking if ctx expired
-			// mid-run; conn.Release() will also clean up on disconnect.
-			unlockCtx := context.WithoutCancel(lockCtx)
-			if _, unlockErr := conn.Exec(unlockCtx, `SELECT pg_advisory_unlock($1)`, migrateAdvisoryLockKey); unlockErr != nil {
-				l.WarnContext(unlockCtx, "failed to release migration advisory lock", slog.String("error", unlockErr.Error()))
-			}
-		}()
-		return fn(conn)
+		return pool.AcquireFunc(lockCtx, func(conn *pgxpool.Conn) error {
+			return withAdvisoryLock(lockCtx, conn, l, fn)
+		})
 	}, encCfg, logger)
+}
+
+func withAdvisoryLock(
+	ctx context.Context,
+	conn txBeginner,
+	logger *slog.Logger,
+	fn func(txBeginner) error,
+) error {
+	if _, lockErr := conn.Exec(ctx, `SELECT pg_advisory_lock($1)`, migrateAdvisoryLockKey); lockErr != nil {
+		return fmt.Errorf("acquire migration advisory lock: %w", lockErr)
+	}
+	defer releaseAdvisoryLock(ctx, conn, logger)
+	return fn(conn)
+}
+
+func releaseAdvisoryLock(ctx context.Context, db DBTX, logger *slog.Logger) {
+	// Use a non-canceled background context for unlocking if ctx expired
+	// mid-run; conn.Release() will also clean up on disconnect.
+	unlockCtx := context.WithoutCancel(ctx)
+	if _, unlockErr := db.Exec(unlockCtx, `SELECT pg_advisory_unlock($1)`, migrateAdvisoryLockKey); unlockErr != nil {
+		logger.WarnContext(unlockCtx, "failed to release migration advisory lock", slog.String("error", unlockErr.Error()))
+	}
 }
 
 func runMigrate(

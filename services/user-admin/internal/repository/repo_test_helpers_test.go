@@ -83,44 +83,48 @@ func assignRowValues(src, dest []any) error {
 	if len(src) != len(dest) {
 		return fmt.Errorf("column count mismatch: have %d, want %d", len(src), len(dest))
 	}
-	for i := range src {
-		dv := reflect.ValueOf(dest[i])
-		if dv.Kind() != reflect.Pointer || dv.IsNil() {
-			return fmt.Errorf("dest[%d] is not a non-nil pointer (%T)", i, dest[i])
+	for col, dst := range dest {
+		if err := assignColumnValue(col, src[col], dst); err != nil {
+			return err
 		}
-		target := dv.Elem()
-		val := src[i]
-		if val == nil {
-			target.Set(reflect.Zero(target.Type()))
-			continue
-		}
-		if ptrTarget := dv.Type().Elem(); ptrTarget.Kind() == reflect.Pointer {
-			if reflect.ValueOf(val).Kind() != reflect.Pointer {
-				elem := reflect.New(ptrTarget.Elem())
-				sv := reflect.ValueOf(val)
-				if sv.Type().AssignableTo(ptrTarget.Elem()) {
-					elem.Elem().Set(sv)
-				} else if sv.Type().ConvertibleTo(ptrTarget.Elem()) {
-					elem.Elem().Set(sv.Convert(ptrTarget.Elem()))
-				} else {
-					return fmt.Errorf("cannot box %T into %s at column %d", val, ptrTarget, i)
-				}
-				target.Set(elem)
-				continue
-			}
-		}
-		sv := reflect.ValueOf(val)
-		if sv.Type().AssignableTo(target.Type()) {
-			target.Set(sv)
-			continue
-		}
-		if sv.Type().ConvertibleTo(target.Type()) {
-			target.Set(sv.Convert(target.Type()))
-			continue
-		}
-		return fmt.Errorf("cannot assign %T to %s at column %d", val, target.Type(), i)
 	}
 	return nil
+}
+
+func assignColumnValue(col int, val, dst any) error {
+	ptrVal := reflect.ValueOf(dst)
+	if !ptrVal.IsValid() || ptrVal.Kind() != reflect.Pointer || ptrVal.IsNil() {
+		return fmt.Errorf("dest[%d] is not a non-nil pointer (%T)", col, dst)
+	}
+	slot := ptrVal.Elem()
+	if val == nil {
+		slot.SetZero()
+		return nil
+	}
+	if slot.Kind() == reflect.Pointer && reflect.TypeOf(val).Kind() != reflect.Pointer {
+		boxed := reflect.New(slot.Type().Elem())
+		if err := storeReflectScalar(col, val, boxed.Elem()); err != nil {
+			return err
+		}
+		slot.Set(boxed)
+		return nil
+	}
+	return storeReflectScalar(col, val, slot)
+}
+
+func storeReflectScalar(col int, val any, slot reflect.Value) error {
+	srcVal := reflect.ValueOf(val)
+	dstType := slot.Type()
+	switch {
+	case srcVal.Type().AssignableTo(dstType):
+		slot.Set(srcVal)
+		return nil
+	case srcVal.CanConvert(dstType):
+		slot.Set(srcVal.Convert(dstType))
+		return nil
+	default:
+		return fmt.Errorf("cannot assign %T to %s at column %d", val, dstType, col)
+	}
 }
 
 type sqlRule struct {

@@ -167,6 +167,20 @@ func TestPoolConfigMigrationAndKeysUnit(t *testing.T) {
 		t.Fatalf("runMigrate(#2) expected 0 new migrations, got (%+v, %v)", report2, err)
 	}
 
+	// Cover withAdvisoryLock and releaseAdvisoryLock error paths directly.
+	if lockErr := withAdvisoryLock(ctx, newScriptedDB(sqlRule{
+		contains: []string{"pg_advisory_lock"},
+		err:      errors.New("lock busy"),
+	}), slog.New(slog.DiscardHandler), func(txBeginner) error { return nil }); lockErr == nil {
+		t.Fatal("expected advisory lock acquisition error")
+	}
+	if unlockWarnErr := withAdvisoryLock(ctx, newScriptedDB(sqlRule{
+		contains: []string{"pg_advisory_unlock"},
+		err:      errors.New("unlock failed"),
+	}), slog.New(slog.DiscardHandler), func(txBeginner) error { return nil }); unlockWarnErr != nil {
+		t.Fatalf("unexpected error when unlock only warns: %v", unlockWarnErr)
+	}
+
 	loadedRing, err := LoadKeyRing(ctx, migDB, kek)
 	if err != nil {
 		t.Fatalf("LoadKeyRing: %v", err)
