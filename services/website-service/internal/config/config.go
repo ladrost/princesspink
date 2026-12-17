@@ -51,20 +51,12 @@ type OutboxConfig struct {
 
 // Validate checks positive timing bounds, batch limits, and stream naming.
 func (c OutboxConfig) Validate() error {
-	var errs []error
-	if c.PollInterval <= 0 {
-		errs = append(errs, fmt.Errorf("%w: OUTBOX_POLL_INTERVAL must be > 0 (got %s)", sharedcfg.ErrInvalidValue, c.PollInterval))
-	}
-	if c.BatchSize < 1 || c.BatchSize > maxOutboxBatchSize {
-		errs = append(errs, fmt.Errorf("%w: OUTBOX_BATCH_SIZE must be in [1, %d] (got %d)", sharedcfg.ErrInvalidValue, maxOutboxBatchSize, c.BatchSize))
-	}
-	if c.PublishTimeout <= 0 {
-		errs = append(errs, fmt.Errorf("%w: OUTBOX_PUBLISH_TIMEOUT must be > 0 (got %s)", sharedcfg.ErrInvalidValue, c.PublishTimeout))
-	}
-	if strings.TrimSpace(c.StreamName) == "" {
-		errs = append(errs, fmt.Errorf("%w: OUTBOX_STREAM_NAME must not be empty", sharedcfg.ErrInvalidValue))
-	}
-	return errors.Join(errs...)
+	return errors.Join(
+		checkPositiveDuration("OUTBOX_POLL_INTERVAL", c.PollInterval),
+		checkIntRange("OUTBOX_BATCH_SIZE", c.BatchSize, 1, maxOutboxBatchSize),
+		checkPositiveDuration("OUTBOX_PUBLISH_TIMEOUT", c.PublishTimeout),
+		checkNonBlankString("OUTBOX_STREAM_NAME", c.StreamName),
+	)
 }
 
 // UpstreamClientsConfig configures synchronous mTLS gRPC clients calling
@@ -174,14 +166,10 @@ type PortalConfig struct {
 
 // Validate enforces bounded portal snapshot TTLs and refresh deadlines.
 func (c PortalConfig) Validate() error {
-	var errs []error
-	if c.DefaultSnapshotTTL < minPortalTTL || c.DefaultSnapshotTTL > maxPortalTTL {
-		errs = append(errs, fmt.Errorf("%w: WEBSITE_PORTAL_SNAPSHOT_TTL must be in [%s, %s] (got %s)", sharedcfg.ErrInvalidValue, minPortalTTL, maxPortalTTL, c.DefaultSnapshotTTL))
-	}
-	if c.RefreshTimeout <= 0 || c.RefreshTimeout > maxCallTimeout {
-		errs = append(errs, fmt.Errorf("%w: WEBSITE_PORTAL_REFRESH_TIMEOUT must be in (0, %s] (got %s)", sharedcfg.ErrInvalidValue, maxCallTimeout, c.RefreshTimeout))
-	}
-	return errors.Join(errs...)
+	return errors.Join(
+		checkDurationRange("WEBSITE_PORTAL_SNAPSHOT_TTL", c.DefaultSnapshotTTL, minPortalTTL, maxPortalTTL),
+		checkDurationRange("WEBSITE_PORTAL_REFRESH_TIMEOUT", c.RefreshTimeout, time.Nanosecond, maxCallTimeout),
+	)
 }
 
 // GDPRConsumerConfig configures the durable JetStream pull consumer processing
@@ -212,20 +200,12 @@ func (c GDPRConsumerConfig) IsEnabled() bool {
 
 // Validate checks stream, consumer, batch, and polling timeout bounds.
 func (c GDPRConsumerConfig) Validate() error {
-	var errs []error
-	if strings.TrimSpace(c.StreamName) == "" {
-		errs = append(errs, fmt.Errorf("%w: WEBSITE_GDPR_STREAM_NAME must not be empty", sharedcfg.ErrInvalidValue))
-	}
-	if strings.TrimSpace(c.ConsumerName) == "" {
-		errs = append(errs, fmt.Errorf("%w: WEBSITE_GDPR_CONSUMER_NAME must not be empty", sharedcfg.ErrInvalidValue))
-	}
-	if c.BatchSize < 1 || c.BatchSize > maxGDPRConsumerBatch {
-		errs = append(errs, fmt.Errorf("%w: WEBSITE_GDPR_BATCH_SIZE must be in [1, %d] (got %d)", sharedcfg.ErrInvalidValue, maxGDPRConsumerBatch, c.BatchSize))
-	}
-	if c.PollTimeout <= 0 {
-		errs = append(errs, fmt.Errorf("%w: WEBSITE_GDPR_POLL_TIMEOUT must be > 0 (got %s)", sharedcfg.ErrInvalidValue, c.PollTimeout))
-	}
-	return errors.Join(errs...)
+	return errors.Join(
+		checkNonBlankString("WEBSITE_GDPR_STREAM_NAME", c.StreamName),
+		checkNonBlankString("WEBSITE_GDPR_CONSUMER_NAME", c.ConsumerName),
+		checkIntRange("WEBSITE_GDPR_BATCH_SIZE", c.BatchSize, 1, maxGDPRConsumerBatch),
+		checkPositiveDuration("WEBSITE_GDPR_POLL_TIMEOUT", c.PollTimeout),
+	)
 }
 
 // Config is the complete typed runtime configuration loaded by `website-service serve`.
@@ -317,4 +297,32 @@ func LoadMigrate(ctx context.Context, opts ...sharedcfg.Option) (MigrateConfig, 
 // LoadBootstrap populates and validates [BootstrapConfig] for `website-service bootstrap`.
 func LoadBootstrap(ctx context.Context, opts ...sharedcfg.Option) (BootstrapConfig, error) {
 	return sharedcfg.LoadWithOptions[BootstrapConfig](ctx, opts...)
+}
+
+func checkPositiveDuration(field string, val time.Duration) error {
+	if val <= 0 {
+		return fmt.Errorf("%w: %s must be > 0 (got %s)", sharedcfg.ErrInvalidValue, field, val)
+	}
+	return nil
+}
+
+func checkDurationRange(field string, val, minVal, maxVal time.Duration) error {
+	if val < minVal || val > maxVal {
+		return fmt.Errorf("%w: %s must be in [%s, %s] (got %s)", sharedcfg.ErrInvalidValue, field, minVal, maxVal, val)
+	}
+	return nil
+}
+
+func checkIntRange(field string, val, minVal, maxVal int) error {
+	if val < minVal || val > maxVal {
+		return fmt.Errorf("%w: %s must be in [%d, %d] (got %d)", sharedcfg.ErrInvalidValue, field, minVal, maxVal, val)
+	}
+	return nil
+}
+
+func checkNonBlankString(field, val string) error {
+	if strings.TrimSpace(val) == "" {
+		return fmt.Errorf("%w: %s must not be empty", sharedcfg.ErrInvalidValue, field)
+	}
+	return nil
 }

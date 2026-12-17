@@ -62,58 +62,57 @@ func randHexSecret(t *testing.T, nBytes int) string {
 	return hex.EncodeToString(b)
 }
 
-func startPostgres19(ctx context.Context, t *testing.T, superPass string) (string, int, func()) {
+func containerEndpoint(ctx context.Context, t *testing.T, ctr testcontainers.Container, containerPort string) (string, int) {
+	t.Helper()
+	testcontainers.CleanupContainer(t, ctr)
+
+	host, err := ctr.Host(ctx)
+	if err != nil {
+		t.Fatalf("container host: %v", err)
+	}
+	mapped, err := ctr.MappedPort(ctx, containerPort)
+	if err != nil {
+		t.Fatalf("container port %s: %v", containerPort, err)
+	}
+	port, err := strconv.Atoi(mapped.Port())
+	if err != nil {
+		t.Fatalf("parse mapped port %q: %v", mapped.Port(), err)
+	}
+	return host, port
+}
+
+func startPostgres19(ctx context.Context, t *testing.T, superPass string) (string, int) {
 	t.Helper()
 
-	ctr, err := testcontainers.Run(
-		ctx,
-		"postgres:19-alpine",
-		testcontainers.WithExposedPorts("5432/tcp"),
-		testcontainers.WithEnv(map[string]string{
-			"POSTGRES_DB":          intPGDBName,
-			"POSTGRES_USER":        "postgres",
-			"POSTGRES_PASSWORD":    superPass,
-			"POSTGRES_INITDB_ARGS": "--data-checksums --encoding=UTF8 --locale=C.UTF-8",
-		}),
-		testcontainers.WithCmd(
-			"postgres",
-			"-c", "io_method=worker",
-			"-c", "io_min_workers=2",
-			"-c", "io_max_workers=4",
-		),
-		testcontainers.WithWaitStrategy(
-			wait.ForLog("database system is ready to accept connections").
+	ctr, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
+		ContainerRequest: testcontainers.ContainerRequest{
+			Image:        "postgres:19-alpine",
+			ExposedPorts: []string{"5432/tcp"},
+			Env: map[string]string{
+				"POSTGRES_DB":          intPGDBName,
+				"POSTGRES_USER":        "postgres",
+				"POSTGRES_PASSWORD":    superPass,
+				"POSTGRES_INITDB_ARGS": "--data-checksums --encoding=UTF8 --locale=C.UTF-8",
+			},
+			Cmd: []string{
+				"postgres",
+				"-c", "io_method=worker",
+				"-c", "io_min_workers=2",
+				"-c", "io_max_workers=4",
+			},
+			WaitingFor: wait.ForLog("database system is ready to accept connections").
 				WithOccurrence(2).
-				WithStartupTimeout(90*time.Second),
-		),
-	)
+				WithStartupTimeout(90 * time.Second),
+		},
+		Started: true,
+	})
 	if err != nil {
 		t.Fatalf("start postgres:19-alpine container: %v", err)
 	}
-
-	h, err := ctr.Host(ctx)
-	if err != nil {
-		_ = testcontainers.TerminateContainer(ctr)
-		t.Fatalf("postgres host: %v", err)
-	}
-	mp, err := ctr.MappedPort(ctx, "5432/tcp")
-	if err != nil {
-		_ = testcontainers.TerminateContainer(ctr)
-		t.Fatalf("postgres port: %v", err)
-	}
-	port, err := strconv.Atoi(mp.Port())
-	if err != nil {
-		_ = testcontainers.TerminateContainer(ctr)
-		t.Fatalf("parse postgres port: %v", err)
-	}
-	return h, port, func() {
-		if termErr := testcontainers.TerminateContainer(ctr); termErr != nil {
-			t.Logf("terminate postgres container: %v", termErr)
-		}
-	}
+	return containerEndpoint(ctx, t, ctr, "5432/tcp")
 }
 
-func startNATSJetStream(ctx context.Context, t *testing.T) (string, func()) {
+func startNATSJetStream(ctx context.Context, t *testing.T) string {
 	t.Helper()
 
 	ctr, err := testcontainers.Run(
@@ -126,22 +125,8 @@ func startNATSJetStream(ctx context.Context, t *testing.T) (string, func()) {
 	if err != nil {
 		t.Fatalf("start nats:2-alpine container: %v", err)
 	}
-
-	h, err := ctr.Host(ctx)
-	if err != nil {
-		_ = testcontainers.TerminateContainer(ctr)
-		t.Fatalf("nats host: %v", err)
-	}
-	mp, err := ctr.MappedPort(ctx, "4222/tcp")
-	if err != nil {
-		_ = testcontainers.TerminateContainer(ctr)
-		t.Fatalf("nats port: %v", err)
-	}
-	return fmt.Sprintf("nats://%s:%s", h, mp.Port()), func() {
-		if termErr := testcontainers.TerminateContainer(ctr); termErr != nil {
-			t.Logf("terminate nats container: %v", termErr)
-		}
-	}
+	host, port := containerEndpoint(ctx, t, ctr, "4222/tcp")
+	return fmt.Sprintf("nats://%s:%d", host, port)
 }
 
 func poolForRole(ctx context.Context, t *testing.T, host string, port int, user, pass string) *pgxpool.Pool {
@@ -213,11 +198,8 @@ func TestWebsiteMigrationsConstraintsBootstrapEncryptionAndOutbox(t *testing.T) 
 	migPass := randHexSecret(t, 16)
 	appPass := randHexSecret(t, 16)
 
-	pgHost, pgPort, pgCleanup := startPostgres19(ctx, t, superPass)
-	defer pgCleanup()
-
-	natsURL, natsCleanup := startNATSJetStream(ctx, t)
-	defer natsCleanup()
+	pgHost, pgPort := startPostgres19(ctx, t, superPass)
+	natsURL := startNATSJetStream(ctx, t)
 
 	superPool := poolForRole(ctx, t, pgHost, pgPort, "postgres", superPass)
 	defer superPool.Close()

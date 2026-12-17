@@ -75,16 +75,9 @@ func ensureActiveSchemaDEK(
 	kek *crypto.KEKPrivateKey,
 	aeadAlg sharedcfg.AEADAlgorithm,
 ) (SchemaKeyRecord, error) {
-	if db == nil {
-		return SchemaKeyRecord{}, fmt.Errorf("%w: database handle is nil", domain.ErrInvalidArgument)
-	}
-	if kek == nil {
-		return SchemaKeyRecord{}, fmt.Errorf("%w: root KEK is nil", domain.ErrInvalidArgument)
-	}
-
-	alg, err := crypto.ParseAlgorithm(aeadAlg.String())
+	alg, err := validateKeyProvisioningArgs(db, kek, aeadAlg)
 	if err != nil {
-		return SchemaKeyRecord{}, fmt.Errorf("parse aead algorithm: %w", err)
+		return SchemaKeyRecord{}, err
 	}
 
 	existing, found, err := loadActiveKeyRow(ctx, db)
@@ -92,12 +85,38 @@ func ensureActiveSchemaDEK(
 		return SchemaKeyRecord{}, err
 	}
 	if found {
-		if verifyErr := verifyWrappedSchemaDEK(kek, existing.keyVersion, existing.wrappedDEK); verifyErr != nil {
-			return SchemaKeyRecord{}, verifyErr
-		}
-		return existing.record, nil
+		return verifyExistingSchemaKey(kek, existing)
 	}
+	return createInitialSchemaKey(ctx, db, kek, alg)
+}
 
+func validateKeyProvisioningArgs(db DBTX, kek *crypto.KEKPrivateKey, aeadAlg sharedcfg.AEADAlgorithm) (crypto.Algorithm, error) {
+	if db == nil {
+		return 0, fmt.Errorf("%w: database handle is nil", domain.ErrInvalidArgument)
+	}
+	if kek == nil {
+		return 0, fmt.Errorf("%w: root KEK is nil", domain.ErrInvalidArgument)
+	}
+	alg, err := crypto.ParseAlgorithm(aeadAlg.String())
+	if err != nil {
+		return 0, fmt.Errorf("parse aead algorithm: %w", err)
+	}
+	return alg, nil
+}
+
+func verifyExistingSchemaKey(kek *crypto.KEKPrivateKey, existing encryptionKeyRow) (SchemaKeyRecord, error) {
+	if err := verifyWrappedSchemaDEK(kek, existing.keyVersion, existing.wrappedDEK); err != nil {
+		return SchemaKeyRecord{}, err
+	}
+	return existing.record, nil
+}
+
+func createInitialSchemaKey(
+	ctx context.Context,
+	db DBTX,
+	kek *crypto.KEKPrivateKey,
+	alg crypto.Algorithm,
+) (SchemaKeyRecord, error) {
 	freshDEK, err := crypto.GenerateDEK()
 	if err != nil {
 		return SchemaKeyRecord{}, fmt.Errorf("generate schema dek: %w", err)
@@ -130,11 +149,7 @@ func ensureActiveSchemaDEK(
 	if err != nil {
 		return SchemaKeyRecord{}, fmt.Errorf("initialize website.encryption_keys: %w", mapPGError(err))
 	}
-
-	if err := verifyWrappedSchemaDEK(kek, row.keyVersion, row.wrappedDEK); err != nil {
-		return SchemaKeyRecord{}, err
-	}
-	return row.record, nil
+	return verifyExistingSchemaKey(kek, row)
 }
 
 // LoadKeyRing loads all versioned DEKs from website.encryption_keys, unwraps
