@@ -23,7 +23,14 @@ if [ "$(id -u)" = '0' ]; then
         for secret_name in \
             pg-superuser-password \
             user-admin-migrator-password \
-            user-admin-app-password; do
+            user-admin-app-password \
+            website-migrator-password \
+            website-app-password \
+            chat-migrator-password \
+            chat-world-registry-app-password \
+            chat-service-app-password \
+            character-registry-migrator-password \
+            character-registry-app-password; do
             src="/run/secrets/${secret_name}"
             dst="/run/pp-secrets/${secret_name}"
             if [ ! -s "${src}" ]; then

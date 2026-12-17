@@ -79,11 +79,21 @@ ensure_literal_secret_file() {
 
 CREATED_COUNT=0
 
-# Local PostgreSQL 19+ superuser and least-privilege user_admin role passwords
+# Local PostgreSQL 19+ superuser and least-privilege domain role passwords
 # (256-bit CSPRNG hex; ADR-0001, ADR-0017).
 ensure_secret_file "pg-superuser-password" 32
-ensure_secret_file "user-admin-migrator-password" 32
-ensure_secret_file "user-admin-app-password" 32
+for pg_role_secret in \
+    user-admin-migrator-password \
+    user-admin-app-password \
+    website-migrator-password \
+    website-app-password \
+    chat-migrator-password \
+    chat-world-registry-app-password \
+    chat-service-app-password \
+    character-registry-migrator-password \
+    character-registry-app-password; do
+    ensure_secret_file "${pg_role_secret}" 32
+done
 
 # Local NATS JetStream native AES-256 disk encryption key (256-bit CSPRNG hex;
 # ADR-0024).
@@ -106,6 +116,17 @@ elif command -v go >/dev/null 2>&1; then
 else
     echo "Error: go toolchain is required to initialize '${JWT_KEY_PATH}' (ML-DSA-65 PEM)." >&2
     exit 1
+fi
+
+# Local FIPS 204 ML-DSA-65 reference SQLite dataset signing key PEM (ADR-0024,
+# P2-02). Stored strictly outside Git for local `make refdata-build`.
+REFDATA_KEY_PATH="${SECRETS_DIR}/refdata-signing-key"
+if [ -s "${REFDATA_KEY_PATH}" ]; then
+    chmod 0600 "${REFDATA_KEY_PATH}"
+elif command -v go >/dev/null 2>&1 && [ -f "${REPO_ROOT}/tools/refdata/go.mod" ]; then
+    (cd "${REPO_ROOT}/tools/refdata" && GOWORK=off go run ./cmd/refdata init-key --out "${REFDATA_KEY_PATH}" >/dev/null)
+    chmod 0600 "${REFDATA_KEY_PATH}"
+    CREATED_COUNT=$((CREATED_COUNT + 1))
 fi
 
 # Isolated per-bounded-context synthetic Root KEK files for ADR-0024 parity

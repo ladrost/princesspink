@@ -1,0 +1,11 @@
+{
+  "kind": "kv",
+  "bucket": "ECO_STATE",
+  "description": "PrincessPink Eco Modus ephemeral tier readiness cache (SLEEPING..READY, zero PII; ADR-0018, ADR-0024).",
+  "history": 5,
+  "storage": "file",
+  "ttl": "24h",
+  "replicas": 1,
+  "max_value_size": 65536,
+  "max_bucket_size": 33554432
+}

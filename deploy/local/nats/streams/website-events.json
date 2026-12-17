@@ -1,0 +1,22 @@
+{
+  "name": "WEBSITE_EVENTS",
+  "description": "PrincessPink website-service static page publication, rollback, and portal snapshot refresh events (ADR-0013, ADR-0024).",
+  "subjects": [
+    "website.>"
+  ],
+  "retention": "limits",
+  "max_consumers": -1,
+  "max_msgs": -1,
+  "max_msgs_per_subject": -1,
+  "max_bytes": 134217728,
+  "max_age": 1209600000000000,
+  "max_msg_size": 1048576,
+  "storage": "file",
+  "num_replicas": 1,
+  "discard": "old",
+  "duplicate_window": 120000000000,
+  "allow_direct": true,
+  "deny_delete": false,
+  "deny_purge": false,
+  "allow_rollup_hdrs": false
+}

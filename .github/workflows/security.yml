@@ -57,7 +57,7 @@ jobs:
 
           modules = sorted(
               os.path.dirname(p)
-              for p in (glob.glob("libs/*/go.mod") + glob.glob("services/*/go.mod"))
+              for p in (glob.glob("libs/*/go.mod") + glob.glob("services/*/go.mod") + glob.glob("tools/*/go.mod"))
           )
           services = sorted(
               os.path.basename(os.path.dirname(p))
@@ -93,6 +93,8 @@ jobs:
             libs/*/go.sum
             services/*/go.mod
             services/*/go.sum
+            tools/*/go.mod
+            tools/*/go.sum
 
       - name: Cache Go linter and vulnerability tooling
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -157,6 +159,8 @@ jobs:
             libs/*/go.sum
             services/*/go.mod
             services/*/go.sum
+            tools/*/go.mod
+            tools/*/go.sum
 
       - name: Pre-download Go dependencies for standalone modules
         run: make deps

@@ -82,6 +82,7 @@ wait_for_completed() {
 }
 
 wait_for_healthy "postgres"
+wait_for_completed "postgres-init"
 wait_for_healthy "nats"
 wait_for_completed "nats-init"
 
@@ -96,8 +97,8 @@ if [ -n "$(container_id_for "prometheus")" ]; then
 fi
 
 echo "==> [dev-up] local Linux stack is ready:"
-echo "    PostgreSQL 19+ : 127.0.0.1:${POSTGRES_PORT:-5432} (db=princesspink, schema=user_admin)"
-echo "    NATS JetStream : nats://127.0.0.1:${NATS_PORT:-4222} (monitor http://127.0.0.1:${NATS_MONITOR_PORT:-8222}, stream=USERS_GOVERNANCE)"
+echo "    PostgreSQL 19+ : 127.0.0.1:${POSTGRES_PORT:-5432} (db=princesspink, schemas=user_admin,website,chat,character_registry)"
+echo "    NATS JetStream : nats://127.0.0.1:${NATS_PORT:-4222} (monitor http://127.0.0.1:${NATS_MONITOR_PORT:-8222}, streams=6, kv=ECO_STATE)"
 if [ -n "$(container_id_for "user-admin")" ]; then
     echo "    user-admin     : 127.0.0.1:${USER_ADMIN_GRPC_PORT:-50051} (gRPC) / http://127.0.0.1:${USER_ADMIN_ADMIN_PORT:-9090} (health/metrics)"
 fi
