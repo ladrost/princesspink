@@ -7,6 +7,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ## [Unreleased]
 
 <!-- Move entries into a dated release section when bumping libs/proto/VERSION. -->
+
+## [0.2.0] - 2026-12-17
+
+### Added
+
+- **Phase 2 Contract-First Freeze (`P2-01`, `#165`):** Promoted all Phase 2 wire and NATS JetStream event schemas into `libs/proto` with `buf` (`STANDARD` + `COMMENTS`) validation, `FILE` backward-compatibility checks, and committed Go stubs under `gen/go/`:
+  - **`princesspink.useradmin.v1`:** Added `AUTHORIZATION_ACTION_STATS_CHANGE_REQUEST_SUBMIT` (`SCIENTIST`) and `AUTHORIZATION_ACTION_STATS_CHANGE_REQUEST_REVIEW` (MFA-verified `SYSTEM_ADMIN`) ahead of Phase 4 (`ADR-0015`, `docs/BIOLOGY_SCIENTIST_GUIDE.md`).
+  - **`princesspink.website.v1`:** Defined `WebsiteService` (strict 3-page `PublicSystemPageType` for `/`, `/imprint`, `/privacy` with strong `ETag` and `content_sha384`, authenticated `/pages/:slug` RBAC serving, `/portal/*` snapshot buffering, `SYSTEM_ADMIN` draft/preview/publish/rollback/unpublish lifecycle, and GDPR `CollectUserDataExport`) plus `WEBSITE_EVENTS` payloads (`website.page.published`, `website.page.rolled_back`, `website.service_results.refreshed`).
+  - **`princesspink.chat.v1`:** Defined `ChatWorldRegistryService` (`ListWorldServers`, `GetWorldServer`, `RecommendWorldServer`, `GetWorldServerOccupancy`, `UpdateWorldServerOccupancy`, `SetWorldServerStatus`), `ChatService` (`SendMessage`, live `SwitchWorldServer`, `GetActiveWorldServer`, `FetchChannelHistory`, `ListUserChannels`, `MarkChannelRead`, global `BlockUser`/`UnblockUser`/`ListBlockedUsers`/`CheckUsersBlocked`, `ModerateMessage`, and GDPR `CollectUserDataExport`), plus strictly non-PII `CHAT_WORLD`/`CHAT_GROUP`/`CHAT_DM` NATS payloads (`chat.message.created`, `chat.world.switched`, `chat.world_server.status_changed`, `chat.user.blocked`, `chat.message.moderated`, `chat.user.erasure_redacted`).
+  - **`princesspink.character.v1`:** Defined `CharacterRegistryService` (as-of `GetCharacterStateAtSimTick`, `ValidateSimulationPairAndTimelines` enforcing strictly two scalar UUID fields `male_character_id` & `female_character_id`, 6-gate `ValidateFemaleBiologicalWindow`, authoritative lazy `EvaluateDesireState` with `GROUP_DESIRE_CHECKPOINT` & `ADR-0021` `comfort_factor`/`partner_breast_affinity`, era-liveness & NPC eligibility checks, audited `LIVE_PRIMARY` weight/health/medication RPCs, `ClaimUnownedNpc`, `ResolveOwnershipAgreement`, `SealGroupTransfersIrreversible`, and `CollectUserDataExport`), `LineageService` (enforcing compile-time `oneof node { OwnedLineageNode owned = 1; RedactedLineageNode redacted = 2; }` where `RedactedLineageNode` carries strictly `(uuid, name, date_of_birth)` only), `CharacterTransferService` (`GIFT`/`REQUEST`, dual acceptance, lazy 7d expiry, 3x initiator-only prolongation, Group-scoped GM reversal), `SheetAggregatorService`, `PortraitRendererService` (structurally zero breast-attribute fields), and strictly non-PII `SIMULATION_LIFECYCLE` (`character.*`, `character.transfer.*`) events.
+  - **`princesspink.attribute.v1` & `princesspink.gamification.v1`:** Defined universal `AttributeCalculatorService.Calculate` (typed `CharacterStateSnapshot`, `DiscoveryMode`, `PortraitTraitVector` isolating `attr-portrait-traits` from `attr-breast-size`, `DesirePointsSnapshot`, `BreastProfileSnapshot`, `AdndReproductionScore`) and read-only `GamificationReaderService` (`GetCharacterChronicleSummary`, `GetDynastyAlmanac` preserving 3-field cross-owner redaction).
+- Added comprehensive Phase 2 `grpcutil` loopback server/client and `protoreflect` structural invariant & non-PII event tests (`grpcutil/phase2_contracts_test.go`).
 ## [0.1.4] - 2026-12-13
 
 ### Changed
@@ -39,7 +51,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Promoted `buf`-governed Protobuf schemas (`princesspink.common.v1` and `princesspink.useradmin.v1` including `AuthService`, `UserService`, `GdprService`, `RoleGovernanceService`, `EcoPolicyService`, `GroupService`, `AuthorizationService`, and strictly non-PII `USERS_GOVERNANCE` events) with committed Go stubs under `gen/go/`.
 - Shared `grpcutil` server/client factories enforcing cloud Post-Quantum Hybrid mTLS (`TLS 1.3`, rejecting `insecure.NewCredentials()` and classical-only curve overrides), `otelgrpc` / `grpclog` interceptors, correlation/version metadata propagation, panic recovery, default client call deadlines, `grpc.health.v1.Health` drain hooks, `local`/`dev`-only reflection, and compulsory `ADR-0014` docs with runnable `Example*` tests.
 
-[Unreleased]: https://github.com/ladrost/princesspink/compare/libs/proto/v0.1.4...HEAD
+[Unreleased]: https://github.com/ladrost/princesspink/compare/libs/proto/v0.2.0...HEAD
+[0.2.0]: https://github.com/ladrost/princesspink/compare/libs/proto/v0.1.4...libs/proto/v0.2.0
 [0.1.4]: https://github.com/ladrost/princesspink/compare/libs/proto/v0.1.3...libs/proto/v0.1.4
 [0.1.3]: https://github.com/ladrost/princesspink/compare/libs/proto/v0.1.2...libs/proto/v0.1.3
 [0.1.2]: https://github.com/ladrost/princesspink/compare/libs/proto/v0.1.1...libs/proto/v0.1.2

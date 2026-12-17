@@ -1,0 +1,133 @@
+// SPDX-License-Identifier: BSD-3-Clause
+
+// Package princesspink.chat.v1 defines the non-PII NATS JetStream domain event
+// payloads emitted via chat.outbox_events on streams CHAT_WORLD, CHAT_GROUP, and
+// CHAT_DM (ADR-0002, ADR-0005, ADR-0014, ADR-0024, ADR-0025). Event payloads
+// strictly omit raw chat message text and user PII; real-time consumers fetch
+// authorized decrypted content over mTLS ChatService RPCs.
+syntax = "proto3";
+
+package princesspink.chat.v1;
+
+import "google/protobuf/timestamp.proto";
+import "princesspink/chat/v1/chat.proto";
+import "princesspink/common/v1/common.proto";
+
+option go_package = "github.com/ladrost/princesspink/libs/proto/gen/go/princesspink/chat/v1;chatv1";
+
+// ChatMessageCreatedEvent is published on subjects "chat.world.<world_server_id>",
+// "chat.group.<group_id>", "chat.dm.<dm_user_low_id>.<dm_user_high_id>", or
+// "chat.message.created" when chat-service commits a message. Never embeds raw text.
+message ChatMessageCreatedEvent {
+  // message_id is the time-ordered UUIDv7 of the newly persisted message.
+  princesspink.common.v1.Uuid message_id = 1;
+  // channel_id is the UUIDv7 of the target ChatChannel.
+  princesspink.common.v1.Uuid channel_id = 2;
+  // channel_type distinguishes GLOBAL, GROUP, and DIRECT delivery.
+  ChannelType channel_type = 3;
+  // world_server_id is set when channel_type is CHANNEL_TYPE_GLOBAL.
+  optional princesspink.common.v1.Uuid world_server_id = 4;
+  // group_id is set when channel_type is CHANNEL_TYPE_GROUP.
+  optional princesspink.common.v1.Uuid group_id = 5;
+  // dm_user_low_id is set when channel_type is CHANNEL_TYPE_DIRECT.
+  optional princesspink.common.v1.Uuid dm_user_low_id = 6;
+  // dm_user_high_id is set when channel_type is CHANNEL_TYPE_DIRECT.
+  optional princesspink.common.v1.Uuid dm_user_high_id = 7;
+  // sender_user_id is the non-PII UUIDv7 of the message author.
+  princesspink.common.v1.Uuid sender_user_id = 8;
+  // message_kind classifies USER_TEXT, TABLETOP_EVENT_CARD, or SYSTEM_NOTICE.
+  MessageKind message_kind = 9;
+  // body_char_len records the persisted character length (zero plaintext body embedded).
+  int32 body_char_len = 10;
+  // is_redacted indicates whether the message was created already redacted.
+  bool is_redacted = 11;
+  // sent_at is the UTC timestamp when the message committed.
+  google.protobuf.Timestamp sent_at = 12;
+}
+
+// ChatWorldSwitchedEvent is published on subject "chat.world.switched" when a user
+// switches active World Chat Servers live without dropping Group or DM streams.
+message ChatWorldSwitchedEvent {
+  // user_id is the non-PII UUIDv7 of the user switching realms.
+  princesspink.common.v1.Uuid user_id = 1;
+  // previous_world_server_id identifies the prior World Server, if previously selected.
+  optional princesspink.common.v1.Uuid previous_world_server_id = 2;
+  // target_world_server_id identifies the newly active World Server.
+  princesspink.common.v1.Uuid target_world_server_id = 3;
+  // switched_at is the UTC timestamp when the preference change committed.
+  google.protobuf.Timestamp switched_at = 4;
+}
+
+// ChatWorldServerStatusChangedEvent is published on subject "chat.world_server.status_changed"
+// whenever a World Chat Server transitions operational status or PopulationBand.
+message ChatWorldServerStatusChangedEvent {
+  // world_server_id is the UUIDv7 of the World Chat Server.
+  princesspink.common.v1.Uuid world_server_id = 1;
+  // slug is the unique machine slug of the World Chat Server.
+  string slug = 2;
+  // previous_status is the prior WorldServerStatus.
+  WorldServerStatus previous_status = 3;
+  // new_status is the updated WorldServerStatus.
+  WorldServerStatus new_status = 4;
+  // population_band is the updated low-cardinality occupancy bucket.
+  PopulationBand population_band = 5;
+  // active_occupancy is the updated connected session count.
+  int32 active_occupancy = 6;
+  // max_capacity is the configured capacity ceiling.
+  int32 max_capacity = 7;
+  // changed_at is the UTC timestamp when the status transition occurred.
+  google.protobuf.Timestamp changed_at = 8;
+}
+
+// ChatUserBlockedEvent is published on subject "chat.user.blocked" when a user creates,
+// updates, or removes a global block or mute across World Chat Servers.
+message ChatUserBlockedEvent {
+  // blocker_user_id is the non-PII UUIDv7 of the initiating user.
+  princesspink.common.v1.Uuid blocker_user_id = 1;
+  // blocked_user_id is the non-PII UUIDv7 of the target user.
+  princesspink.common.v1.Uuid blocked_user_id = 2;
+  // scope identifies BLOCK or MUTE.
+  BlockScope scope = 3;
+  // blocked is true when the block/mute was activated and false when removed.
+  bool blocked = 4;
+  // occurred_at is the UTC timestamp when the change committed.
+  google.protobuf.Timestamp occurred_at = 5;
+}
+
+// ChatMessageModeratedEvent is published on subject "chat.message.moderated" when
+// an authorized moderator or safety filter acts on a message or Group participant.
+message ChatMessageModeratedEvent {
+  // moderation_log_id is the UUIDv7 of the immutable chat.moderation_logs entry.
+  princesspink.common.v1.Uuid moderation_log_id = 1;
+  // channel_id is the UUIDv7 of the affected ChatChannel.
+  princesspink.common.v1.Uuid channel_id = 2;
+  // message_id optionally identifies the moderated message.
+  optional princesspink.common.v1.Uuid message_id = 3;
+  // actor_user_id is the non-PII UUIDv7 of the moderator or reporter.
+  princesspink.common.v1.Uuid actor_user_id = 4;
+  // target_user_id optionally identifies the target user.
+  optional princesspink.common.v1.Uuid target_user_id = 5;
+  // action classifies the ModerationAction recorded.
+  ModerationAction action = 6;
+  // occurred_at is the UTC timestamp when the moderation log committed.
+  google.protobuf.Timestamp occurred_at = 7;
+}
+
+// ChatUserErasureRedactedEvent is published on subject "chat.user.erasure_redacted" once
+// chat-service completes GDPR Art. 17 sent-message redaction and preference deletion (ADR-0025).
+message ChatUserErasureRedactedEvent {
+  // gdpr_request_id is the UUIDv7 of the ERASURE GdprRequest fulfilled.
+  princesspink.common.v1.Uuid gdpr_request_id = 1;
+  // erased_user_id is the non-PII UUIDv7 of the erased account.
+  princesspink.common.v1.Uuid erased_user_id = 2;
+  // redacted_message_count is the number of sent chat.messages rows redacted to "[erased]".
+  int32 redacted_message_count = 3;
+  // deleted_preference_count is the number of user_world_preferences rows deleted.
+  int32 deleted_preference_count = 4;
+  // deleted_block_count is the number of user_blocks rows deleted.
+  int32 deleted_block_count = 5;
+  // deleted_read_marker_count is the number of channel_read_markers rows deleted.
+  int32 deleted_read_marker_count = 6;
+  // redacted_at is the UTC timestamp when GDPR redaction committed.
+  google.protobuf.Timestamp redacted_at = 7;
+}

@@ -1,0 +1,85 @@
+// SPDX-License-Identifier: BSD-3-Clause
+
+// Package princesspink.website.v1 defines the non-PII NATS JetStream domain
+// event payloads emitted via website.outbox_events on stream WEBSITE_EVENTS
+// (ADR-0005, ADR-0013, ADR-0014, ADR-0024).
+syntax = "proto3";
+
+package princesspink.website.v1;
+
+import "google/protobuf/timestamp.proto";
+import "princesspink/common/v1/common.proto";
+import "princesspink/website/v1/website.proto";
+
+option go_package = "github.com/ladrost/princesspink/libs/proto/gen/go/princesspink/website/v1;websitev1";
+
+// WebsitePagePublishedEvent is published on subject "website.page.published" when
+// an MFA-verified SYSTEM_ADMIN publishes a revision in website-service (ADR-0013).
+message WebsitePagePublishedEvent {
+  // page_id is the UUIDv7 of the published StaticPage.
+  princesspink.common.v1.Uuid page_id = 1;
+  // slug is the page URL slug ("landing", "imprint", "privacy", or custom slug).
+  string slug = 2;
+  // page_type classifies the published page.
+  PageType page_type = 3;
+  // locale identifies the BCP-47 language code.
+  string locale = 4;
+  // access_scope indicates PUBLIC (3 system pages only) vs. AUTHENTICATED_RBAC.
+  PageAccessScope access_scope = 5;
+  // revision_id is the UUIDv7 of the sealed PUBLISHED PageRevision.
+  princesspink.common.v1.Uuid revision_id = 6;
+  // revision_number is the monotonic revision number published.
+  int32 revision_number = 7;
+  // etag is the strong HTTP ETag validator for cache invalidation.
+  string etag = 8;
+  // content_sha384 is the 96-char hex SHA-384 digest of the published payload.
+  string content_sha384 = 9;
+  // published_by_user_id is the non-PII UUIDv7 of the SYSTEM_ADMIN who published.
+  princesspink.common.v1.Uuid published_by_user_id = 10;
+  // published_at is the UTC timestamp when publication committed.
+  google.protobuf.Timestamp published_at = 11;
+}
+
+// WebsitePageRolledBackEvent is published on subject "website.page.rolled_back" when
+// an MFA-verified SYSTEM_ADMIN restores publication to an earlier PUBLISHED revision.
+message WebsitePageRolledBackEvent {
+  // page_id is the UUIDv7 of the rolled-back StaticPage.
+  princesspink.common.v1.Uuid page_id = 1;
+  // slug is the page URL slug.
+  string slug = 2;
+  // page_type classifies the page.
+  PageType page_type = 3;
+  // locale identifies the BCP-47 language code.
+  string locale = 4;
+  // previous_revision_id is the UUIDv7 of the superseded publication revision.
+  princesspink.common.v1.Uuid previous_revision_id = 5;
+  // restored_revision_id is the UUIDv7 of the restored PUBLISHED revision.
+  princesspink.common.v1.Uuid restored_revision_id = 6;
+  // restored_revision_number is the monotonic revision number restored.
+  int32 restored_revision_number = 7;
+  // etag is the strong HTTP ETag validator of the restored revision.
+  string etag = 8;
+  // content_sha384 is the SHA-384 digest of the restored revision.
+  string content_sha384 = 9;
+  // rolled_back_by_user_id is the non-PII UUIDv7 of the SYSTEM_ADMIN who enacted rollback.
+  princesspink.common.v1.Uuid rolled_back_by_user_id = 10;
+  // rolled_back_at is the UTC timestamp when the rollback committed.
+  google.protobuf.Timestamp rolled_back_at = 11;
+}
+
+// WebsiteServiceResultsRefreshedEvent is published on subject "website.service_results.refreshed"
+// whenever a buffered /portal/* snapshot in website.service_result_snapshots refreshes.
+message WebsiteServiceResultsRefreshedEvent {
+  // snapshot_id is the UUIDv7 of the updated website.service_result_snapshots row.
+  princesspink.common.v1.Uuid snapshot_id = 1;
+  // widget_key identifies the refreshed portal widget slot.
+  PortalWidgetKey widget_key = 2;
+  // source_service names the originating microservice.
+  string source_service = 3;
+  // content_sha384 is the SHA-384 digest of the refreshed snapshot payload.
+  string content_sha384 = 4;
+  // refreshed_at is the UTC timestamp when refresh committed.
+  google.protobuf.Timestamp refreshed_at = 5;
+  // expires_at is the UTC freshness deadline.
+  google.protobuf.Timestamp expires_at = 6;
+}

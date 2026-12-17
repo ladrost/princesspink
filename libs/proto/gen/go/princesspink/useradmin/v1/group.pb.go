@@ -267,6 +267,10 @@ const (
 	AuthorizationAction_AUTHORIZATION_ACTION_GDPR_SELF_SERVICE AuthorizationAction = 24
 	// AUTHORIZATION_ACTION_GDPR_ADMIN_MANAGE authorizes MFA-verified SYSTEM_ADMIN / DPO GDPR DSR oversight on /admin/users/gdpr* with fresh <= 5 min MFA step-up for resolutions and offline BANNED-user DSR fulfillment (ADR-0025).
 	AuthorizationAction_AUTHORIZATION_ACTION_GDPR_ADMIN_MANAGE AuthorizationAction = 25
+	// AUTHORIZATION_ACTION_STATS_CHANGE_REQUEST_SUBMIT authorizes SCIENTIST-only literature-cited Research Change-Request submissions on /science/change-requests* without mutating live simulation parameters (ADR-0015, docs/BIOLOGY_SCIENTIST_GUIDE.md).
+	AuthorizationAction_AUTHORIZATION_ACTION_STATS_CHANGE_REQUEST_SUBMIT AuthorizationAction = 26
+	// AUTHORIZATION_ACTION_STATS_CHANGE_REQUEST_REVIEW authorizes MFA-verified SYSTEM_ADMIN triage and release status updates on /admin/science-requests* (ADR-0015, docs/BIOLOGY_SCIENTIST_GUIDE.md).
+	AuthorizationAction_AUTHORIZATION_ACTION_STATS_CHANGE_REQUEST_REVIEW AuthorizationAction = 27
 )
 
 // Enum value maps for AuthorizationAction.
@@ -298,6 +302,8 @@ var (
 		23: "AUTHORIZATION_ACTION_ADMIN_USERS_MANAGE",
 		24: "AUTHORIZATION_ACTION_GDPR_SELF_SERVICE",
 		25: "AUTHORIZATION_ACTION_GDPR_ADMIN_MANAGE",
+		26: "AUTHORIZATION_ACTION_STATS_CHANGE_REQUEST_SUBMIT",
+		27: "AUTHORIZATION_ACTION_STATS_CHANGE_REQUEST_REVIEW",
 	}
 	AuthorizationAction_value = map[string]int32{
 		"AUTHORIZATION_ACTION_UNSPECIFIED":                  0,
@@ -326,6 +332,8 @@ var (
 		"AUTHORIZATION_ACTION_ADMIN_USERS_MANAGE":           23,
 		"AUTHORIZATION_ACTION_GDPR_SELF_SERVICE":            24,
 		"AUTHORIZATION_ACTION_GDPR_ADMIN_MANAGE":            25,
+		"AUTHORIZATION_ACTION_STATS_CHANGE_REQUEST_SUBMIT":  26,
+		"AUTHORIZATION_ACTION_STATS_CHANGE_REQUEST_REVIEW":  27,
 	}
 )
 
@@ -2997,7 +3005,8 @@ const file_princesspink_useradmin_v1_group_proto_rawDesc = "" +
 	"\x1aINVITATION_STATUS_ACCEPTED\x10\x02\x12\x1e\n" +
 	"\x1aINVITATION_STATUS_DECLINED\x10\x03\x12\x1d\n" +
 	"\x19INVITATION_STATUS_EXPIRED\x10\x04\x12\x1d\n" +
-	"\x19INVITATION_STATUS_REVOKED\x10\x05*\xca\t\n" +
+	"\x19INVITATION_STATUS_REVOKED\x10\x05*\xb6\n" +
+	"\n" +
 	"\x13AuthorizationAction\x12$\n" +
 	" AUTHORIZATION_ACTION_UNSPECIFIED\x10\x00\x121\n" +
 	"-AUTHORIZATION_ACTION_WEBSITE_READ_CUSTOM_PAGE\x10\x01\x12-\n" +
@@ -3025,7 +3034,9 @@ const file_princesspink_useradmin_v1_group_proto_rawDesc = "" +
 	"(AUTHORIZATION_ACTION_GM_PROMOTION_MANAGE\x10\x16\x12+\n" +
 	"'AUTHORIZATION_ACTION_ADMIN_USERS_MANAGE\x10\x17\x12*\n" +
 	"&AUTHORIZATION_ACTION_GDPR_SELF_SERVICE\x10\x18\x12*\n" +
-	"&AUTHORIZATION_ACTION_GDPR_ADMIN_MANAGE\x10\x192\xd5\r\n" +
+	"&AUTHORIZATION_ACTION_GDPR_ADMIN_MANAGE\x10\x19\x124\n" +
+	"0AUTHORIZATION_ACTION_STATS_CHANGE_REQUEST_SUBMIT\x10\x1a\x124\n" +
+	"0AUTHORIZATION_ACTION_STATS_CHANGE_REQUEST_REVIEW\x10\x1b2\xd5\r\n" +
 	"\fGroupService\x12l\n" +
 	"\vCreateGroup\x12-.princesspink.useradmin.v1.CreateGroupRequest\x1a..princesspink.useradmin.v1.CreateGroupResponse\x12c\n" +
 	"\bGetGroup\x12*.princesspink.useradmin.v1.GetGroupRequest\x1a+.princesspink.useradmin.v1.GetGroupResponse\x12u\n" +

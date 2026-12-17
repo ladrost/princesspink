@@ -1,0 +1,185 @@
+// SPDX-License-Identifier: BSD-3-Clause
+
+// Package princesspink.character.v1 defines SheetAggregatorService implemented by
+// services/sheet-aggregator/ for bounded parallel errgroup fan-out across all 53
+// attr-* calculators, graceful degradation, Desire Points & breast visibility
+// filtering, per-viewer redacted immediate-family strips, and REPLAY_IMMUTABLE
+// cache awareness (Concept §4.3, ADR-0005, ADR-0014, ADR-0020, ADR-0021).
+syntax = "proto3";
+
+package princesspink.character.v1;
+
+import "google/protobuf/struct.proto";
+import "google/protobuf/timestamp.proto";
+import "princesspink/character/v1/lineage.proto";
+import "princesspink/character/v1/types.proto";
+import "princesspink/common/v1/common.proto";
+
+option go_package = "github.com/ladrost/princesspink/libs/proto/gen/go/princesspink/character/v1;characterv1";
+
+// AttributeRenderStatus reports whether an individual attribute calculator succeeded,
+// degraded gracefully, or was safely masked by pre-adult or REALISTIC_FOG rules.
+enum AttributeRenderStatus {
+  // ATTRIBUTE_RENDER_STATUS_UNSPECIFIED indicates an unset render status.
+  ATTRIBUTE_RENDER_STATUS_UNSPECIFIED = 0;
+  // ATTRIBUTE_RENDER_STATUS_OK indicates full live evaluation from the backing attr-* service.
+  ATTRIBUTE_RENDER_STATUS_OK = 1;
+  // ATTRIBUTE_RENDER_STATUS_UNAVAILABLE indicates graceful degradation after timeout or transient error.
+  ATTRIBUTE_RENDER_STATUS_UNAVAILABLE = 2;
+  // ATTRIBUTE_RENDER_STATUS_NOT_APPLICABLE indicates the attribute does not apply to this gender or stage.
+  ATTRIBUTE_RENDER_STATUS_NOT_APPLICABLE = 3;
+  // ATTRIBUTE_RENDER_STATUS_MASKED_FOG indicates subclinical detail suppressed under REALISTIC_FOG.
+  ATTRIBUTE_RENDER_STATUS_MASKED_FOG = 4;
+  // ATTRIBUTE_RENDER_STATUS_MASKED_PRE_ADULT indicates child-safety suppression under age 18 / PRE_PUBERTAL.
+  ATTRIBUTE_RENDER_STATUS_MASKED_PRE_ADULT = 5;
+}
+
+// AggregatedAttribute represents one rendered attribute entry in CharacterSheetView.
+message AggregatedAttribute {
+  // attribute_key identifies the attribute slug (for example, "attr-desire-points", "attr-breast-size", "attr-repro-fertility").
+  string attribute_key = 1;
+  // section groups attributes into AD&D Character Sheet sections ("IDENTITY", "APPEARANCE", "ANTHROPOMETRICS", "HEALTH", "REPRODUCTION_STATS", "REPRODUCTION_PROFILE", "DESIRE_POINTS", "LINEAGE", "CHRONICLE").
+  string section = 2;
+  // display_name is the user-visible clinical or tabletop attribute label.
+  string display_name = 3;
+  // value is the primary formatted scalar value (or "unavailable" when degraded).
+  string value = 4;
+  // unit is the clinical unit ("cm", "kg", "bpm", "DP", "mL", etc.), if applicable.
+  string unit = 5;
+  // confidence_or_range provides reference band or confidence interval metadata.
+  string confidence_or_range = 6;
+  // summary_line provides a concise clinical/tabletop interpretation line.
+  string summary_line = 7;
+  // adnd_score optionally carries the 3..18 integer score for FER, CON, VIT, HOR, REC, COM.
+  optional int32 adnd_score = 8;
+  // adnd_modifier optionally carries the signed AD&D modifier (-3..+4).
+  optional int32 adnd_modifier = 9;
+  // adnd_formatted_line carries canonical aligned single-line formatting when adnd_score is set.
+  optional string adnd_formatted_line = 10;
+  // status indicates OK, UNAVAILABLE, NOT_APPLICABLE, MASKED_FOG, or MASKED_PRE_ADULT.
+  AttributeRenderStatus status = 11;
+  // structured_data carries typed extension properties from the attribute calculator.
+  google.protobuf.Struct structured_data = 12;
+  // computed_at_tick records the simulated tick at which this attribute was evaluated.
+  princesspink.common.v1.SimTick computed_at_tick = 13;
+  // service_version identifies the producing attr-* microservice release.
+  string service_version = 14;
+}
+
+// SheetChronicleHighlight carries read-only AD&D chronicle/milestone context surfaced alongside the sheet.
+message SheetChronicleHighlight {
+  // title is the milestone or codex highlight title.
+  string title = 1;
+  // category identifies the milestone or discovery category.
+  string category = 2;
+  // summary describes the unlocked observation without spoiling REALISTIC_FOG state.
+  string summary = 3;
+}
+
+// CharacterSheetView is the unified aggregated AD&D-style Character Sheet payload returned to frontend-sheets / frontend-gm.
+message CharacterSheetView {
+  // character_id is the permanent UUIDv7 of the displayed character.
+  princesspink.common.v1.Uuid character_id = 1;
+  // viewer_user_id is the authenticated caller UUIDv7 used to partition lineage and progression projections.
+  princesspink.common.v1.Uuid viewer_user_id = 2;
+  // group_id optionally identifies the campaign Group context.
+  optional princesspink.common.v1.Uuid group_id = 3;
+  // at_sim is the simulated clock timestamp T_sim represented by this sheet.
+  google.protobuf.Timestamp at_sim = 4;
+  // discovery_mode indicates REALISTIC_FOG vs. CLINICAL_TRANSPARENT filtering applied.
+  DiscoveryMode discovery_mode = 5;
+  // simulation_mode indicates LIVE_PRIMARY vs. REPLAY_IMMUTABLE mode.
+  SimulationMode simulation_mode = 6;
+  // is_immutable_replay instructs UI templates to disable manual edit controls.
+  bool is_immutable_replay = 7;
+  // identity carries core immutable identity and lifecycle state.
+  CharacterIdentity identity = 8;
+  // desire_points carries the authoritative AD&D-style DP pool (0/0 hidden pre-adult; ADR-0020).
+  optional DesirePointsSnapshot desire_points = 9;
+  // breast_profile carries clinical female breast appearance when applicable (ADR-0021; never passed to portrait-renderer).
+  optional BreastProfileSnapshot breast_profile = 10;
+  // attributes lists all aggregated universal and gender-specific attribute entries.
+  repeated AggregatedAttribute attributes = 11;
+  // immediate_family lists parents and direct children projected strictly through viewer-redacted LineageNode.
+  repeated LineageNode immediate_family = 12;
+  // immediate_family_edges connects immediate_family nodes.
+  repeated LineageEdge immediate_family_edges = 13;
+  // portrait_path carries the authenticated head-and-shoulders portrait endpoint (/portraits/<uuid>).
+  string portrait_path = 14;
+  // chronicle_highlights lists non-distorting milestone and read-only XP chronicle highlights for the owning Player.
+  repeated SheetChronicleHighlight chronicle_highlights = 15;
+  // owner_xp_contributed carries read-only Character XP Contribution strictly when viewer owns character_id (ADR-0019).
+  optional int64 owner_xp_contributed = 16;
+  // degraded_attribute_keys lists attribute keys that timed out or returned UNAVAILABLE without failing the sheet.
+  repeated string degraded_attribute_keys = 17;
+  // generated_at_utc is the UTC wall-clock timestamp when sheet-aggregator assembled the response.
+  google.protobuf.Timestamp generated_at_utc = 18;
+  // service_version identifies the sheet-aggregator build that assembled the sheet.
+  string service_version = 19;
+}
+
+// SheetAggregatorService fans out concurrently across attr-* calculators, lineage redaction,
+// and chronicle read models with per-viewer cache partitioning and graceful degradation.
+service SheetAggregatorService {
+  // GetCharacterSheet verifies authorization and assembles the full CharacterSheetView at T_sim.
+  rpc GetCharacterSheet(GetCharacterSheetRequest) returns (GetCharacterSheetResponse);
+
+  // GetCharacterQuickLook returns a compact owned-relative preview drawer payload for /sheets/:uuid/lineage/quick-look.
+  rpc GetCharacterQuickLook(GetCharacterQuickLookRequest) returns (GetCharacterQuickLookResponse);
+}
+
+// GetCharacterSheetRequest requests full AD&D Character Sheet aggregation for an owned or Group-managed character.
+message GetCharacterSheetRequest {
+  // actor identifies the authenticated owning PLAYER or managing Group GAME_MASTER.
+  princesspink.common.v1.ActorContext actor = 1;
+  // character_id is the permanent UUIDv7 of the target character.
+  princesspink.common.v1.Uuid character_id = 2;
+  // group_id optionally specifies the Group context (required for GM supervisory views and Group replay).
+  optional princesspink.common.v1.Uuid group_id = 3;
+  // at_sim specifies the target simulated clock timestamp T_sim.
+  google.protobuf.Timestamp at_sim = 4;
+  // partner_context_id optionally computes pair-context partner_breast_affinity and effective DP preview.
+  optional princesspink.common.v1.Uuid partner_context_id = 5;
+  // bypass_cache forces fresh calculation instead of reading partitioned sheet cache when true.
+  bool bypass_cache = 6;
+}
+
+// GetCharacterSheetResponse returns the assembled CharacterSheetView.
+message GetCharacterSheetResponse {
+  // sheet is the unified CharacterSheetView payload.
+  CharacterSheetView sheet = 1;
+  // cache_hit indicates whether the response was served from sheet-aggregator's partitioned cache.
+  bool cache_hit = 2;
+  // service_version identifies the sheet-aggregator build that served the response.
+  string service_version = 3;
+}
+
+// GetCharacterQuickLookRequest requests a compact owned-character drawer preview from the Family Tree UI.
+message GetCharacterQuickLookRequest {
+  // actor identifies the authenticated owning PLAYER or managing Group GAME_MASTER.
+  princesspink.common.v1.ActorContext actor = 1;
+  // character_id is the UUIDv7 of the owned character inspected in the Quick-Look drawer.
+  princesspink.common.v1.Uuid character_id = 2;
+  // group_id optionally specifies the Group context.
+  optional princesspink.common.v1.Uuid group_id = 3;
+  // at_sim specifies the simulated timestamp T_sim for live/historical quick preview.
+  google.protobuf.Timestamp at_sim = 4;
+}
+
+// GetCharacterQuickLookResponse returns a lightweight summary strictly for an owned character.
+message GetCharacterQuickLookResponse {
+  // identity carries core identity, gender, blood_type, and lifecycle dates.
+  CharacterIdentity identity = 1;
+  // key_attributes lists concise highlight attributes (age, blood_type, FER-COM, desire_points, fertility).
+  repeated AggregatedAttribute key_attributes = 2;
+  // desire_points carries the character's DP snapshot.
+  optional DesirePointsSnapshot desire_points = 3;
+  // portrait_path carries the authenticated head-and-shoulders portrait endpoint (/portraits/<uuid>).
+  string portrait_path = 4;
+  // sheet_path carries the clickable full Character Sheet link (/sheets/<uuid>).
+  string sheet_path = 5;
+  // lineage_path carries the clickable re-centered Family Tree link (/sheets/<uuid>/lineage).
+  string lineage_path = 6;
+  // service_version identifies the sheet-aggregator build that served the quick-look preview.
+  string service_version = 7;
+}

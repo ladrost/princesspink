@@ -1,7 +1,7 @@
 # PrincessPink — WebSocket Classification & Frame Contract Registry (`v1`)
 
-- **Status:** Authoritative Specification *(Phase 0 Complete — Gate 4 / Issue `#50`, Reconciled via Phase 0 Exit Audit `#54`; enforces [`ADR-0022`](../../architecture/ADR-0022-websocket-website-ui-counterparts-and-internal-data-transfer.md))*
-- **Last Updated:** 2026-12-02
+- **Status:** Authoritative Specification *(Phase 0 Complete — Gate 4 / Issue `#50`, Reconciled via Phase 0 Exit Audit `#54`; Phase 2 Protobuf parity verified against `libs/proto v0.2.0` [`princesspink.chat.v1`, `princesspink.website.v1`] via `P2-01` / `#165`; enforces [`ADR-0022`](../../architecture/ADR-0022-websocket-website-ui-counterparts-and-internal-data-transfer.md))*
+- **Last Updated:** 2026-12-17
 - **License:** BSD-3-Clause
 - **Governing References:** [`docs/api/README.md`](../README.md), [`ADR-0002`](../../architecture/ADR-0002-world-chat-microservices-and-server-selection.md), [`ADR-0004`](../../architecture/ADR-0004-shared-opentelemetry-observability.md), [`ADR-0005`](../../architecture/ADR-0005-shared-grpc-protobuf-contracts.md), [`ADR-0010`](../../architecture/ADR-0010-user-admin-auth-rbac-and-group-management.md), [`ADR-0011`](../../architecture/ADR-0011-go-as-sole-programming-language.md), [`ADR-0012`](../../architecture/ADR-0012-private-subnet-isolation-and-encrypted-cloud-communication.md), [`ADR-0013`](../../architecture/ADR-0013-static-website-service-and-public-results-presentation.md), [`ADR-0014`](../../architecture/ADR-0014-compulsory-go-and-open-source-source-code-documentation.md), [`ADR-0018`](../../architecture/ADR-0018-eco-modus-on-demand-microservice-activation.md), [`ADR-0022`](../../architecture/ADR-0022-websocket-website-ui-counterparts-and-internal-data-transfer.md)
 

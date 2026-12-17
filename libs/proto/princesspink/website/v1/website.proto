@@ -1,0 +1,564 @@
+// SPDX-License-Identifier: BSD-3-Clause
+
+// Package princesspink.website.v1 defines the internal gRPC contracts exposed by
+// services/website-service/ over mandatory cloud mTLS for PrincessPink's built-in
+// pure-Go Static Website Service, strict 3-page public editorial allow-list
+// (/, /imprint, /privacy), authenticated /pages/:slug RBAC serving, /portal/*
+// service-result snapshot buffering, MFA-verified SYSTEM_ADMIN editorial workflow,
+// and GDPR Art. 15/20 export collection (ADR-0005, ADR-0013, ADR-0014, ADR-0017,
+// ADR-0018, ADR-0024, ADR-0025).
+syntax = "proto3";
+
+package princesspink.website.v1;
+
+import "google/protobuf/struct.proto";
+import "google/protobuf/timestamp.proto";
+import "princesspink/common/v1/common.proto";
+
+option go_package = "github.com/ladrost/princesspink/libs/proto/gen/go/princesspink/website/v1;websitev1";
+
+// PublicSystemPageType restricts unauthenticated static-page retrieval strictly
+// to the three protected public system webpages permitted by ADR-0013 (alongside
+// the three auth pages /auth/sign-in, /auth/sign-up, /auth/password-reset).
+enum PublicSystemPageType {
+  // PUBLIC_SYSTEM_PAGE_TYPE_UNSPECIFIED indicates an unset system page selector and must be rejected.
+  PUBLIC_SYSTEM_PAGE_TYPE_UNSPECIFIED = 0;
+  // PUBLIC_SYSTEM_PAGE_TYPE_LANDING_PAGE identifies the public Landing Page served at /.
+  PUBLIC_SYSTEM_PAGE_TYPE_LANDING_PAGE = 1;
+  // PUBLIC_SYSTEM_PAGE_TYPE_IMPRINT identifies the public Imprint (Impressum) served at /imprint.
+  PUBLIC_SYSTEM_PAGE_TYPE_IMPRINT = 2;
+  // PUBLIC_SYSTEM_PAGE_TYPE_PRIVACY_POLICY identifies the public Privacy Policy served at /privacy.
+  PUBLIC_SYSTEM_PAGE_TYPE_PRIVACY_POLICY = 3;
+}
+
+// PageType classifies rows stored in website.pages.
+enum PageType {
+  // PAGE_TYPE_UNSPECIFIED indicates an unset page type.
+  PAGE_TYPE_UNSPECIFIED = 0;
+  // PAGE_TYPE_LANDING_PAGE represents the protected public Landing Page (slug "landing").
+  PAGE_TYPE_LANDING_PAGE = 1;
+  // PAGE_TYPE_IMPRINT represents the protected public Imprint page (slug "imprint").
+  PAGE_TYPE_IMPRINT = 2;
+  // PAGE_TYPE_PRIVACY_POLICY represents the protected public Privacy Policy page (slug "privacy").
+  PAGE_TYPE_PRIVACY_POLICY = 3;
+  // PAGE_TYPE_CUSTOM_STATIC represents an authenticated RBAC-gated page served at /pages/:slug.
+  PAGE_TYPE_CUSTOM_STATIC = 4;
+}
+
+// PageAccessScope mirrors the generated access_scope column on website.pages.
+// Only the three protected system pages may ever hold PAGE_ACCESS_SCOPE_PUBLIC.
+enum PageAccessScope {
+  // PAGE_ACCESS_SCOPE_UNSPECIFIED indicates an unset access scope.
+  PAGE_ACCESS_SCOPE_UNSPECIFIED = 0;
+  // PAGE_ACCESS_SCOPE_PUBLIC indicates an unauthenticated static page strictly among /, /imprint, /privacy.
+  PAGE_ACCESS_SCOPE_PUBLIC = 1;
+  // PAGE_ACCESS_SCOPE_AUTHENTICATED_RBAC indicates a custom page gated behind login and page_allowed_roles.
+  PAGE_ACCESS_SCOPE_AUTHENTICATED_RBAC = 2;
+}
+
+// PageRevisionStatus enumerates the lifecycle states of an append-protected website.page_revisions row.
+enum PageRevisionStatus {
+  // PAGE_REVISION_STATUS_UNSPECIFIED indicates an unset revision status.
+  PAGE_REVISION_STATUS_UNSPECIFIED = 0;
+  // PAGE_REVISION_STATUS_DRAFT indicates an editable unpublished editorial draft.
+  PAGE_REVISION_STATUS_DRAFT = 1;
+  // PAGE_REVISION_STATUS_PUBLISHED indicates a sealed, immutable published revision.
+  PAGE_REVISION_STATUS_PUBLISHED = 2;
+}
+
+// PortalWidgetKey enumerates the closed allow-list of authenticated /portal/*
+// service-result snapshot keys buffered in website.service_result_snapshots (ADR-0013, ADR-0018).
+enum PortalWidgetKey {
+  // PORTAL_WIDGET_KEY_UNSPECIFIED indicates an unset portal widget key.
+  PORTAL_WIDGET_KEY_UNSPECIFIED = 0;
+  // PORTAL_WIDGET_KEY_WORLD_CHAT_DIRECTORY represents /portal/worlds summary (PLAYER | GAME_MASTER only).
+  PORTAL_WIDGET_KEY_WORLD_CHAT_DIRECTORY = 1;
+  // PORTAL_WIDGET_KEY_POPULATION_STATS represents /portal/statistics k-anonymized overview (PLAYER | GAME_MASTER | SCIENTIST).
+  PORTAL_WIDGET_KEY_POPULATION_STATS = 2;
+  // PORTAL_WIDGET_KEY_COMMUNITY_ALMANACS represents /portal/almanacs opt-in summaries (PLAYER | GAME_MASTER only).
+  PORTAL_WIDGET_KEY_COMMUNITY_ALMANACS = 3;
+  // PORTAL_WIDGET_KEY_CODEX_STATS represents /portal/codex aggregate discovery rates (PLAYER | GAME_MASTER only).
+  PORTAL_WIDGET_KEY_CODEX_STATS = 4;
+  // PORTAL_WIDGET_KEY_PLATFORM_STATUS represents /portal/status sanitized health summary (any ACTIVE authenticated role).
+  PORTAL_WIDGET_KEY_PLATFORM_STATUS = 5;
+}
+
+// StaticPage represents metadata and RBAC policy for a row in website.pages.
+message StaticPage {
+  // page_id is the permanent UUIDv7 identifier of the page.
+  princesspink.common.v1.Uuid page_id = 1;
+  // slug is the URL slug ("landing", "imprint", "privacy", or custom /pages/:slug identifier).
+  string slug = 2;
+  // page_type classifies whether the page is a protected system page or CUSTOM_STATIC.
+  PageType page_type = 3;
+  // locale identifies the BCP-47 language code (for example, "en").
+  string locale = 4;
+  // is_system_page is true strictly for LANDING_PAGE, IMPRINT, and PRIVACY_POLICY (cannot be deleted or unpublished).
+  bool is_system_page = 5;
+  // access_scope indicates PUBLIC (system pages only) vs. AUTHENTICATED_RBAC (custom pages).
+  PageAccessScope access_scope = 6;
+  // version is the optimistic concurrency counter incremented on every draft/publish/rollback change.
+  int64 version = 7;
+  // allowed_roles lists explicit roles permitted to read a CUSTOM_STATIC page (always empty for PUBLIC pages).
+  repeated princesspink.common.v1.Role allowed_roles = 8;
+  // published_revision_id identifies the currently live revision in website.page_publications, if published.
+  optional princesspink.common.v1.Uuid published_revision_id = 9;
+  // created_at is the UTC timestamp when the page record was created.
+  google.protobuf.Timestamp created_at = 10;
+  // updated_at is the UTC timestamp of the last page metadata or publication change.
+  google.protobuf.Timestamp updated_at = 11;
+}
+
+// PageRevision represents a single Markdown-authored and HTML-sanitized revision in website.page_revisions.
+message PageRevision {
+  // revision_id is the permanent UUIDv7 identifier of the revision.
+  princesspink.common.v1.Uuid revision_id = 1;
+  // page_id is the owning StaticPage UUIDv7.
+  princesspink.common.v1.Uuid page_id = 2;
+  // revision_number is the monotonic per-page revision index starting at 1.
+  int32 revision_number = 3;
+  // title is the editorial page title rendered in HTML headings and metadata.
+  string title = 4;
+  // meta_description is the plain-text SEO/summary description.
+  string meta_description = 5;
+  // content_markdown is the SYSTEM_ADMIN-authored Markdown source (decrypted from content_markdown_enc).
+  string content_markdown = 6;
+  // rendered_html is the allow-list sanitized, policy-checked HTML produced server-side in Go.
+  string rendered_html = 7;
+  // content_sha384 is the 96-char hex SHA-384 integrity digest (pinned by user-admin for /privacy consent tracking).
+  string content_sha384 = 8;
+  // showcase_config holds optional portal layout configuration (always empty on PUBLIC pages).
+  google.protobuf.Struct showcase_config = 9;
+  // status indicates DRAFT (editable) or PUBLISHED (permanently immutable).
+  PageRevisionStatus status = 10;
+  // requires_operator_review is true on initial bootstrap placeholder revisions prior to real operator authoring (ADR-0017).
+  bool requires_operator_review = 11;
+  // change_summary documents the editorial reason for this revision.
+  string change_summary = 12;
+  // author_user_id is the UUIDv7 of the SYSTEM_ADMIN who authored the revision (nil/system UUID for bootstrap seed).
+  princesspink.common.v1.Uuid author_user_id = 13;
+  // service_version identifies the website-service release that compiled and sanitized this revision.
+  string service_version = 14;
+  // created_at is the UTC timestamp when this revision was created.
+  google.protobuf.Timestamp created_at = 15;
+}
+
+// PageView bundles a StaticPage with its live published PageRevision and HTTP validator metadata.
+message PageView {
+  // page carries page metadata, slug, locale, and RBAC rules.
+  StaticPage page = 1;
+  // revision carries the live published content and content_sha384 digest.
+  PageRevision revision = 2;
+  // etag is the strong quoted HTTP ETag validator derived from content_sha384 and revision_number.
+  string etag = 3;
+  // content_sha384 is the canonical hex SHA-384 digest of the published payload.
+  string content_sha384 = 4;
+  // published_at is the UTC timestamp when this publication went live.
+  google.protobuf.Timestamp published_at = 5;
+  // published_by_user_id is the UUIDv7 of the SYSTEM_ADMIN who published or rolled back to this revision.
+  princesspink.common.v1.Uuid published_by_user_id = 6;
+}
+
+// PortalWidgetSnapshot represents a sanitized, buffered service-result snapshot for /portal/* pages (ADR-0013, ADR-0018).
+message PortalWidgetSnapshot {
+  // snapshot_id is the UUIDv7 identifier of the website.service_result_snapshots row.
+  princesspink.common.v1.Uuid snapshot_id = 1;
+  // widget_key identifies the bounded portal widget slot.
+  PortalWidgetKey widget_key = 2;
+  // source_service names the backend microservice that produced the payload (for example, "stats-aggregator").
+  string source_service = 3;
+  // payload_json carries the sanitized non-PII UTF-8 JSON payload for rendering.
+  bytes payload_json = 4;
+  // content_sha384 is the 96-char hex SHA-384 integrity digest of payload_json.
+  string content_sha384 = 5;
+  // required_roles lists the RBAC roles permitted to view this widget on /portal/*.
+  repeated princesspink.common.v1.Role required_roles = 6;
+  // refreshed_at is the UTC timestamp when the snapshot was last refreshed.
+  google.protobuf.Timestamp refreshed_at = 7;
+  // expires_at is the UTC freshness expiration timestamp.
+  google.protobuf.Timestamp expires_at = 8;
+  // is_stale is true when wall-clock UTC time has passed expires_at (used for graceful portal degradation).
+  bool is_stale = 9;
+  // service_version identifies the producing source_service release.
+  string service_version = 10;
+}
+
+// WebsiteService manages PrincessPink's pure-Go static website pages, /pages/:slug RBAC serving,
+// /portal/* buffered snapshots, SYSTEM_ADMIN draft/publish/rollback editorial workflows, and GDPR exports.
+service WebsiteService {
+  // GetPublicSystemPage retrieves one of the three protected public system webpages (/, /imprint, /privacy)
+  // with strong ETag and SHA-384 integrity digests (ADR-0013). Zero custom pages are accessible here.
+  rpc GetPublicSystemPage(GetPublicSystemPageRequest) returns (GetPublicSystemPageResponse);
+
+  // GetCustomPage retrieves an authenticated CUSTOM_STATIC page (including /pages/methodology) after
+  // verifying login and page_allowed_roles synchronously via user-admin.
+  rpc GetCustomPage(GetCustomPageRequest) returns (GetCustomPageResponse);
+
+  // ListPages returns cursor-paginated pages for MFA-verified SYSTEM_ADMIN editorial management.
+  rpc ListPages(ListPagesRequest) returns (ListPagesResponse);
+
+  // ListPageRevisions returns cursor-paginated revisions of a single page for SYSTEM_ADMIN audit and rollback.
+  rpc ListPageRevisions(ListPageRevisionsRequest) returns (ListPageRevisionsResponse);
+
+  // GetPageRevision fetches a specific DRAFT or PUBLISHED revision for SYSTEM_ADMIN editing or preview.
+  rpc GetPageRevision(GetPageRevisionRequest) returns (GetPageRevisionResponse);
+
+  // CreateCustomPage creates a new CUSTOM_STATIC page (always AUTHENTICATED_RBAC with >= 1 allowed role)
+  // and its initial DRAFT revision. Rejects reserved system slugs ("landing", "imprint", "privacy").
+  rpc CreateCustomPage(CreateCustomPageRequest) returns (CreateCustomPageResponse);
+
+  // SavePageDraft creates or updates a DRAFT revision after Markdown compilation, HTML allow-list sanitization,
+  // zero-violence/zero-nudity validation, and PUBLIC-page showcase/role restriction checks.
+  rpc SavePageDraft(SavePageDraftRequest) returns (SavePageDraftResponse);
+
+  // PreviewPageDraft compiles and sanitizes candidate Markdown server-side without persisting state.
+  rpc PreviewPageDraft(PreviewPageDraftRequest) returns (PreviewPageDraftResponse);
+
+  // PublishPageRevision seals a DRAFT revision as PUBLISHED, updates website.page_publications,
+  // and enqueues website.page.published into WEBSITE_EVENTS.
+  rpc PublishPageRevision(PublishPageRevisionRequest) returns (PublishPageRevisionResponse);
+
+  // RollbackPage switches website.page_publications back to an earlier PUBLISHED revision and enqueues
+  // website.page.rolled_back into WEBSITE_EVENTS.
+  rpc RollbackPage(RollbackPageRequest) returns (RollbackPageResponse);
+
+  // UnpublishCustomPage removes the publication pointer from a CUSTOM_STATIC page (strictly rejected for
+  // protected system pages where is_system_page == true).
+  rpc UnpublishCustomPage(UnpublishCustomPageRequest) returns (UnpublishCustomPageResponse);
+
+  // GetPortalSnapshot reads a buffered /portal/* snapshot from Tier 0 website.service_result_snapshots
+  // strictly behind the login wall and role gates without waking sleeping Eco Modus tiers.
+  rpc GetPortalSnapshot(GetPortalSnapshotRequest) returns (GetPortalSnapshotResponse);
+
+  // UpsertPortalSnapshot stores a refreshed non-PII service-result snapshot for /portal/* widgets.
+  rpc UpsertPortalSnapshot(UpsertPortalSnapshotRequest) returns (UpsertPortalSnapshotResponse);
+
+  // CollectUserDataExport implements UserDataExportCollector for GDPR Art. 15 / Art. 20 federated exports (ADR-0025).
+  rpc CollectUserDataExport(CollectUserDataExportRequest) returns (CollectUserDataExportResponse);
+}
+
+// GetPublicSystemPageRequest requests /, /imprint, or /privacy.
+message GetPublicSystemPageRequest {
+  // page_type selects LANDING_PAGE, IMPRINT, or PRIVACY_POLICY exclusively.
+  PublicSystemPageType page_type = 1;
+  // locale selects the requested BCP-47 language code (defaults to "en").
+  string locale = 2;
+  // if_none_match_etag optionally carries the client's cached ETag for conditional 304 checks.
+  optional string if_none_match_etag = 3;
+  // correlation_id optionally traces the public page request.
+  optional princesspink.common.v1.Uuid correlation_id = 4;
+}
+
+// GetPublicSystemPageResponse returns the public system PageView or a not_modified indicator.
+message GetPublicSystemPageResponse {
+  // not_modified is true when if_none_match_etag matches the active publication ETag.
+  bool not_modified = 1;
+  // page_view is populated when not_modified is false.
+  optional PageView page_view = 2;
+  // service_version identifies the website-service build that served the response.
+  string service_version = 3;
+}
+
+// GetCustomPageRequest requests an authenticated /pages/:slug page.
+message GetCustomPageRequest {
+  // actor identifies the authenticated user requesting the custom page.
+  princesspink.common.v1.ActorContext actor = 1;
+  // slug identifies the CUSTOM_STATIC page slug (for example, "methodology").
+  string slug = 2;
+  // locale selects the requested BCP-47 language code (defaults to "en").
+  string locale = 3;
+  // if_none_match_etag optionally carries a cached private ETag validator.
+  optional string if_none_match_etag = 4;
+}
+
+// GetCustomPageResponse returns the RBAC-authorized custom static page view.
+message GetCustomPageResponse {
+  // not_modified is true when if_none_match_etag matches the active publication ETag.
+  bool not_modified = 1;
+  // page_view is populated when not_modified is false.
+  optional PageView page_view = 2;
+  // service_version identifies the website-service build that served the custom page.
+  string service_version = 3;
+}
+
+// ListPagesRequest lists static pages for MFA-verified SYSTEM_ADMIN administration.
+message ListPagesRequest {
+  // actor identifies the MFA-verified SYSTEM_ADMIN.
+  princesspink.common.v1.ActorContext actor = 1;
+  // access_scope_filter optionally restricts results to PUBLIC or AUTHENTICATED_RBAC.
+  PageAccessScope access_scope_filter = 2;
+  // locale_filter optionally restricts results to a single locale.
+  optional string locale_filter = 3;
+  // page specifies UUIDv7 cursor pagination bounds.
+  princesspink.common.v1.PageRequest page = 4;
+}
+
+// ListPagesResponse returns paginated static pages.
+message ListPagesResponse {
+  // pages lists matching StaticPage records.
+  repeated StaticPage pages = 1;
+  // page_info carries cursor pagination metadata.
+  princesspink.common.v1.PageInfo page_info = 2;
+  // service_version identifies the website-service build that served the list.
+  string service_version = 3;
+}
+
+// ListPageRevisionsRequest lists revisions belonging to a single page.
+message ListPageRevisionsRequest {
+  // actor identifies the MFA-verified SYSTEM_ADMIN.
+  princesspink.common.v1.ActorContext actor = 1;
+  // page_id is the UUIDv7 of the page whose revisions are queried.
+  princesspink.common.v1.Uuid page_id = 2;
+  // page specifies cursor pagination bounds.
+  princesspink.common.v1.PageRequest page = 3;
+}
+
+// ListPageRevisionsResponse returns paginated PageRevision history.
+message ListPageRevisionsResponse {
+  // revisions lists PageRevision records ordered newest revision_number first.
+  repeated PageRevision revisions = 1;
+  // page_info carries cursor pagination metadata.
+  princesspink.common.v1.PageInfo page_info = 2;
+  // service_version identifies the website-service build that served the revisions.
+  string service_version = 3;
+}
+
+// GetPageRevisionRequest fetches one revision for editing or inspection.
+message GetPageRevisionRequest {
+  // actor identifies the MFA-verified SYSTEM_ADMIN.
+  princesspink.common.v1.ActorContext actor = 1;
+  // page_id is the UUIDv7 of the owning StaticPage.
+  princesspink.common.v1.Uuid page_id = 2;
+  // revision_id is the UUIDv7 of the target PageRevision.
+  princesspink.common.v1.Uuid revision_id = 3;
+}
+
+// GetPageRevisionResponse returns the requested PageRevision and owning StaticPage metadata.
+message GetPageRevisionResponse {
+  // page is the owning StaticPage record.
+  StaticPage page = 1;
+  // revision is the requested PageRevision record.
+  PageRevision revision = 2;
+  // service_version identifies the website-service build that fetched the revision.
+  string service_version = 3;
+}
+
+// CreateCustomPageRequest creates an authenticated CUSTOM_STATIC page and its initial DRAFT revision.
+message CreateCustomPageRequest {
+  // actor identifies the MFA-verified SYSTEM_ADMIN creating the page.
+  princesspink.common.v1.ActorContext actor = 1;
+  // slug is the URL slug under /pages/:slug (must not be "landing", "imprint", or "privacy").
+  string slug = 2;
+  // locale identifies the BCP-47 language code (defaults to "en").
+  string locale = 3;
+  // allowed_roles specifies at least one role permitted to read /pages/:slug.
+  repeated princesspink.common.v1.Role allowed_roles = 4;
+  // title is the initial draft title.
+  string title = 5;
+  // meta_description is the initial draft description.
+  string meta_description = 6;
+  // content_markdown is the initial draft Markdown content.
+  string content_markdown = 7;
+  // showcase_config holds optional authenticated portal widget settings.
+  google.protobuf.Struct showcase_config = 8;
+  // change_summary documents the initial creation rationale.
+  string change_summary = 9;
+}
+
+// CreateCustomPageResponse returns the newly created page and initial DRAFT revision.
+message CreateCustomPageResponse {
+  // page is the newly persisted StaticPage record.
+  StaticPage page = 1;
+  // draft_revision is the initial DRAFT PageRevision record.
+  PageRevision draft_revision = 2;
+  // service_version identifies the website-service build that created the page.
+  string service_version = 3;
+}
+
+// SavePageDraftRequest creates or updates a DRAFT revision with optimistic concurrency checking.
+message SavePageDraftRequest {
+  // actor identifies the MFA-verified SYSTEM_ADMIN editing the page.
+  princesspink.common.v1.ActorContext actor = 1;
+  // page_id is the UUIDv7 of the StaticPage being drafted.
+  princesspink.common.v1.Uuid page_id = 2;
+  // expected_version must match StaticPage.version to guard concurrent edits.
+  int64 expected_version = 3;
+  // draft_revision_id optionally updates an existing DRAFT revision; when omitted a new DRAFT is created.
+  optional princesspink.common.v1.Uuid draft_revision_id = 4;
+  // title is the draft page title.
+  string title = 5;
+  // meta_description is the draft summary description.
+  string meta_description = 6;
+  // content_markdown is the Markdown source compiled and sanitized server-side.
+  string content_markdown = 7;
+  // showcase_config holds optional widget layout (must be empty on PUBLIC system pages).
+  google.protobuf.Struct showcase_config = 8;
+  // allowed_roles optionally updates page_allowed_roles for CUSTOM_STATIC pages (must be empty on PUBLIC pages).
+  repeated princesspink.common.v1.Role allowed_roles = 9;
+  // change_summary documents what changed in this draft.
+  string change_summary = 10;
+}
+
+// SavePageDraftResponse returns the updated page metadata and saved DRAFT revision.
+message SavePageDraftResponse {
+  // page is the updated StaticPage record with incremented version.
+  StaticPage page = 1;
+  // draft_revision is the compiled and sanitized DRAFT PageRevision.
+  PageRevision draft_revision = 2;
+  // service_version identifies the website-service build that saved the draft.
+  string service_version = 3;
+}
+
+// PreviewPageDraftRequest renders and sanitizes candidate Markdown without persisting state.
+message PreviewPageDraftRequest {
+  // actor identifies the MFA-verified SYSTEM_ADMIN previewing the draft.
+  princesspink.common.v1.ActorContext actor = 1;
+  // page_type indicates the target PageType so PUBLIC-page showcase constraints can be checked.
+  PageType page_type = 2;
+  // title is the candidate title.
+  string title = 3;
+  // meta_description is the candidate meta description.
+  string meta_description = 4;
+  // content_markdown is the candidate Markdown input.
+  string content_markdown = 5;
+  // showcase_config is the candidate showcase configuration.
+  google.protobuf.Struct showcase_config = 6;
+}
+
+// PreviewPageDraftResponse returns sanitized preview HTML and SHA-384 digest.
+message PreviewPageDraftResponse {
+  // rendered_html is the allow-list sanitized HTML preview.
+  string rendered_html = 1;
+  // content_sha384 is the computed SHA-384 digest of the candidate payload.
+  string content_sha384 = 2;
+  // policy_warnings lists any non-blocking formatting or sanitization notices.
+  repeated string policy_warnings = 3;
+  // service_version identifies the website-service build that rendered the preview.
+  string service_version = 4;
+}
+
+// PublishPageRevisionRequest publishes a DRAFT revision and emits website.page.published.
+message PublishPageRevisionRequest {
+  // actor identifies the MFA-verified SYSTEM_ADMIN publishing the revision.
+  princesspink.common.v1.ActorContext actor = 1;
+  // page_id is the UUIDv7 of the StaticPage being published.
+  princesspink.common.v1.Uuid page_id = 2;
+  // revision_id is the UUIDv7 of the DRAFT PageRevision to seal and publish.
+  princesspink.common.v1.Uuid revision_id = 3;
+  // expected_version must match StaticPage.version to guard concurrent publishes.
+  int64 expected_version = 4;
+}
+
+// PublishPageRevisionResponse returns the live published PageView.
+message PublishPageRevisionResponse {
+  // page_view carries the newly published page, revision, ETag, and content_sha384.
+  PageView page_view = 1;
+  // service_version identifies the website-service build that published the revision.
+  string service_version = 2;
+}
+
+// RollbackPageRequest restores publication to an earlier immutable PUBLISHED revision.
+message RollbackPageRequest {
+  // actor identifies the MFA-verified SYSTEM_ADMIN enacting the rollback.
+  princesspink.common.v1.ActorContext actor = 1;
+  // page_id is the UUIDv7 of the StaticPage being rolled back.
+  princesspink.common.v1.Uuid page_id = 2;
+  // target_revision_id is the UUIDv7 of the earlier PUBLISHED revision to restore.
+  princesspink.common.v1.Uuid target_revision_id = 3;
+  // expected_version must match StaticPage.version.
+  int64 expected_version = 4;
+  // rationale is the mandatory audited editorial reason for rolling back.
+  string rationale = 5;
+}
+
+// RollbackPageResponse returns the restored live PageView.
+message RollbackPageResponse {
+  // page_view carries the restored published page, revision, ETag, and content_sha384.
+  PageView page_view = 1;
+  // service_version identifies the website-service build that executed the rollback.
+  string service_version = 2;
+}
+
+// UnpublishCustomPageRequest removes publication for a CUSTOM_STATIC page only.
+message UnpublishCustomPageRequest {
+  // actor identifies the MFA-verified SYSTEM_ADMIN unpublishing the custom page.
+  princesspink.common.v1.ActorContext actor = 1;
+  // page_id is the UUIDv7 of the CUSTOM_STATIC StaticPage (system pages rejected).
+  princesspink.common.v1.Uuid page_id = 2;
+  // expected_version must match StaticPage.version.
+  int64 expected_version = 3;
+  // rationale documents why the custom page is being unpublished.
+  string rationale = 4;
+}
+
+// UnpublishCustomPageResponse returns the unpublished StaticPage metadata.
+message UnpublishCustomPageResponse {
+  // page is the updated StaticPage with published_revision_id cleared.
+  StaticPage page = 1;
+  // service_version identifies the website-service build that unpublished the page.
+  string service_version = 2;
+}
+
+// GetPortalSnapshotRequest reads a buffered /portal/* widget snapshot for an authenticated user.
+message GetPortalSnapshotRequest {
+  // actor identifies the authenticated user viewing /portal/* (verified against snapshot_required_roles).
+  princesspink.common.v1.ActorContext actor = 1;
+  // widget_key selects which buffered portal widget to retrieve.
+  PortalWidgetKey widget_key = 2;
+}
+
+// GetPortalSnapshotResponse returns the buffered snapshot payload when authorized.
+message GetPortalSnapshotResponse {
+  // snapshot is the buffered PortalWidgetSnapshot if available.
+  optional PortalWidgetSnapshot snapshot = 1;
+  // service_version identifies the website-service build that served the snapshot.
+  string service_version = 2;
+}
+
+// UpsertPortalSnapshotRequest updates a buffered /portal/* widget snapshot from an internal refresh task.
+message UpsertPortalSnapshotRequest {
+  // widget_key selects the portal widget slot to update.
+  PortalWidgetKey widget_key = 1;
+  // source_service names the originating microservice that produced payload_json.
+  string source_service = 2;
+  // payload_json holds the sanitized non-PII JSON bytes.
+  bytes payload_json = 3;
+  // required_roles specifies the RBAC roles permitted to view this widget.
+  repeated princesspink.common.v1.Role required_roles = 4;
+  // ttl_seconds bounds how long the snapshot remains fresh before is_stale flips true.
+  int64 ttl_seconds = 5;
+  // source_service_version stamps the version of source_service.
+  string source_service_version = 6;
+  // correlation_id propagates the UUIDv7 trace correlation identifier.
+  princesspink.common.v1.Uuid correlation_id = 7;
+}
+
+// UpsertPortalSnapshotResponse returns the persisted PortalWidgetSnapshot.
+message UpsertPortalSnapshotResponse {
+  // snapshot is the stored PortalWidgetSnapshot.
+  PortalWidgetSnapshot snapshot = 1;
+  // service_version identifies the website-service build that persisted the snapshot.
+  string service_version = 2;
+}
+
+// CollectUserDataExportRequest requests a user's website-service personal data section under GDPR Art. 15/20.
+message CollectUserDataExportRequest {
+  // user_id is the permanent UUIDv7 of the data subject.
+  princesspink.common.v1.Uuid user_id = 1;
+  // role is the data subject's current platform role.
+  princesspink.common.v1.Role role = 2;
+  // correlation_id links federated export collection across services.
+  princesspink.common.v1.Uuid correlation_id = 3;
+}
+
+// CollectUserDataExportResponse returns the sanitized UTF-8 JSON export section for website-service.
+message CollectUserDataExportResponse {
+  // context_name is the canonical bounded-context identifier ("website-service").
+  string context_name = 1;
+  // payload_json holds the deterministic UTF-8 JSON object (empty when has_data is false).
+  bytes payload_json = 2;
+  // has_data is true when the data subject holds exportable records in website.*.
+  bool has_data = 3;
+  // service_version identifies the website-service build that collected the export section.
+  string service_version = 4;
+}

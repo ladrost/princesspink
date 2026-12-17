@@ -1,0 +1,242 @@
+// SPDX-License-Identifier: BSD-3-Clause
+
+// Package princesspink.gamification.v1 defines the Phase 2 read-only stub
+// contracts consumed by services/attr-milestones/, services/sheet-aggregator/,
+// and /portal/* previews ahead of full Phase 3 gamification-service rollout.
+// Enforces non-distorting AD&D Player class progression (ADR-0019),
+// REALISTIC_FOG anti-spoiler compliance, and strict 3-field cross-owner lineage
+// redaction (Concept §2.12, §2.13, ADR-0005, ADR-0014).
+syntax = "proto3";
+
+package princesspink.gamification.v1;
+
+import "google/protobuf/timestamp.proto";
+import "princesspink/character/v1/lineage.proto";
+import "princesspink/character/v1/types.proto";
+import "princesspink/common/v1/common.proto";
+
+option go_package = "github.com/ladrost/princesspink/libs/proto/gen/go/princesspink/gamification/v1;gamificationv1";
+
+// PlayerClassCode enumerates the five non-violent AD&D-inspired Player/GM classes (ADR-0019).
+enum PlayerClassCode {
+  // PLAYER_CLASS_CODE_UNSPECIFIED indicates an unset class code.
+  PLAYER_CLASS_CODE_UNSPECIFIED = 0;
+  // PLAYER_CLASS_CODE_TABLETOP_CHRONICLER represents the Rogue/Bard tabletop storytelling class.
+  PLAYER_CLASS_CODE_TABLETOP_CHRONICLER = 1;
+  // PLAYER_CLASS_CODE_VITALITY_STEWARD represents the Cleric/Druid health & vitality stewardship class.
+  PLAYER_CLASS_CODE_VITALITY_STEWARD = 2;
+  // PLAYER_CLASS_CODE_DYNASTY_KEEPER represents the Fighter/Paladin multi-generational lineage class.
+  PLAYER_CLASS_CODE_DYNASTY_KEEPER = 3;
+  // PLAYER_CLASS_CODE_SAGE_GENETICIST represents the Wizard/Sage Mendelian discovery class.
+  PLAYER_CLASS_CODE_SAGE_GENETICIST = 4;
+  // PLAYER_CLASS_CODE_CAMPAIGN_ARCHITECT represents the GAME_MASTER-exclusive worldbuilder class.
+  PLAYER_CLASS_CODE_CAMPAIGN_ARCHITECT = 5;
+}
+
+// MilestoneCategory classifies cosmetic non-distorting CHARACTER_MILESTONE badges.
+enum MilestoneCategory {
+  // MILESTONE_CATEGORY_UNSPECIFIED indicates an unset milestone category.
+  MILESTONE_CATEGORY_UNSPECIFIED = 0;
+  // MILESTONE_CATEGORY_HEALTH_STEWARDSHIP covers cardiovascular/fitness/longevity habits.
+  MILESTONE_CATEGORY_HEALTH_STEWARDSHIP = 1;
+  // MILESTONE_CATEGORY_LINEAGE_DYNASTY covers multi-generational bloodlines and reappearance branches.
+  MILESTONE_CATEGORY_LINEAGE_DYNASTY = 2;
+  // MILESTONE_CATEGORY_GENETIC_DISCOVERY covers Mendelian and gamete-surface scientific highlights.
+  MILESTONE_CATEGORY_GENETIC_DISCOVERY = 3;
+  // MILESTONE_CATEGORY_ROLEPLAY_ARC covers tabletop role-play events and relational arcs.
+  MILESTONE_CATEGORY_ROLEPLAY_ARC = 4;
+  // MILESTONE_CATEGORY_LONGEVITY covers octogenarian and centenarian natural lifespan milestones.
+  MILESTONE_CATEGORY_LONGEVITY = 5;
+}
+
+// GroupChallengeStatus tracks optional campaign Group challenge completion states.
+enum GroupChallengeStatus {
+  // GROUP_CHALLENGE_STATUS_UNSPECIFIED indicates an unset challenge status.
+  GROUP_CHALLENGE_STATUS_UNSPECIFIED = 0;
+  // GROUP_CHALLENGE_STATUS_ACTIVE indicates an ongoing campaign challenge.
+  GROUP_CHALLENGE_STATUS_ACTIVE = 1;
+  // GROUP_CHALLENGE_STATUS_COMPLETED indicates all threshold objectives were satisfied.
+  GROUP_CHALLENGE_STATUS_COMPLETED = 2;
+  // GROUP_CHALLENGE_STATUS_EXPIRED indicates the Group archived before completion.
+  GROUP_CHALLENGE_STATUS_EXPIRED = 3;
+}
+
+// CharacterMilestone represents a cosmetic non-distorting achievement badge for a character.
+message CharacterMilestone {
+  // milestone_id is the permanent UUIDv7 identifier.
+  princesspink.common.v1.Uuid milestone_id = 1;
+  // character_id is the character UUIDv7 that earned the badge.
+  princesspink.common.v1.Uuid character_id = 2;
+  // group_id optionally links the Group where the milestone unlocked.
+  optional princesspink.common.v1.Uuid group_id = 3;
+  // milestone_code identifies the badge (for example, "CARDIO_CHAMPION", "TIMELESS_ANCESTOR").
+  string milestone_code = 4;
+  // title is the human-readable cosmetic badge title.
+  string title = 5;
+  // category classifies the milestone domain.
+  MilestoneCategory category = 6;
+  // unlocked_at_sim is the simulated timestamp when the milestone unlocked.
+  google.protobuf.Timestamp unlocked_at_sim = 7;
+  // fog_visible indicates whether the milestone is observable under REALISTIC_FOG.
+  bool fog_visible = 8;
+  // service_version identifies the gamification-service build that awarded the milestone.
+  string service_version = 9;
+}
+
+// GeneticCodexHighlight summarizes an unlocked scientific observation for Character Sheet / Codex views.
+message GeneticCodexHighlight {
+  // entry_id is the UUIDv7 of the GENETIC_CODEX_ENTRY record.
+  princesspink.common.v1.Uuid entry_id = 1;
+  // discovery_code identifies the biological discovery (for example, "RECESSIVE_O_BLOOD").
+  string discovery_code = 2;
+  // title is the display title of the scientific observation.
+  string title = 3;
+  // summary describes the discovered biological mechanism (zero nudity, zero REALISTIC_FOG spoilers).
+  string summary = 4;
+  // trigger_character_id links the character whose observable event unlocked the entry.
+  princesspink.common.v1.Uuid trigger_character_id = 5;
+  // discovered_at_sim is the simulated timestamp when the observation became observable.
+  google.protobuf.Timestamp discovered_at_sim = 6;
+}
+
+// GroupChallengeSummary describes progress on an active or completed Group campaign challenge.
+message GroupChallengeSummary {
+  // challenge_id is the UUIDv7 primary key of the GROUP_CHALLENGE.
+  princesspink.common.v1.Uuid challenge_id = 1;
+  // group_id is the Group UUIDv7 hosting the challenge.
+  princesspink.common.v1.Uuid group_id = 2;
+  // challenge_code identifies the scientific/tabletop challenge template.
+  string challenge_code = 3;
+  // title is the display title of the challenge.
+  string title = 4;
+  // status classifies ACTIVE, COMPLETED, or EXPIRED.
+  GroupChallengeStatus status = 5;
+  // progress_percent estimates completion in [0..100].
+  int32 progress_percent = 6;
+  // completed_at_sim records when the challenge finished, if COMPLETED.
+  optional google.protobuf.Timestamp completed_at_sim = 7;
+}
+
+// EquippedCosmeticSummary surfaces strictly non-distorting cosmetic preferences for the owning Player (ADR-0019).
+message EquippedCosmeticSummary {
+  // primary_class_code is the owner's selected Prime Focus (+10%) AD&D class.
+  PlayerClassCode primary_class_code = 1;
+  // primary_class_level is the owner's current level [1..20] in primary_class_code.
+  int32 primary_class_level = 2;
+  // selected_title_code identifies the equipped class or multi-class prestige title.
+  string selected_title_code = 3;
+  // selected_title_label is the rendered title string.
+  string selected_title_label = 4;
+  // selected_sheet_theme identifies the equipped pure-Go CSS/SVG parchment sheet theme.
+  string selected_sheet_theme = 5;
+  // selected_portrait_frame identifies the equipped head-and-shoulders crest border code.
+  string selected_portrait_frame = 6;
+  // selected_tree_style identifies the equipped inline SVG family tree theme.
+  string selected_tree_style = 7;
+  // selected_dice_theme identifies the equipped cosmetic d20 card theme.
+  string selected_dice_theme = 8;
+  // show_title_in_chat controls opt-in Chat flair display.
+  bool show_title_in_chat = 9;
+  // dynasty_house_motto carries the Name Level 9 policy-filtered motto, if unlocked.
+  optional string dynasty_house_motto = 10;
+  // dynasty_house_crest_svg carries curated Name Level 9 SVG emblem code/markup, if unlocked.
+  optional string dynasty_house_crest_svg = 11;
+}
+
+// CharacterXpContribution reports read-only Player XP attributed to events involving a specific owned character (ADR-0019).
+message CharacterXpContribution {
+  // character_id is the owned character UUIDv7.
+  princesspink.common.v1.Uuid character_id = 1;
+  // total_xp_contributed sums Fog-safe XP ledger entries earned by the owning Player for this character.
+  int64 total_xp_contributed = 2;
+  // recent_event_count counts qualifying observable XP ledger entries for this character.
+  int32 recent_event_count = 3;
+  // top_class_code identifies the class track receiving the most XP from this character's chronicle.
+  PlayerClassCode top_class_code = 4;
+}
+
+// DynastyAlmanacSummary summarizes a non-PII campaign Dynasty Almanac (opt-in community_visibility only for /portal/almanacs).
+message DynastyAlmanacSummary {
+  // almanac_id is the permanent UUIDv7 identifier of the compiled Dynasty Almanac.
+  princesspink.common.v1.Uuid almanac_id = 1;
+  // group_id is the originating campaign Group UUIDv7.
+  princesspink.common.v1.Uuid group_id = 2;
+  // community_visibility reflects GROUP.simulation_config.community_visibility (default false).
+  bool community_visibility = 3;
+  // title is the non-explicit campaign chronicle title.
+  string title = 4;
+  // generation_count records total biological generations spanned in the campaign.
+  int32 generation_count = 5;
+  // total_characters records total characters in the campaign cohort.
+  int32 total_characters = 6;
+  // published_at is the UTC timestamp when the Almanac was compiled.
+  google.protobuf.Timestamp published_at = 7;
+  // participants lists notable lineage members projected strictly via OwnedLineageNode vs. 3-field RedactedLineageNode (Concept §2.12).
+  repeated princesspink.character.v1.LineageNode participants = 8;
+}
+
+// GamificationReaderService provides read-only Phase 2 chronicle, milestone,
+// and opt-in Almanac views for attr-milestones, sheet-aggregator, and /portal/*.
+// Strictly rejects SCIENTIST and SYSTEM_ADMIN actors (ADR-0015, ADR-0019).
+service GamificationReaderService {
+  // GetCharacterChronicleSummary returns Fog-filtered cosmetic milestones, Codex highlights,
+  // Group challenges, and owning-Player-only cosmetic/XP summaries for Character Sheets.
+  rpc GetCharacterChronicleSummary(GetCharacterChronicleSummaryRequest) returns (GetCharacterChronicleSummaryResponse);
+
+  // GetDynastyAlmanac returns authorized campaign Dynasty Almanacs with cross-owner 3-field redaction enforced.
+  rpc GetDynastyAlmanac(GetDynastyAlmanacRequest) returns (GetDynastyAlmanacResponse);
+}
+
+// GetCharacterChronicleSummaryRequest queries read-only chronicle and milestone state for a character.
+message GetCharacterChronicleSummaryRequest {
+  // actor identifies the authenticated PLAYER or GAME_MASTER (SCIENTIST and SYSTEM_ADMIN denied).
+  princesspink.common.v1.ActorContext actor = 1;
+  // character_id is the target character UUIDv7.
+  princesspink.common.v1.Uuid character_id = 2;
+  // group_id optionally specifies the Group context for challenge summaries.
+  optional princesspink.common.v1.Uuid group_id = 3;
+  // discovery_mode governs REALISTIC_FOG anti-spoiler filtering.
+  princesspink.character.v1.DiscoveryMode discovery_mode = 4;
+  // at_sim specifies the simulated clock timestamp T_sim so future milestones never leak during replay.
+  google.protobuf.Timestamp at_sim = 5;
+}
+
+// GetCharacterChronicleSummaryResponse returns non-distorting chronicle summaries.
+message GetCharacterChronicleSummaryResponse {
+  // milestones lists Fog-safe unlocked cosmetic milestones up to at_sim.
+  repeated CharacterMilestone milestones = 1;
+  // codex_highlights lists unlocked genetic discovery highlights up to at_sim.
+  repeated GeneticCodexHighlight codex_highlights = 2;
+  // active_challenges lists Group challenges when group_id is provided.
+  repeated GroupChallengeSummary active_challenges = 3;
+  // owner_cosmetics is populated strictly when actor owns character_id.
+  optional EquippedCosmeticSummary owner_cosmetics = 4;
+  // character_xp_contribution is populated strictly when actor owns character_id (ADR-0019).
+  optional CharacterXpContribution character_xp_contribution = 5;
+  // service_version identifies the gamification-service build that served the chronicle summary.
+  string service_version = 6;
+}
+
+// GetDynastyAlmanacRequest queries campaign Dynasty Almanacs for Group members or opt-in /portal/almanacs.
+message GetDynastyAlmanacRequest {
+  // actor identifies the authenticated PLAYER or GAME_MASTER (SCIENTIST and SYSTEM_ADMIN denied).
+  princesspink.common.v1.ActorContext actor = 1;
+  // group_id optionally filters to one Group's Dynasty Almanac.
+  optional princesspink.common.v1.Uuid group_id = 2;
+  // almanac_id optionally fetches one specific Almanac by UUIDv7.
+  optional princesspink.common.v1.Uuid almanac_id = 3;
+  // public_community_only restricts results strictly to Groups with community_visibility == true when true.
+  bool public_community_only = 4;
+  // page specifies UUIDv7 cursor pagination bounds.
+  princesspink.common.v1.PageRequest page = 5;
+}
+
+// GetDynastyAlmanacResponse returns paginated redaction-safe DynastyAlmanacSummary records.
+message GetDynastyAlmanacResponse {
+  // almanacs lists matching DynastyAlmanacSummary records.
+  repeated DynastyAlmanacSummary almanacs = 1;
+  // page_info carries pagination cursor state.
+  princesspink.common.v1.PageInfo page_info = 2;
+  // service_version identifies the gamification-service build that served the almanacs.
+  string service_version = 3;
+}

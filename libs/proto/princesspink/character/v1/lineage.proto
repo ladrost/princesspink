@@ -1,0 +1,274 @@
+// SPDX-License-Identifier: BSD-3-Clause
+
+// Package princesspink.character.v1 defines LineageService and compile-time
+// cross-owner redaction types enforcing strictly clickable OwnedLineageNode
+// records for owned relatives and strictly 3-field RedactedLineageNode
+// (uuid, name, date_of_birth) for all non-owned relatives (Concept.md §2.12,
+// ADR-0005, ADR-0014).
+syntax = "proto3";
+
+package princesspink.character.v1;
+
+import "princesspink/character/v1/types.proto";
+import "princesspink/common/v1/common.proto";
+
+option go_package = "github.com/ladrost/princesspink/libs/proto/gen/go/princesspink/character/v1;characterv1";
+
+// ParentRole identifies biological maternal or paternal edges in character_parents.
+enum ParentRole {
+  // PARENT_ROLE_UNSPECIFIED indicates an unset parent role.
+  PARENT_ROLE_UNSPECIFIED = 0;
+  // PARENT_ROLE_MOTHER identifies the biological female parent edge.
+  PARENT_ROLE_MOTHER = 1;
+  // PARENT_ROLE_FATHER identifies the biological male parent edge.
+  PARENT_ROLE_FATHER = 2;
+}
+
+// LineageBranchDirection selects upward ancestor or downward descendant expansion.
+enum LineageBranchDirection {
+  // LINEAGE_BRANCH_DIRECTION_UNSPECIFIED indicates an unset expansion direction.
+  LINEAGE_BRANCH_DIRECTION_UNSPECIFIED = 0;
+  // LINEAGE_BRANCH_DIRECTION_ANCESTORS expands upward parentage from an ancestor frontier node.
+  LINEAGE_BRANCH_DIRECTION_ANCESTORS = 1;
+  // LINEAGE_BRANCH_DIRECTION_DESCENDANTS expands downward children/grandchildren from a descendant frontier node.
+  LINEAGE_BRANCH_DIRECTION_DESCENDANTS = 2;
+}
+
+// OwnedLineageNode carries rich, clickable summary metadata populated exclusively
+// by character-registry when character.owner_user_id == viewer_user_id (or when
+// authorized inside a managing GM's Group supervisory view).
+message OwnedLineageNode {
+  // uuid is the canonical lowercase RFC 9562 UUIDv7 of the owned character.
+  princesspink.common.v1.Uuid uuid = 1;
+  // name is the character's display name (empty string if unnamed prior to birth).
+  string name = 2;
+  // date_of_birth is the simulated calendar birth date (unset prior to birth or on prenatal loss).
+  optional princesspink.common.v1.SimDate date_of_birth = 3;
+  // date_of_death is the simulated calendar death date once deceased.
+  optional princesspink.common.v1.SimDate date_of_death = 4;
+  // gender is the character's immutable biological sex.
+  Gender gender = 5;
+  // blood_type is the character's immutable ABO + RhD phenotype.
+  BloodType blood_type = 6;
+  // lifecycle_state indicates CONCEIVED, GESTATING, ALIVE, or DECEASED.
+  LifecycleState lifecycle_state = 7;
+  // life_simulation_status indicates LIVE_SIMULATING vs. COMPLETED.
+  LifeSimulationStatus life_simulation_status = 8;
+  // generation_depth is distance from generation-0 parentless founders.
+  int32 generation_depth = 9;
+  // direct_children_count is the count of clinically recognized biological children.
+  int32 direct_children_count = 10;
+  // twin_cohort_id optionally groups monozygotic/dizygotic twin cohorts.
+  optional princesspink.common.v1.Uuid twin_cohort_id = 11;
+  // origin_group_id identifies the Group of birth/NPC origin, if any.
+  optional princesspink.common.v1.Uuid origin_group_id = 12;
+  // is_replay_immutable indicates whether non-pregnancy history is sealed.
+  bool is_replay_immutable = 13;
+  // sheet_path is the authenticated UI route (/sheets/<uuid>) for one-click character switching.
+  string sheet_path = 14;
+  // lineage_path is the authenticated UI route (/sheets/<uuid>/lineage) to re-center the family tree.
+  string lineage_path = 15;
+  // portrait_path is the authenticated head-and-shoulders portrait route (/portraits/<uuid>).
+  string portrait_path = 16;
+}
+
+// RedactedLineageNode structurally limits all non-owned character references to
+// strictly three fields (uuid, name, date_of_birth) at compile time so owner_user_id,
+// portraits, gender, blood_type, date_of_death, and clinical stats can never serialize.
+message RedactedLineageNode {
+  // uuid is the canonical lowercase RFC 9562 UUIDv7 of the non-owned relative.
+  princesspink.common.v1.Uuid uuid = 1;
+  // name is the relative's display name (empty if unnamed prior to birth).
+  string name = 2;
+  // date_of_birth is the simulated calendar birth date (unset if unborn or prenatal loss).
+  optional princesspink.common.v1.SimDate date_of_birth = 3;
+}
+
+// LineageNode enforces compile-time cross-owner privacy projection inside character-registry.
+message LineageNode {
+  // node enforces mutually exclusive owned vs. 3-field redacted projection.
+  oneof node {
+    // owned is populated strictly when character.owner_user_id == viewer_user_id (or authorized Group view).
+    OwnedLineageNode owned = 1;
+    // redacted is populated for all non-owned relatives (other Players, unowned NPCs, transferred-away characters).
+    RedactedLineageNode redacted = 2;
+  }
+}
+
+// LineageEdge represents a directed biological parent-to-child edge in the deduplicated pedigree DAG.
+message LineageEdge {
+  // parent_uuid is the biological parent's UUIDv7.
+  princesspink.common.v1.Uuid parent_uuid = 1;
+  // child_uuid is the biological child's UUIDv7.
+  princesspink.common.v1.Uuid child_uuid = 2;
+  // parent_role distinguishes MOTHER from FATHER edges.
+  ParentRole parent_role = 3;
+  // is_twin_cohort_edge indicates a multiple-gestation sibling cohort link.
+  bool is_twin_cohort_edge = 4;
+}
+
+// ChildWithCoparent summarizes a focal character's direct child alongside its co-parent,
+// both projected strictly through LineageNode ownership/redaction rules.
+message ChildWithCoparent {
+  // child is the biological child projected as OwnedLineageNode or RedactedLineageNode.
+  LineageNode child = 1;
+  // coparent is the other biological parent (omitted for parentless/unknown cases), projected via LineageNode.
+  optional LineageNode coparent = 2;
+  // twin_cohort_id optionally links dizygotic/monozygotic twin siblings.
+  optional princesspink.common.v1.Uuid twin_cohort_id = 3;
+}
+
+// LineageService serves bounded PostgreSQL 19+ DAG lineage traversals with
+// authoritative server-side OwnedLineageNode vs. 3-field RedactedLineageNode projection.
+service LineageService {
+  // GetCharacterLineageTree returns the deduplicated ancestor, sibling, and descendant DAG
+  // centered on an owned focal character (max_depth <= 10, max_nodes <= 250).
+  rpc GetCharacterLineageTree(GetCharacterLineageTreeRequest) returns (GetCharacterLineageTreeResponse);
+
+  // GetGroupLineageTree returns a managing GM's supervisory lineage view scoped to Group G,
+  // strictly redacting external non-Group non-owned relatives to 3-field RedactedLineageNode.
+  rpc GetGroupLineageTree(GetGroupLineageTreeRequest) returns (GetGroupLineageTreeResponse);
+
+  // ExpandLineageBranch progressively loads deeper ancestors or descendants beyond initial tree depth.
+  rpc ExpandLineageBranch(ExpandLineageBranchRequest) returns (ExpandLineageBranchResponse);
+
+  // ListCharacterChildren lists cursor-paginated direct children and co-parents for an owned character.
+  rpc ListCharacterChildren(ListCharacterChildrenRequest) returns (ListCharacterChildrenResponse);
+
+  // ListPlayerLineageRoots lists owned dynasty root characters for /sheets/lineage.
+  rpc ListPlayerLineageRoots(ListPlayerLineageRootsRequest) returns (ListPlayerLineageRootsResponse);
+}
+
+// GetCharacterLineageTreeRequest queries an owned character's bounded pedigree graph.
+message GetCharacterLineageTreeRequest {
+  // actor identifies the authenticated PLAYER or GAME_MASTER viewing their own character.
+  princesspink.common.v1.ActorContext actor = 1;
+  // focal_character_id is the UUIDv7 of the owned focal character (rejected if not owned by actor).
+  princesspink.common.v1.Uuid focal_character_id = 2;
+  // ancestor_depth specifies upward generations to traverse (default 4, server-clamped <= 10).
+  int32 ancestor_depth = 3;
+  // descendant_depth specifies downward generations to traverse (default 4, server-clamped <= 10).
+  int32 descendant_depth = 4;
+  // include_siblings includes 1-hop full and half-siblings (plus twin cohorts) when true.
+  bool include_siblings = 5;
+  // max_nodes caps deduplicated nodes returned (server-clamped <= 250).
+  int32 max_nodes = 6;
+  // discovery_mode governs omission of undiscovered subclinical conceptions under REALISTIC_FOG.
+  DiscoveryMode discovery_mode = 7;
+}
+
+// GetCharacterLineageTreeResponse returns the deduplicated, server-redacted lineage graph.
+message GetCharacterLineageTreeResponse {
+  // focal_node is the focal owned character projected as OwnedLineageNode.
+  LineageNode focal_node = 1;
+  // nodes lists all deduplicated relatives projected strictly via OwnedLineageNode or RedactedLineageNode.
+  repeated LineageNode nodes = 2;
+  // edges lists unique biological parentage edges connecting nodes.
+  repeated LineageEdge edges = 3;
+  // has_more_ancestors is true if deeper ancestor generations exist past ancestor_depth or max_nodes.
+  bool has_more_ancestors = 4;
+  // has_more_descendants is true if deeper descendant generations exist past descendant_depth or max_nodes.
+  bool has_more_descendants = 5;
+  // generation_depth is the focal character's generation depth (0 for founders).
+  int32 generation_depth = 6;
+  // service_version identifies the character-registry build that assembled the tree.
+  string service_version = 7;
+}
+
+// GetGroupLineageTreeRequest queries a managing GM's supervisory lineage graph inside Group G.
+message GetGroupLineageTreeRequest {
+  // actor identifies the managing GAME_MASTER of group_id.
+  princesspink.common.v1.ActorContext actor = 1;
+  // group_id is the UUIDv7 of the campaign Group being inspected.
+  princesspink.common.v1.Uuid group_id = 2;
+  // focal_character_id optionally anchors the view on one character participating in group_id.
+  optional princesspink.common.v1.Uuid focal_character_id = 3;
+  // max_depth caps traversal depth (default 4, clamped <= 10).
+  int32 max_depth = 4;
+  // max_nodes caps returned nodes (clamped <= 250).
+  int32 max_nodes = 5;
+}
+
+// GetGroupLineageTreeResponse returns the Group-scoped pedigree with external relatives redacted to 3 fields.
+message GetGroupLineageTreeResponse {
+  // group_id is the inspected campaign Group UUIDv7.
+  princesspink.common.v1.Uuid group_id = 1;
+  // nodes lists participating Group characters (and GM-owned nodes) as OwnedLineageNode, and all external relatives strictly as RedactedLineageNode.
+  repeated LineageNode nodes = 2;
+  // edges lists unique biological parentage edges linking nodes.
+  repeated LineageEdge edges = 3;
+  // has_more is true when additional nodes exceeded max_depth or max_nodes.
+  bool has_more = 4;
+  // service_version identifies the character-registry build that assembled the Group tree.
+  string service_version = 5;
+}
+
+// ExpandLineageBranchRequest progressively fetches an additional slice of ancestors or descendants.
+message ExpandLineageBranchRequest {
+  // actor identifies the authenticated owning PLAYER or GAME_MASTER.
+  princesspink.common.v1.ActorContext actor = 1;
+  // focal_character_id is the owned root character authorizing the lineage session.
+  princesspink.common.v1.Uuid focal_character_id = 2;
+  // anchor_character_id is the frontier node from which expansion continues (must be owned by actor).
+  princesspink.common.v1.Uuid anchor_character_id = 3;
+  // direction selects ANCESTORS or DESCENDANTS expansion.
+  LineageBranchDirection direction = 4;
+  // additional_depth specifies how many extra generations to expand (clamped <= 10 total from focal).
+  int32 additional_depth = 5;
+  // max_nodes caps returned nodes (clamped <= 250).
+  int32 max_nodes = 6;
+  // discovery_mode governs REALISTIC_FOG filtering.
+  DiscoveryMode discovery_mode = 7;
+}
+
+// ExpandLineageBranchResponse returns newly expanded redacted-safe nodes and edges.
+message ExpandLineageBranchResponse {
+  // nodes lists newly fetched deduplicated LineageNode entries.
+  repeated LineageNode nodes = 1;
+  // edges lists biological parentage edges for the expanded branch.
+  repeated LineageEdge edges = 2;
+  // has_more indicates whether further generations remain beyond this expansion.
+  bool has_more = 3;
+  // service_version identifies the character-registry build that expanded the branch.
+  string service_version = 4;
+}
+
+// ListCharacterChildrenRequest queries cursor-paginated biological children of an owned character.
+message ListCharacterChildrenRequest {
+  // actor identifies the authenticated owning PLAYER or GAME_MASTER.
+  princesspink.common.v1.ActorContext actor = 1;
+  // parent_character_id is the owned parent character UUIDv7.
+  princesspink.common.v1.Uuid parent_character_id = 2;
+  // discovery_mode governs omission of subclinical conceptions under REALISTIC_FOG.
+  DiscoveryMode discovery_mode = 3;
+  // page specifies UUIDv7 cursor pagination bounds.
+  princesspink.common.v1.PageRequest page = 4;
+}
+
+// ListCharacterChildrenResponse returns direct children and co-parents projected via LineageNode.
+message ListCharacterChildrenResponse {
+  // children lists direct biological offspring paired with co-parent LineageNode views.
+  repeated ChildWithCoparent children = 1;
+  // page_info carries pagination cursor state.
+  princesspink.common.v1.PageInfo page_info = 2;
+  // service_version identifies the character-registry build that listed children.
+  string service_version = 3;
+}
+
+// ListPlayerLineageRootsRequest queries owned dynasty roots for /sheets/lineage.
+message ListPlayerLineageRootsRequest {
+  // actor identifies the authenticated PLAYER or GAME_MASTER.
+  princesspink.common.v1.ActorContext actor = 1;
+  // page specifies UUIDv7 cursor pagination bounds.
+  princesspink.common.v1.PageRequest page = 2;
+}
+
+// ListPlayerLineageRootsResponse returns owned character nodes starting or anchoring bloodlines.
+message ListPlayerLineageRootsResponse {
+  // roots lists owned character nodes projected as OwnedLineageNode.
+  repeated OwnedLineageNode roots = 1;
+  // page_info carries pagination cursor state.
+  princesspink.common.v1.PageInfo page_info = 2;
+  // service_version identifies the character-registry build that listed roots.
+  string service_version = 3;
+}
