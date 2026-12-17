@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: BSD-3-Clause
 # PrincessPink — Multi-Module Go Microservices Makefile
-# Aligned with docs/Concept.md, standalone multi-module libs/* & services/* layout
+# Aligned with docs/Concept.md, standalone multi-module libs/*, services/* & tools/* layout
 # (with optional local gitignored go.work), independent per-module versioning,
 # and the strict Linux-binaries-only policy for Dev, Test, and Prod (ADR-0023).
 
@@ -170,7 +170,7 @@ endif
 
 .PHONY: help
 help: ## Display this help message
-	@awk 'BEGIN {FS = ":.*##[[:space:]]*"; printf "\nPrincessPink Makefile (Linux binaries only — GOOS=linux; see ADR-0023)\n\nUsage:\n  make \033[36m<target>\033[0m [MODULE=<libs/name|services/name> | SERVICE=<service-name>]\n"} \
+	@awk 'BEGIN {FS = ":.*##[[:space:]]*"; printf "\nPrincessPink Makefile (Linux binaries only — GOOS=linux; see ADR-0023)\n\nUsage:\n  make \033[36m<target>\033[0m [MODULE=<libs/name|services/name|tools/name> | SERVICE=<service-name>]\n"} \
 		{ sub(/\r$$/, "") } \
 		/^[a-zA-Z0-9_-]+:.*##/ { printf "  \033[36m%-22s\033[0m %s\n", $$1, $$2 } \
 		/^##@/ { printf "\n\033[1m%s\033[0m\n", substr($$0, 5) }' $(MAKEFILE_LIST)
@@ -188,8 +188,9 @@ help: ## Display this help message
 	@printf "  make proto-lint                           # Lint Protobuf contracts under libs/proto/\n"
 	@printf "  make proto-gen-check                      # Verify committed Go stubs under libs/proto/gen/go/\n"
 	@printf "  make docker-build SERVICE=sim-dna         # Build versioned Linux container image\n"
-	@printf "  make versions                             # List all libs/* & services/* modules and semantic versions\n"
+	@printf "  make versions                             # List all libs/*, services/* & tools/* modules and semantic versions\n"
 	@printf "  make tag MODULE=libs/uuid                 # Create Go submodule tag (libs/<name>/v<VERSION>)\n"
+	@printf "  make tag MODULE=tools/refdata             # Create tool Go submodule tag (tools/<name>/v<VERSION>)\n"
 	@printf "  make tag SERVICE=user-admin               # Create service release tag (<service>/v<VERSION>)\n\n"
 
 # ------------------------------------------------------------------------------
@@ -198,9 +199,9 @@ help: ## Display this help message
 ##@ Workspace & Dependencies
 
 .PHONY: work-use
-work-use: ## Initialize or update optional local gitignored go.work with all libs/ and services/ modules
+work-use: ## Initialize or update optional local gitignored go.work with all libs/, services/, and tools/ modules
 	@if [ -z "$(ALL_MODULES)" ]; then \
-		echo "No Go modules found under libs/ or services/."; \
+		echo "No Go modules found under libs/, services/, or tools/."; \
 		exit 0; \
 	fi; \
 	if [ ! -f go.work ]; then \
@@ -220,7 +221,7 @@ work-sync: ## Synchronize optional local gitignored go.work build list
 .PHONY: deps
 deps: ## Download and verify Go module dependencies (or MODULE=<path> / SERVICE=<name>)
 	@if [ -z "$(TARGET_MODULES)" ]; then \
-		echo "No Go modules found under libs/ or services/."; \
+		echo "No Go modules found under libs/, services/, or tools/."; \
 		exit 0; \
 	fi; \
 	for mod in $(TARGET_MODULES); do \
@@ -235,7 +236,7 @@ deps: ## Download and verify Go module dependencies (or MODULE=<path> / SERVICE=
 .PHONY: tidy
 tidy: ## Run 'go mod tidy' across all modules (or MODULE=<path> / SERVICE=<name>)
 	@if [ -z "$(TARGET_MODULES)" ]; then \
-		echo "No Go modules found under libs/ or services/."; \
+		echo "No Go modules found under libs/, services/, or tools/."; \
 		exit 0; \
 	fi; \
 	for mod in $(TARGET_MODULES); do \
@@ -306,7 +307,7 @@ require-linux-host:
 .PHONY: test
 test: require-linux-host ## Run Linux unit tests across all modules (or MODULE=<path> / SERVICE=<name>)
 	@if [ -z "$(TARGET_MODULES)" ]; then \
-		echo "No Go modules found under libs/ or services/."; \
+		echo "No Go modules found under libs/, services/, or tools/."; \
 		exit 0; \
 	fi; \
 	for mod in $(TARGET_MODULES); do \
@@ -323,7 +324,7 @@ RACE_PARALLEL ?= 2
 .PHONY: test-race
 test-race: require-linux-host ## Run Linux tests with race detector (-race -count=1; or MODULE= / SERVICE=)
 	@if [ -z "$(TARGET_MODULES)" ]; then \
-		echo "No Go modules found under libs/ or services/."; \
+		echo "No Go modules found under libs/, services/, or tools/."; \
 		exit 0; \
 	fi; \
 	for mod in $(TARGET_MODULES); do \
@@ -338,7 +339,7 @@ test-race: require-linux-host ## Run Linux tests with race detector (-race -coun
 .PHONY: test-cover
 test-cover: require-linux-host ## Run Linux tests with coverage profiles & HTML reports in .coverage/ (or MODULE= / SERVICE=)
 	@if [ -z "$(TARGET_MODULES)" ]; then \
-		echo "No Go modules found under libs/ or services/."; \
+		echo "No Go modules found under libs/, services/, or tools/."; \
 		exit 0; \
 	fi; \
 	mkdir -p "$(COVERAGE_DIR)"; \
@@ -363,7 +364,7 @@ test-cover: require-linux-host ## Run Linux tests with coverage profiles & HTML 
 .PHONY: test-sim
 test-sim: require-linux-host ## Run Linux deterministic fixed-seed simulation cohort tests (-tags=simulation)
 	@if [ -z "$(TARGET_MODULES)" ]; then \
-		echo "No Go modules found under libs/ or services/."; \
+		echo "No Go modules found under libs/, services/, or tools/."; \
 		exit 0; \
 	fi; \
 	for mod in $(TARGET_MODULES); do \
@@ -378,7 +379,7 @@ test-sim: require-linux-host ## Run Linux deterministic fixed-seed simulation co
 .PHONY: test-integration
 test-integration: require-linux-host ## Run Linux containerized integration tests (-tags=integration)
 	@if [ -z "$(TARGET_MODULES)" ]; then \
-		echo "No Go modules found under libs/ or services/."; \
+		echo "No Go modules found under libs/, services/, or tools/."; \
 		exit 0; \
 	fi; \
 	for mod in $(TARGET_MODULES); do \
@@ -393,7 +394,7 @@ test-integration: require-linux-host ## Run Linux containerized integration test
 .PHONY: bench
 bench: require-linux-host ## Run Linux Go benchmarks across all modules (or MODULE=<path> / SERVICE=<name>)
 	@if [ -z "$(TARGET_MODULES)" ]; then \
-		echo "No Go modules found under libs/ or services/."; \
+		echo "No Go modules found under libs/, services/, or tools/."; \
 		exit 0; \
 	fi; \
 	for mod in $(TARGET_MODULES); do \
@@ -444,7 +445,7 @@ fmt-check: ## Verify non-generated Go files are formatted (CI check; or MODULE= 
 .PHONY: vet
 vet: ## Run 'go vet' across all modules (or MODULE=<path> / SERVICE=<name>)
 	@if [ -z "$(TARGET_MODULES)" ]; then \
-		echo "No Go modules found under libs/ or services/."; \
+		echo "No Go modules found under libs/, services/, or tools/."; \
 		exit 0; \
 	fi; \
 	for mod in $(TARGET_MODULES); do \
@@ -459,7 +460,7 @@ vet: ## Run 'go vet' across all modules (or MODULE=<path> / SERVICE=<name>)
 .PHONY: lint
 lint: ## Run golangci-lint v2 with root .golangci.yml (or MODULE=<path> / SERVICE=<name>)
 	@if [ -z "$(TARGET_MODULES)" ]; then \
-		echo "No Go modules found under libs/ or services/."; \
+		echo "No Go modules found under libs/, services/, or tools/."; \
 		exit 0; \
 	fi; \
 	command -v $(GOLANGCI_LINT) >/dev/null 2>&1 || { echo "Error: $(GOLANGCI_LINT) is not installed (run 'make tools')." >&2; exit 1; }; \
@@ -475,7 +476,7 @@ lint: ## Run golangci-lint v2 with root .golangci.yml (or MODULE=<path> / SERVIC
 .PHONY: doc
 doc: ## Render Go package documentation & examples via 'go doc' (or MODULE= / SERVICE=)
 	@if [ -z "$(TARGET_MODULES)" ]; then \
-		echo "No Go modules found under libs/ or services/."; \
+		echo "No Go modules found under libs/, services/, or tools/."; \
 		exit 0; \
 	fi; \
 	for mod in $(TARGET_MODULES); do \
@@ -490,7 +491,7 @@ doc: ## Render Go package documentation & examples via 'go doc' (or MODULE= / SE
 .PHONY: qodana
 qodana: require-linux-host ## Run JetBrains Qodana Go static analysis using qodana.yaml (or MODULE= / SERVICE=)
 	@if [ -z "$(TARGET_MODULES)" ]; then \
-		echo "No Go modules found under libs/ or services/."; \
+		echo "No Go modules found under libs/, services/, or tools/."; \
 		exit 0; \
 	fi; \
 	if [ -n "$(SCOPE_MODULE)" ] && [ ! -f "$(SCOPE_MODULE)/go.mod" ]; then \
@@ -548,7 +549,7 @@ qodana: require-linux-host ## Run JetBrains Qodana Go static analysis using qoda
 .PHONY: vuln
 vuln: ## Run govulncheck vulnerability scan across all modules (or MODULE= / SERVICE=)
 	@if [ -z "$(TARGET_MODULES)" ]; then \
-		echo "No Go modules found under libs/ or services/."; \
+		echo "No Go modules found under libs/, services/, or tools/."; \
 		exit 0; \
 	fi; \
 	command -v $(GOVULNCHECK) >/dev/null 2>&1 || { echo "Error: $(GOVULNCHECK) is not installed (run 'make tools')." >&2; exit 1; }; \
@@ -572,7 +573,7 @@ check: fmt-check vet lint test-race vuln ## Run full Linux CI quality gate (fmt-
 .PHONY: generate
 generate: ## Run 'go generate ./...' across all modules (or MODULE=<path> / SERVICE=<name>)
 	@if [ -z "$(TARGET_MODULES)" ]; then \
-		echo "No Go modules found under libs/ or services/."; \
+		echo "No Go modules found under libs/, services/, or tools/."; \
 		exit 0; \
 	fi; \
 	for mod in $(TARGET_MODULES); do \
@@ -647,9 +648,9 @@ proto-gen-check: ## Regenerate Protobuf stubs and verify zero uncommitted diffs 
 ##@ Versioning
 
 .PHONY: versions
-versions: ## List all discovered libs/* and services/* modules with their independent semantic versions and tags
+versions: ## List all discovered libs/*, services/*, and tools/* modules with their independent semantic versions and tags
 	@if [ -z "$(TARGET_MODULES)" ]; then \
-		echo "No Go modules found under libs/ or services/."; \
+		echo "No Go modules found under libs/, services/, or tools/."; \
 		exit 0; \
 	fi; \
 	printf "%-30s %-14s %s\n" "MODULE" "VERSION" "TAG"; \
@@ -690,9 +691,9 @@ versions: ## List all discovered libs/* and services/* modules with their indepe
 	fi
 
 .PHONY: tag
-tag: ## Create annotated tag ('libs/<name>/v<VERSION>' for MODULE=libs/<name>, or '<service>/v<VERSION>' for SERVICE=<name>)
+tag: ## Create annotated tag ('libs/<name>/v<VERSION>', 'tools/<name>/v<VERSION>', or '<service>/v<VERSION>')
 	@if [ -z "$(SCOPE_MODULE)" ]; then \
-		echo "Error: MODULE=libs/<name> or SERVICE=<name> (or MODULE=services/<name>) is required (e.g. make tag MODULE=libs/uuid or make tag SERVICE=user-admin)." >&2; \
+		echo "Error: MODULE=libs/<name>, MODULE=tools/<name>, or SERVICE=<name> (or MODULE=services/<name>) is required (e.g. make tag MODULE=libs/uuid, make tag MODULE=tools/refdata, or make tag SERVICE=user-admin)." >&2; \
 		exit 1; \
 	fi; \
 	mod="$(SCOPE_MODULE)"; \
