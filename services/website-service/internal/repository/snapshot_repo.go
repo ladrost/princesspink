@@ -56,7 +56,7 @@ type UpsertSnapshotParams struct {
 // SnapshotRepository manages encrypted buffered /portal/* snapshots in
 // website.service_result_snapshots and website.snapshot_required_roles.
 type SnapshotRepository struct {
-	pool    *pgxpool.Pool
+	pool    txBeginner
 	keyRing *crypto.KeyRing
 	outbox  *OutboxStore
 }
@@ -66,11 +66,18 @@ func NewSnapshotRepository(pool *pgxpool.Pool, keyRing *crypto.KeyRing, outbox *
 	if pool == nil {
 		return nil, fmt.Errorf("%w: postgres pool must not be nil", domain.ErrInvalidArgument)
 	}
+	return newSnapshotRepository(pool, keyRing, outbox)
+}
+
+func newSnapshotRepository(db txBeginner, keyRing *crypto.KeyRing, outbox *OutboxStore) (*SnapshotRepository, error) {
+	if db == nil {
+		return nil, fmt.Errorf("%w: postgres pool must not be nil", domain.ErrInvalidArgument)
+	}
 	if keyRing == nil {
 		return nil, fmt.Errorf("%w: key ring must not be nil", domain.ErrInvalidArgument)
 	}
 	return &SnapshotRepository{
-		pool:    pool,
+		pool:    db,
 		keyRing: keyRing,
 		outbox:  outbox,
 	}, nil

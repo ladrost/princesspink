@@ -241,7 +241,7 @@ type UserBanTransition struct {
 // (user_admin.user_bans) with libs/crypto AEAD encryption and PostgreSQL 19
 // RETURNING OLD, NEW snapshots (ADR-0001, ADR-0010, ADR-0017, ADR-0024).
 type GovernanceRepository struct {
-	pool    *pgxpool.Pool
+	pool    DBTX
 	keyRing *crypto.KeyRing
 }
 
@@ -251,11 +251,18 @@ func NewGovernanceRepository(pool *pgxpool.Pool, keyRing *crypto.KeyRing) (*Gove
 	if pool == nil {
 		return nil, fmt.Errorf("%w: postgres pool is nil", domain.ErrInvalidArgument)
 	}
+	return newGovernanceRepository(pool, keyRing)
+}
+
+func newGovernanceRepository(db DBTX, keyRing *crypto.KeyRing) (*GovernanceRepository, error) {
+	if db == nil {
+		return nil, fmt.Errorf("%w: postgres pool is nil", domain.ErrInvalidArgument)
+	}
 	if keyRing == nil {
 		return nil, fmt.Errorf("%w: key ring is nil", domain.ErrInvalidArgument)
 	}
 	return &GovernanceRepository{
-		pool:    pool,
+		pool:    db,
 		keyRing: keyRing,
 	}, nil
 }

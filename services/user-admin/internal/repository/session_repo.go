@@ -76,7 +76,7 @@ type RevokedSessionSummary struct {
 // SessionRepository manages rotating refresh-token sessions and Eco Modus
 // active-role presence queries against user_admin.sessions (ADR-0010, ADR-0018).
 type SessionRepository struct {
-	pool *pgxpool.Pool
+	pool DBTX
 }
 
 // NewSessionRepository constructs a [SessionRepository] backed by pool.
@@ -84,7 +84,14 @@ func NewSessionRepository(pool *pgxpool.Pool) (*SessionRepository, error) {
 	if pool == nil {
 		return nil, fmt.Errorf("%w: postgres pool is nil", domain.ErrInvalidArgument)
 	}
-	return &SessionRepository{pool: pool}, nil
+	return newSessionRepository(pool)
+}
+
+func newSessionRepository(db DBTX) (*SessionRepository, error) {
+	if db == nil {
+		return nil, fmt.Errorf("%w: postgres pool is nil", domain.ErrInvalidArgument)
+	}
+	return &SessionRepository{pool: db}, nil
 }
 
 // CreateSession inserts a new session row into user_admin.sessions inside db.

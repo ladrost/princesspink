@@ -27,7 +27,7 @@ const (
 // FOR UPDATE SKIP LOCKED for safe multi-replica relay onto NATS JetStream
 // stream WEBSITE_EVENTS (ADR-0005, ADR-0013, ADR-0024).
 type OutboxStore struct {
-	pool    *pgxpool.Pool
+	pool    txBeginner
 	keyRing *crypto.KeyRing
 }
 
@@ -36,11 +36,18 @@ func NewOutboxStore(pool *pgxpool.Pool, keyRing *crypto.KeyRing) (*OutboxStore, 
 	if pool == nil {
 		return nil, fmt.Errorf("%w: postgres pool must not be nil", domain.ErrInvalidArgument)
 	}
+	return newOutboxStore(pool, keyRing)
+}
+
+func newOutboxStore(db txBeginner, keyRing *crypto.KeyRing) (*OutboxStore, error) {
+	if db == nil {
+		return nil, fmt.Errorf("%w: postgres pool must not be nil", domain.ErrInvalidArgument)
+	}
 	if keyRing == nil {
 		return nil, fmt.Errorf("%w: key ring must not be nil", domain.ErrInvalidArgument)
 	}
 	return &OutboxStore{
-		pool:    pool,
+		pool:    db,
 		keyRing: keyRing,
 	}, nil
 }

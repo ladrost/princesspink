@@ -382,7 +382,7 @@ type AuthServiceDeps struct {
 	Outbox OutboxEnqueuer
 
 	// Passwords executes OWASP Argon2id + ppenc1 AEAD hashing and constant-time verification.
-	Passwords *uacrypto.PasswordHasher
+	Passwords PasswordHasher
 
 	// BlindIndex computes 48-byte HMAC-SHA-384 email blind indexes and user-agent hashes.
 	BlindIndex *uacrypto.BlindIndexer
@@ -436,7 +436,7 @@ type AuthService struct {
 	mfa           MFAStore
 	audit         AuditWriter
 	outbox        OutboxEnqueuer
-	passwords     *uacrypto.PasswordHasher
+	passwords     PasswordHasher
 	bidx          *uacrypto.BlindIndexer
 	erasureKeyMgr *uacrypto.UserErasureKeyManager
 	jwt           *uacrypto.JWTManager

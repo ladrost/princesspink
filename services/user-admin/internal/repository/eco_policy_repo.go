@@ -82,7 +82,7 @@ type EcoPolicyTransition struct {
 // tier_overrides JSONB using Tier 3 field-level _ppenc AEAD envelopes bound to
 // each field's exact JSON Pointer (ADR-0018, ADR-0024).
 type EcoPolicyRepository struct {
-	pool    *pgxpool.Pool
+	pool    DBTX
 	keyRing *crypto.KeyRing
 }
 
@@ -92,11 +92,18 @@ func NewEcoPolicyRepository(pool *pgxpool.Pool, keyRing *crypto.KeyRing) (*EcoPo
 	if pool == nil {
 		return nil, fmt.Errorf("%w: postgres pool is nil", domain.ErrInvalidArgument)
 	}
+	return newEcoPolicyRepository(pool, keyRing)
+}
+
+func newEcoPolicyRepository(db DBTX, keyRing *crypto.KeyRing) (*EcoPolicyRepository, error) {
+	if db == nil {
+		return nil, fmt.Errorf("%w: postgres pool is nil", domain.ErrInvalidArgument)
+	}
 	if keyRing == nil {
 		return nil, fmt.Errorf("%w: key ring is nil", domain.ErrInvalidArgument)
 	}
 	return &EcoPolicyRepository{
-		pool:    pool,
+		pool:    db,
 		keyRing: keyRing,
 	}, nil
 }

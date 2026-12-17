@@ -8,8 +8,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 <!-- Move entries into a dated release section when bumping services/user-admin/VERSION. -->
 
+## [0.1.2] - 2026-12-17
+
 ### Changed
 
+- improved test coverage and performance of make test-cover
 - Bumped `google.golang.org/grpc` from `v1.85.1` to `v1.86.0` (`#242`).
 
 ### Security
@@ -37,6 +40,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - Enforced strict public `/auth/sign-up` `RegistrationRole` restriction (`PLAYER` | `SCIENTIST` only, auditing `REGISTRATION_PRIVILEGE_REJECTED`), `SYSTEM_ADMIN` hard single-role exclusivity, sealed first-run setup (`user_admin.system_state` + `BOOTSTRAP_ONBOARDING_ONLY` + `BOOTSTRAP_REPLAY_REJECTED`), peer `GAME_MASTER` promotion, `active_gm_count == 0` initial GM nomination, GM revocation, immediate `user.session.revoked` / `user.banned` revocation, `AuthorizationService` fresh `<= 5 min` MFA step-up checks, zero-PII structural audit sanitization (`SanitizeAuditEntry`), and Post-Quantum Hybrid TLS 1.3 / mTLS fail-fast cloud configuration (`ADR-0010`, `ADR-0012`, `ADR-0015`, `ADR-0016`, `ADR-0024`).
 
-[Unreleased]: https://github.com/ladrost/princesspink/compare/user-admin/v0.1.1...HEAD
+[Unreleased]: https://github.com/ladrost/princesspink/compare/user-admin/v0.1.2...HEAD
+[0.1.2]: https://github.com/ladrost/princesspink/compare/user-admin/v0.1.1...user-admin/v0.1.2
 [0.1.1]: https://github.com/ladrost/princesspink/compare/user-admin/v0.1.0...user-admin/v0.1.1
 [0.1.0]: https://github.com/ladrost/princesspink/releases/tag/user-admin/v0.1.0

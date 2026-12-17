@@ -532,8 +532,13 @@ jobs:
       - name: Run golangci-lint (.golangci.yml)
         run: make lint "${SCOPE_ARG}"
 
-      - name: Run race-enabled Linux tests (-race -count=1)
+      - name: Run race-enabled Linux tests (-race -count=1) for libraries & tools
+        if: matrix.kind != 'service'
         run: make test-race "${SCOPE_ARG}"
+
+      - name: Run race-enabled Linux tests & enforce 70%–90% service coverage
+        if: matrix.kind == 'service'
+        run: make test-cover "${SCOPE_ARG}"
 
       - name: Build static Linux microservice binary
         if: matrix.kind == 'service'

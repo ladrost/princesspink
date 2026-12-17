@@ -34,19 +34,30 @@ type DBTX interface {
 	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
 }
 
+type txBeginner interface {
+	DBTX
+	BeginTx(ctx context.Context, txOptions pgx.TxOptions) (pgx.Tx, error)
+}
+
 var (
-	_ DBTX = (*pgxpool.Pool)(nil)
-	_ DBTX = (pgx.Tx)(nil)
+	_ DBTX       = (*pgxpool.Pool)(nil)
+	_ DBTX       = (pgx.Tx)(nil)
+	_ txBeginner = (*pgxpool.Pool)(nil)
+	_ txBeginner = (*pgxpool.Conn)(nil)
 )
 
 // PoolTransactor adapts [*pgxpool.Pool] to transactional execution with
 // Eco Modus low-MinConns pool discipline and clean rollback error handling.
 type PoolTransactor struct {
-	pool *pgxpool.Pool
+	pool txBeginner
 }
 
 // NewPoolTransactor constructs a [PoolTransactor] wrapping pool.
 func NewPoolTransactor(pool *pgxpool.Pool) *PoolTransactor {
+	return newPoolTransactor(pool)
+}
+
+func newPoolTransactor(pool txBeginner) *PoolTransactor {
 	return &PoolTransactor{pool: pool}
 }
 
@@ -180,12 +191,19 @@ func (t *PoolTransactor) WithTx(ctx context.Context, isoLevel pgx.TxIsoLevel, fn
 	if t == nil || t.pool == nil {
 		return fmt.Errorf("%w: postgres pool is not initialized", domain.ErrFailedPrecondition)
 	}
-	return WithTx(ctx, t.pool, isoLevel, fn)
+	return withTx(ctx, t.pool, isoLevel, fn)
 }
 
 // WithTx executes fn inside a PostgreSQL transaction on pool with the
 // specified isolation level and guarantees clean rollback on error.
-func WithTx(ctx context.Context, pool *pgxpool.Pool, isoLevel pgx.TxIsoLevel, fn func(ctx context.Context, tx pgx.Tx) error) (retErr error) {
+func WithTx(ctx context.Context, pool *pgxpool.Pool, isoLevel pgx.TxIsoLevel, fn func(ctx context.Context, tx pgx.Tx) error) error {
+	if pool == nil {
+		return fmt.Errorf("%w: postgres pool is nil", domain.ErrInvalidArgument)
+	}
+	return withTx(ctx, pool, isoLevel, fn)
+}
+
+func withTx(ctx context.Context, pool txBeginner, isoLevel pgx.TxIsoLevel, fn func(ctx context.Context, tx pgx.Tx) error) (retErr error) {
 	if pool == nil {
 		return fmt.Errorf("%w: postgres pool is nil", domain.ErrInvalidArgument)
 	}

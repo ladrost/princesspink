@@ -319,7 +319,9 @@ test: require-linux-host ## Run Linux unit tests across all modules (or MODULE=<
 		(cd "$$mod" && $(GO) test ./...); \
 	done
 
-RACE_PARALLEL ?= 2
+RACE_PARALLEL ?= $(shell nproc 2>/dev/null || echo 4)
+SERVICE_COVER_MIN ?= 70.0
+SERVICE_COVER_MAX ?= 90.0
 
 .PHONY: test-race
 test-race: require-linux-host ## Run Linux tests with race detector (-race -count=1; or MODULE= / SERVICE=)
@@ -337,7 +339,7 @@ test-race: require-linux-host ## Run Linux tests with race detector (-race -coun
 	done
 
 .PHONY: test-cover
-test-cover: require-linux-host ## Run Linux tests with coverage profiles & HTML reports in .coverage/ (or MODULE= / SERVICE=)
+test-cover: require-linux-host ## Run Linux tests with coverage profiles, HTML reports in .coverage/, & 70–90% services/* gate
 	@if [ -z "$(TARGET_MODULES)" ]; then \
 		echo "No Go modules found under libs/, services/, or tools/."; \
 		exit 0; \
@@ -355,10 +357,21 @@ test-cover: require-linux-host ## Run Linux tests with coverage profiles & HTML 
 		echo "==> [test-cover] $$mod"; \
 		( \
 			cd "$$mod" && \
-			CGO_ENABLED=1 $(GO) test -race -p=$(RACE_PARALLEL) -covermode=atomic -coverprofile="$$profile" ./... && \
-			$(GO) tool cover -func="$$profile" | tail -n 1 && \
-			$(GO) tool cover -html="$$profile" -o "$$html" \
-		); \
+			CGO_ENABLED=1 $(GO) test -race -count=1 -p=$(RACE_PARALLEL) -covermode=atomic -coverprofile="$$profile" ./... && \
+			total_line="$$($(GO) tool cover -func="$$profile" | tail -n 1)" && \
+			echo "$$total_line" && \
+			$(GO) tool cover -html="$$profile" -o "$$html" && \
+			case "$$mod" in \
+				services/*) \
+					pct="$$(echo "$$total_line" | awk '{ gsub(/%/, "", $$NF); print $$NF }')" && \
+					awk -v mod="$$mod" -v pct="$$pct" -v min="$(SERVICE_COVER_MIN)" -v max="$(SERVICE_COVER_MAX)" 'BEGIN { \
+						if (pct + 0 < min + 0 || pct + 0 > max + 0) { \
+							printf "Error: service %s statement coverage %.1f%% is outside required [%.1f%%, %.1f%%] range.\n", mod, pct, min, max > "/dev/stderr"; \
+							exit 1; \
+						} \
+					}' ;; \
+			esac \
+		) || exit 1; \
 	done
 
 .PHONY: test-sim
@@ -562,8 +575,17 @@ vuln: ## Run govulncheck vulnerability scan across all modules (or MODULE= / SER
 		(cd "$$mod" && $(GOVULNCHECK) ./...); \
 	done
 
+.PHONY: test-gate
+test-gate: require-linux-host ## Run test-cover (70–90% gate + -race) on services/* and test-race on libs/* & tools/*
+	@for mod in $(TARGET_MODULES); do \
+		case "$$mod" in \
+			services/*) $(MAKE) --no-print-directory SERVICE= MODULE="$$mod" test-cover || exit 1 ;; \
+			*)          $(MAKE) --no-print-directory SERVICE= MODULE="$$mod" test-race || exit 1 ;; \
+		esac; \
+	done
+
 .PHONY: check
-check: fmt-check vet lint test-race vuln ## Run full Linux CI quality gate (fmt-check, vet, lint, test-race, vuln; or MODULE= / SERVICE=)
+check: fmt-check vet lint test-gate vuln ## Run full Linux CI quality gate (fmt-check, vet, lint, test-race + 70–90% service coverage, vuln; or MODULE= / SERVICE=)
 
 # ------------------------------------------------------------------------------
 # Code Generation & API Contracts (gRPC / Protobuf)

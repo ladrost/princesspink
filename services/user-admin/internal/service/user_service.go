@@ -257,7 +257,7 @@ type UserServiceDeps struct {
 	Outbox OutboxEnqueuer
 
 	// Passwords verifies current passwords via Argon2id + AEAD.
-	Passwords *uacrypto.PasswordHasher
+	Passwords PasswordHasher
 
 	// ErasureKeyManager seals and opens per-user PII columns via ML-KEM-1024-wrapped DEKs.
 	ErasureKeyManager *uacrypto.UserErasureKeyManager
@@ -310,7 +310,7 @@ type UserService struct {
 	mfa                 MFAStore
 	audit               AuditWriter
 	outbox              OutboxEnqueuer
-	passwords           *uacrypto.PasswordHasher
+	passwords           PasswordHasher
 	erasureKeyMgr       *uacrypto.UserErasureKeyManager
 	jwt                 *uacrypto.JWTManager
 	totp                *uacrypto.TOTPEngine

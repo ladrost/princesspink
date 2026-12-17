@@ -5,6 +5,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -329,7 +330,7 @@ func TestServeLifecycleAllSevenServicesAndSIGTERMDrainZeroLeaks(t *testing.T) {
 		h.Foundation,
 		nil,
 		rt,
-		svcOpts...,
+		append(svcOpts, transport.WithGRPCAddr("127.0.0.1", 0))...,
 	)
 	if err != nil {
 		t.Fatalf("NewGRPCServer: %v", err)
@@ -372,7 +373,14 @@ func TestServeLifecycleAllSevenServicesAndSIGTERMDrainZeroLeaks(t *testing.T) {
 		})
 	}()
 
-	bound := <-readyCh
+	var bound addrs
+	select {
+	case bound = <-readyCh:
+	case earlyErr := <-doneCh:
+		t.Fatalf("runServeLifecycle exited before ready: %v", earlyErr)
+	case <-time.After(10 * time.Second):
+		t.Fatal("timed out waiting for runServeLifecycle OnReady")
+	}
 
 	// Verify HTTP /healthz, /readyz, and /metrics while running.
 	httpClient := &http.Client{Timeout: 3 * time.Second}
@@ -498,3 +506,91 @@ func TestServeLifecycleAllSevenServicesAndSIGTERMDrainZeroLeaks(t *testing.T) {
 	n := runtime.Stack(buf, true)
 	t.Fatalf("goroutine leak detected: after=%d > baseline=%d\n%s", runtime.NumGoroutine(), baselineGoroutines, string(buf[:n]))
 }
+
+func TestRunHealthcheckAndCLISubcommandErrors(t *testing.T) {
+	for _, args := range [][]string{
+		{"--port=0"},
+		{"--timeout=0s"},
+		{"extra"},
+	} {
+		if err := runHealthcheck(context.Background(), args); err == nil {
+			t.Fatalf("runHealthcheck(%v) expected error", args)
+		}
+	}
+
+	failSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer failSrv.Close()
+	if err := run(context.Background(), []string{"healthcheck", "--port=" + strings.TrimPrefix(failSrv.URL, "http://127.0.0.1:")}, io.Discard); err == nil {
+		t.Fatal("expected non-200 healthcheck error")
+	}
+
+	// Ensure CLI entrypoints fail cleanly when required DB/KEK env vars are absent.
+	t.Setenv("DB_HOST", "")
+	t.Setenv("USER_ADMIN_KEK_FILE", "")
+	t.Setenv("USER_ADMIN_KEK", "")
+	t.Setenv("BOOTSTRAP_ADMIN_EMAIL_FILE", "")
+
+	var buf bytes.Buffer
+	if err := run(context.Background(), []string{"migrate"}, &buf); err == nil {
+		t.Fatal("expected run(migrate) error without DB env")
+	}
+	if err := run(context.Background(), []string{"bootstrap"}, &buf); err == nil {
+		t.Fatal("expected run(bootstrap) error without DB/KEK env")
+	}
+	uid, err := uuid.NewUserID()
+	if err != nil {
+		t.Fatalf("NewUserID: %v", err)
+	}
+	if recErr := run(context.Background(), []string{"admin-recover-mfa", "--admin-uuid=" + uid.String(), "--reason=INC-2026-test"}, &buf); recErr == nil {
+		t.Fatal("expected run(admin-recover-mfa) error without DB env")
+	}
+	if swErr := run(context.Background(), []string{"gdpr-sweep", "--once=true", "--dry-run=true"}, &buf); swErr == nil {
+		t.Fatal("expected run(gdpr-sweep) error without DB env")
+	}
+	if srvErr := run(context.Background(), []string{"serve"}, &buf); srvErr == nil {
+		t.Fatal("expected run(serve) error without env")
+	}
+
+	// Verify cliStorage.Close handles zero-value safely.
+	(&cliStorage{}).Close()
+
+	// Verify runServeLifecycle returns errors cleanly for invalid listener addresses
+	// and when the outbox relay fails to start.
+	for _, tc := range []struct {
+		name  string
+		admin string
+		grpc  string
+		relay serveOutboxRelay
+	}{
+		{name: "invalid admin addr", admin: "invalid-addr", grpc: "127.0.0.1:0"},
+		{name: "invalid grpc addr", admin: "127.0.0.1:0", grpc: "invalid-addr"},
+		{name: "relay start failure", admin: "127.0.0.1:0", grpc: "127.0.0.1:0", relay: failingOutboxRelay{}},
+	} {
+		if lcErr := runServeLifecycle(context.Background(), serveLifecycleConfig{
+			AdminServer: stubLifecycleServer{addr: tc.admin},
+			GRPCServer:  stubLifecycleServer{addr: tc.grpc},
+			OutboxRelay: tc.relay,
+			DrainNATS:   func() error { return nil },
+		}); lcErr == nil {
+			t.Fatalf("%s: expected runServeLifecycle error", tc.name)
+		}
+	}
+}
+
+type stubLifecycleServer struct {
+	addr string
+}
+
+func (s stubLifecycleServer) Addr() string              { return s.addr }
+func (stubLifecycleServer) Serve(ln net.Listener) error { return ln.Close() }
+func (stubLifecycleServer) Shutdown(context.Context) error {
+	return nil
+}
+func (stubLifecycleServer) MarkNotServing() {}
+
+type failingOutboxRelay struct{}
+
+func (failingOutboxRelay) Start(context.Context) error    { return errors.New("relay start failed") }
+func (failingOutboxRelay) Shutdown(context.Context) error { return nil }

@@ -383,6 +383,42 @@ func TestBootstrapAndBreakGlassConfigLoaders(t *testing.T) {
 	if _, ttlErr := svccfg.LoadAdminRecoverMFA(context.Background(), mapLookup(recoverEnv)); !errors.Is(ttlErr, sharedcfg.ErrInvalidValue) {
 		t.Fatalf("zero break-glass presence TTL err = %v, want ErrInvalidValue", ttlErr)
 	}
+
+	// Cover LoadMigrate, LoadGDPRSweep, GDPRConfig boundaries, and LogValue redaction.
+	migCfg, err := svccfg.LoadMigrate(context.Background(), mapLookup(recoverEnv))
+	if err != nil || migCfg.Service.Name != "user-admin" {
+		t.Fatalf("LoadMigrate(prod) = (%+v, %v)", migCfg, err)
+	}
+	sweepEnv := copyEnv(recoverEnv)
+	sweepEnv["REQUIRE_GM_MFA"] = "true"
+	sweepEnv["REQUIRE_SCIENTIST_MFA"] = "true"
+	sweepEnv["REQUIRE_EMAIL_VERIFICATION"] = "true"
+	sweepEnv["WEBAUTHN_REQUIRE_UV"] = "true"
+	sweepEnv["WEBAUTHN_RP_ID"] = "princesspink.example"
+	sweepEnv["WEBAUTHN_ORIGINS"] = "https://princesspink.example"
+	sweepEnv["GDPR_SWEEP_BATCH_SIZE"] = "50"
+	sweepCfg, err := svccfg.LoadGDPRSweep(context.Background(), mapLookup(sweepEnv))
+	if err != nil || sweepCfg.GDPR.SweepBatchSize != 50 {
+		t.Fatalf("LoadGDPRSweep(prod) = (%+v, %v)", sweepCfg, err)
+	}
+	sweepEnv["MIN_USER_AGE_YEARS"] = "12"
+	if _, ageErr := svccfg.LoadGDPRSweep(context.Background(), mapLookup(sweepEnv)); !errors.Is(ageErr, sharedcfg.ErrInvalidValue) {
+		t.Fatalf("age < 13 err = %v, want ErrInvalidValue", ageErr)
+	}
+	sweepEnv["MIN_USER_AGE_YEARS"] = "16"
+	sweepEnv["GDPR_ERASURE_GRACE_PERIOD"] = "720h"
+	if _, graceErr := svccfg.LoadGDPRSweep(context.Background(), mapLookup(sweepEnv)); !errors.Is(graceErr, sharedcfg.ErrInvalidValue) {
+		t.Fatalf("grace >= 29d err = %v, want ErrInvalidValue", graceErr)
+	}
+	sweepEnv["GDPR_ERASURE_GRACE_PERIOD"] = "168h"
+	sweepEnv["GDPR_BAN_HOLD_RETENTION_DAYS"] = "2000"
+	if _, banErr := svccfg.LoadGDPRSweep(context.Background(), mapLookup(sweepEnv)); !errors.Is(banErr, sharedcfg.ErrInvalidValue) {
+		t.Fatalf("ban hold > 1095d err = %v, want ErrInvalidValue", banErr)
+	}
+	logVal := bCfg.Bootstrap.LogValue().String()
+	if strings.Contains(logVal, "ops-admin") || strings.Contains(logVal, "HighEntropy") {
+		t.Fatalf("BootstrapAdminConfig.LogValue leaked secret: %q", logVal)
+	}
 }
 
 func copyEnv(src map[string]string) map[string]string {

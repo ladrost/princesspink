@@ -266,6 +266,10 @@ Always use the root `Makefile` (ADR-0008) to build, lint, scan, and test so loca
 6. **`govulncheck`** (`make vuln`) — Scans Go dependencies for reachable known vulnerabilities.
 7. **`buf`** (`make proto-lint`, `make proto-breaking`, `make proto-gen-check`) — Enforces Protobuf `STANDARD` + `COMMENTS` lint rules ([ADR-0005](docs/architecture/ADR-0005-shared-grpc-protobuf-contracts.md), [ADR-0014](docs/architecture/ADR-0014-compulsory-go-and-open-source-source-code-documentation.md)), backward compatibility against `.git#branch=main,subdir=libs/proto`, and clean generated diffs under `libs/proto/gen/go/`.
 8. **`trivy`** (`make docker-scan`) — Scans built container images for `HIGH` and `CRITICAL` vulnerabilities.
+9. **Service Statement Coverage Gate (`make test-cover`, `make test-gate`)** — Enforces an automated **`70.0%–90.0%` statement test coverage band** (`SERVICE_COVER_MIN=70.0`, `SERVICE_COVER_MAX=90.0`, atomic coverage under `-race -count=1`) across **every existing and future microservice under `services/*`** (automatically invoked inside `make test-gate`, `make check`, and `.github/workflows/ci.yml` when `matrix.kind == 'service'`, while `libs/*` and `tools/*` run `make test-race`):
+   - Every human developer and AI coding agent creating or modifying any microservice under `services/*` **must** pass `make test-cover SERVICE=<name>` and `GOWORK=off make check SERVICE=<name>` strictly within **`[70.0%, 90.0%]`** before merge.
+   - **Why both lower and upper bounds apply:** Coverage below `70.0%` leaves domain invariants, RBAC/security guards, and error paths under-tested, while coverage above `90.0%` is rejected to prevent test bloat, brittle trivial-getter/mock overfitting, and inflated CI runtimes across dozens of services.
+   - Write fast, high-signal, deterministic tests using thin consumer-side interfaces at repository/client boundaries and avoid repeating heavy cryptographic loops (such as repeated 64 MiB Argon2id runs) across high-level service/transport suites while preserving full real-primitive tests in crypto packages. Never game or bypass the range by overriding `SERVICE_COVER_MIN`/`SERVICE_COVER_MAX`, deleting valid tests solely to drop below `90.0%`, weakening assertions, or adding fake stubs.
 
 ### 6.2 Common Commands
 
@@ -279,12 +283,16 @@ make tools
 # Optional: install pinned Linux Qodana CLI (SHA-256 verified; do not use `go install ...qodana-cli@latest`)
 make tools-qodana
 
-# Full standard CI quality gate (fmt-check, vet, lint, test-race, vuln)
+# Full standard CI quality gate (fmt-check, vet, lint, test-gate [services/*: test-cover 70%–90% + -race; libs/* & tools/*: test-race], vuln)
 make check
 
 # Scoped quality gate for one shared library or microservice
 make check MODULE=libs/uuid
 make check SERVICE=user-admin
+
+# Run race-enabled coverage & enforce 70.0%–90.0% statement coverage on services/* (HTML reports in .coverage/)
+make test-cover
+make test-cover SERVICE=user-admin
 
 # List & validate independent semantic versions across libs/* and services/*
 make versions
@@ -321,10 +329,10 @@ make proto-gen-check
 ## 7. Testing Strategy
 
 - **Linux-Only Test Execution ([ADR-0023](docs/architecture/ADR-0023-linux-binaries-only-for-dev-test-and-prod.md)):** All test and benchmark targets compile and run strictly as Linux binaries on Linux hosts/containers (enforced by `require-linux-host` in `Makefile` and `ubuntu-latest` CI runners); never test or target Windows or macOS binaries.
-- **Unit Tests (`make test`, `make test-race`):** Write table-driven Go unit tests covering biological formulas, genetics/recombination, validation, RBAC, and negative/edge cases. Always run with `-race -count=1`.
+- **Unit Tests & Service Coverage Gate (`make test`, `make test-race`, `make test-cover`, `make test-gate`):** Write fast, table-driven Go unit tests covering biological formulas, genetics/recombination, validation, RBAC, repository/transport boundaries (via small consumer-side interfaces), and negative/edge cases. Always run with `-race -count=1` (`nproc`-parallel via `RACE_PARALLEL`). Every existing and future microservice under `services/*` **must** stay within **`70.0%–90.0%` statement test coverage** under `make test-cover` (enforced by `make test-gate`, `make check`, and `.github/workflows/ci.yml`), keeping suites fast without trivial-getter bloat or redundant heavy crypto loops (e.g., substituting fast deterministic test hashers in high-level service harnesses while retaining real Argon2id tests in the crypto package).
 - **Deterministic Simulation Tests (`make test-sim`):** Guard statistical/cohort simulation tests with `//go:build simulation` and fixed PRNG seeds to verify Mendelian ratios, fertility bounds, health modifiers, and medication effects reproducibly.
 - **Integration Tests (`make test-integration`):** Guard DB/broker tests with `//go:build integration` using Testcontainers (`postgres:19-alpine` and NATS JetStream).
-- **Test Integrity:** Never weaken assertions, skip failing tests, or add fake stubs to make failing checks pass.
+- **Test Integrity:** Never weaken assertions, skip or delete valid tests solely to stay below `90.0%`, override `SERVICE_COVER_MIN`/`SERVICE_COVER_MAX`, or add fake stubs to make failing checks pass.
 
 ---
 

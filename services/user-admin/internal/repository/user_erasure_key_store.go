@@ -21,7 +21,7 @@ import (
 // user_admin.user_erasure_keys and implements [uacrypto.UserErasureKeyStore]
 // alongside transactional DBTX methods (ADR-0024, ADR-0025).
 type UserErasureKeyRepository struct {
-	pool *pgxpool.Pool
+	pool DBTX
 }
 
 var _ uacrypto.UserErasureKeyStore = (*UserErasureKeyRepository)(nil)
@@ -31,7 +31,14 @@ func NewUserErasureKeyRepository(pool *pgxpool.Pool) (*UserErasureKeyRepository,
 	if pool == nil {
 		return nil, fmt.Errorf("%w: postgres pool is nil", domain.ErrInvalidArgument)
 	}
-	return &UserErasureKeyRepository{pool: pool}, nil
+	return newUserErasureKeyRepository(pool)
+}
+
+func newUserErasureKeyRepository(db DBTX) (*UserErasureKeyRepository, error) {
+	if db == nil {
+		return nil, fmt.Errorf("%w: postgres pool is nil", domain.ErrInvalidArgument)
+	}
+	return &UserErasureKeyRepository{pool: db}, nil
 }
 
 // CreateUserErasureKey implements [uacrypto.UserErasureKeyStore] using the

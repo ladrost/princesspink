@@ -16,7 +16,7 @@ import (
 // ConsentRepository appends immutable GDPR Art. 7/8 proof-of-consent and
 // age-threshold attestation rows into user_admin.user_consents (ADR-0025).
 type ConsentRepository struct {
-	pool *pgxpool.Pool
+	pool DBTX
 }
 
 // NewConsentRepository constructs a [ConsentRepository] backed by pool.
@@ -24,7 +24,14 @@ func NewConsentRepository(pool *pgxpool.Pool) (*ConsentRepository, error) {
 	if pool == nil {
 		return nil, fmt.Errorf("%w: postgres pool is nil", domain.ErrInvalidArgument)
 	}
-	return &ConsentRepository{pool: pool}, nil
+	return newConsentRepository(pool)
+}
+
+func newConsentRepository(db DBTX) (*ConsentRepository, error) {
+	if db == nil {
+		return nil, fmt.Errorf("%w: postgres pool is nil", domain.ErrInvalidArgument)
+	}
+	return &ConsentRepository{pool: db}, nil
 }
 
 // AppendConsents inserts one or more immutable rows into user_admin.user_consents

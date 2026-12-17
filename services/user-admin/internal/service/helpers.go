@@ -584,7 +584,7 @@ func verifyTOTPForUser(
 func verifySensitiveUserReauth(
 	ctx context.Context,
 	db repository.DBTX,
-	passwords *uacrypto.PasswordHasher,
+	passwords PasswordHasher,
 	mfa totpCredentialReader,
 	totp *uacrypto.TOTPEngine,
 	policy svccfg.AuthPolicyConfig,

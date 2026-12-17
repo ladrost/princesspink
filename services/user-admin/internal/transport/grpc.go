@@ -27,6 +27,15 @@ type grpcServerOptions struct {
 	ecoPolicyService      useradminv1.EcoPolicyServiceServer
 	gdprService           useradminv1.GdprServiceServer
 	authorizationService  useradminv1.AuthorizationServiceServer
+	serverOpts            []grpcutil.ServerOption
+}
+
+// WithGRPCAddr overrides the gRPC bind host and port passed to
+// [grpcutil.NewServer]. Port 0 requests an ephemeral OS-assigned port.
+func WithGRPCAddr(host string, port int) GRPCServerOption {
+	return func(o *grpcServerOptions) {
+		o.serverOpts = append(o.serverOpts, grpcutil.WithServerAddr(host, port))
+	}
 }
 
 // WithAuthService registers a [useradminv1.AuthServiceServer] handler and marks
@@ -194,6 +203,7 @@ func NewGRPCServer(
 			}),
 		)
 	}
+	opts = append(opts, handlerOpts.serverOpts...)
 
 	srv, err := grpcutil.NewServer(
 		grpcutil.ServerConfig{

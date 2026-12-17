@@ -72,7 +72,7 @@ type EmailChangeTokenRecord struct {
 // AuthTokenRepository persists and atomically consumes single-use hashed email
 // verification and password reset tokens (ADR-0010).
 type AuthTokenRepository struct {
-	pool *pgxpool.Pool
+	pool DBTX
 }
 
 // NewAuthTokenRepository constructs an [AuthTokenRepository] backed by pool.
@@ -80,7 +80,14 @@ func NewAuthTokenRepository(pool *pgxpool.Pool) (*AuthTokenRepository, error) {
 	if pool == nil {
 		return nil, fmt.Errorf("%w: postgres pool is nil", domain.ErrInvalidArgument)
 	}
-	return &AuthTokenRepository{pool: pool}, nil
+	return newAuthTokenRepository(pool)
+}
+
+func newAuthTokenRepository(db DBTX) (*AuthTokenRepository, error) {
+	if db == nil {
+		return nil, fmt.Errorf("%w: postgres pool is nil", domain.ErrInvalidArgument)
+	}
+	return &AuthTokenRepository{pool: db}, nil
 }
 
 // CreateEmailVerificationToken inserts a single-use SHA-384-hashed verification

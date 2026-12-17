@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this service adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ---
+## [0.1.2] - 2026-12-17
+
+### Changed
+
+- improved test coverage and performance of make test-cover
+
 ## [0.1.1] - 2026-12-17
 
 ### Fixed

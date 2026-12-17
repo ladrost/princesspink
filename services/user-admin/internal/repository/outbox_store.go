@@ -26,12 +26,19 @@ const (
 // transactions and claims/decrypts unpublished rows using PostgreSQL
 // FOR UPDATE SKIP LOCKED for safe multi-replica relay (ADR-0005, ADR-0024).
 type OutboxStore struct {
-	pool    *pgxpool.Pool
+	pool    txBeginner
 	keyRing *crypto.KeyRing
 }
 
 // NewOutboxStore constructs an [OutboxStore] backed by pool and keyRing.
 func NewOutboxStore(pool *pgxpool.Pool, keyRing *crypto.KeyRing) (*OutboxStore, error) {
+	if pool == nil {
+		return nil, fmt.Errorf("%w: postgres pool must not be nil", domain.ErrInvalidArgument)
+	}
+	return newOutboxStore(pool, keyRing)
+}
+
+func newOutboxStore(pool txBeginner, keyRing *crypto.KeyRing) (*OutboxStore, error) {
 	if pool == nil {
 		return nil, fmt.Errorf("%w: postgres pool must not be nil", domain.ErrInvalidArgument)
 	}
@@ -120,7 +127,7 @@ func (s *OutboxStore) RelayBatch(
 		publishErr     error
 	)
 
-	txErr := WithTx(ctx, s.pool, pgx.ReadCommitted, func(txCtx context.Context, tx pgx.Tx) error {
+	txErr := withTx(ctx, s.pool, pgx.ReadCommitted, func(txCtx context.Context, tx pgx.Tx) error {
 		const claimSQL = `
 			SELECT id, subject, payload_enc, headers, created_at
 			FROM user_admin.outbox_events

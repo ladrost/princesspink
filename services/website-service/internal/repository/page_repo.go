@@ -205,7 +205,7 @@ type BootstrapPageSeed struct {
 // website.pages, website.page_allowed_roles, website.page_revisions, and
 // website.page_publications.
 type PageRepository struct {
-	pool    *pgxpool.Pool
+	pool    txBeginner
 	keyRing *crypto.KeyRing
 	outbox  *OutboxStore
 }
@@ -215,11 +215,18 @@ func NewPageRepository(pool *pgxpool.Pool, keyRing *crypto.KeyRing, outbox *Outb
 	if pool == nil {
 		return nil, fmt.Errorf("%w: postgres pool must not be nil", domain.ErrInvalidArgument)
 	}
+	return newPageRepository(pool, keyRing, outbox)
+}
+
+func newPageRepository(db txBeginner, keyRing *crypto.KeyRing, outbox *OutboxStore) (*PageRepository, error) {
+	if db == nil {
+		return nil, fmt.Errorf("%w: postgres pool must not be nil", domain.ErrInvalidArgument)
+	}
 	if keyRing == nil {
 		return nil, fmt.Errorf("%w: key ring must not be nil", domain.ErrInvalidArgument)
 	}
 	return &PageRepository{
-		pool:    pool,
+		pool:    db,
 		keyRing: keyRing,
 		outbox:  outbox,
 	}, nil

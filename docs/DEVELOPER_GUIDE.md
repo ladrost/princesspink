@@ -205,8 +205,9 @@ make setup-verify                          # Run Stage 8 health, PG 19+, encrypt
 
 # Run & test only the microservice you are actively working on:
 make build SERVICE=user-admin              # Static Linux binary -> bin/user-admin (with VERSION -ldflags)
-make test-race SERVICE=user-admin          # Linux race-detector unit & Example* tests
-GOWORK=off make check SERVICE=user-admin   # CI-parity standalone fmt-check, vet, lint, test-race, vuln
+make test-cover SERVICE=user-admin         # Linux -race -count=1 tests + 70%–90% service coverage gate
+make test-race SERVICE=user-admin          # Linux race-detector unit & Example* tests (without coverage report)
+GOWORK=off make check SERVICE=user-admin   # CI-parity standalone fmt-check, vet, lint, test-cover (70%–90%), vuln
 
 # Reset local state cleanly (ENVIRONMENT=local only) or stop containers:
 make setup-reset-local                     # Wipe volumes to verify clean greenfield bootstrap
@@ -1153,9 +1154,10 @@ func TestMendelianABOCohortDistribution(t *testing.T) {
 Run the complete local CI gate before every pull request:
 
 ```bash
-make check                 # fmt-check -> vet -> lint -> test-race -> vuln
+make check                 # fmt-check -> vet -> lint -> test-gate (services: test-cover 70%–90%; libs/tools: test-race) -> vuln
 make check MODULE=libs/uuid # Fast scoped gate for a single shared library
-make check SERVICE=<name>  # Fast scoped gate for a single microservice
+make check SERVICE=<name>  # Fast scoped gate for a single microservice (enforces 70%–90% coverage)
+make test-cover SERVICE=<name> # Standalone -race -count=1 + HTML report & 70%–90% service coverage check
 make doc                   # Verify rendered `go doc -all -ex` across modules
 make qodana                # JetBrains Qodana Go static analysis (failThreshold: 0)
 make docker-scan           # Trivy scan on built Linux images (HIGH, CRITICAL)

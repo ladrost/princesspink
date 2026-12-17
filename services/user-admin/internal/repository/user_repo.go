@@ -131,7 +131,7 @@ type UserAuthTransition struct {
 // UserRepository persists and queries encrypted user rows in user_admin.users
 // (ADR-0001, ADR-0010, ADR-0024, ADR-0025).
 type UserRepository struct {
-	pool *pgxpool.Pool
+	pool DBTX
 }
 
 // NewUserRepository constructs a [UserRepository] backed by pool.
@@ -139,7 +139,14 @@ func NewUserRepository(pool *pgxpool.Pool) (*UserRepository, error) {
 	if pool == nil {
 		return nil, fmt.Errorf("%w: postgres pool is nil", domain.ErrInvalidArgument)
 	}
-	return &UserRepository{pool: pool}, nil
+	return newUserRepository(pool)
+}
+
+func newUserRepository(db DBTX) (*UserRepository, error) {
+	if db == nil {
+		return nil, fmt.Errorf("%w: postgres pool is nil", domain.ErrInvalidArgument)
+	}
+	return &UserRepository{pool: db}, nil
 }
 
 // CreateUser inserts a new encrypted user record into user_admin.users inside db.

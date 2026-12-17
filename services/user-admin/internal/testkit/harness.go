@@ -5,6 +5,11 @@ package testkit
 import (
 	"bytes"
 	"context"
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha512"
+	"crypto/subtle"
+	"encoding/hex"
 	"fmt"
 	"net/url"
 	"slices"
@@ -1088,7 +1093,7 @@ type Harness struct {
 	// TOTPEngine generates deterministic RFC 6238 codes in tests.
 	TOTPEngine *uacrypto.TOTPEngine
 
-	passwordHasher *uacrypto.PasswordHasher
+	passwordHasher service.PasswordHasher
 	blindIndexer   *uacrypto.BlindIndexer
 	erasureKeyMgr  *uacrypto.UserErasureKeyManager
 
@@ -1170,7 +1175,7 @@ func NewHarness(t *testing.T, kid string, mutateCfg func(*svccfg.Config)) *Harne
 	}
 	h.Config = cfg
 
-	kek, err := sharedcrypto.DeriveKEKPair([]byte("testkit-root-kek-material-exceeding-32-bytes-for-user-admin"))
+	kek, err := sharedTestKEK()
 	if err != nil {
 		t.Fatalf("DeriveKEKPair: %v", err)
 	}
@@ -1207,10 +1212,7 @@ func NewHarness(t *testing.T, kid string, mutateCfg func(*svccfg.Config)) *Harne
 	if err != nil {
 		t.Fatalf("NewUserErasureKeyManager: %v", err)
 	}
-	pwHasher, err := uacrypto.NewPasswordHasher(cfg.Argon2, schemaRing)
-	if err != nil {
-		t.Fatalf("NewPasswordHasher: %v", err)
-	}
+	pwHasher := newFastTestPasswordHasher(schemaRing)
 	mldsaSigner, err := sharedcrypto.GenerateMLDSASigner(sharedcrypto.SigAlgMLDSA65, kid)
 	if err != nil {
 		t.Fatalf("GenerateMLDSASigner: %v", err)
@@ -1235,7 +1237,7 @@ func NewHarness(t *testing.T, kid string, mutateCfg func(*svccfg.Config)) *Harne
 	if err != nil {
 		t.Fatalf("NewWebAuthnEngine: %v", err)
 	}
-	recoveryEngine, err := uacrypto.NewRecoveryCodeEngine(bidxRing, pwHasher, uacrypto.WithRecoveryCodeClock(nowFn))
+	recoveryEngine, err := uacrypto.NewRecoveryCodeEngine(bidxRing, nil, uacrypto.WithRecoveryCodeClock(nowFn))
 	if err != nil {
 		t.Fatalf("NewRecoveryCodeEngine: %v", err)
 	}
@@ -1446,8 +1448,8 @@ func (h *Harness) Advance(d time.Duration) {
 	h.mu.Unlock()
 }
 
-// PasswordHasher returns the Argon2id password hasher used by h for test fixtures.
-func (h *Harness) PasswordHasher() *uacrypto.PasswordHasher {
+// PasswordHasher returns the password hasher used by h for test fixtures.
+func (h *Harness) PasswordHasher() service.PasswordHasher {
 	return h.passwordHasher
 }
 
@@ -1619,4 +1621,116 @@ func (r *RecordingGdprMetrics) OverdueCount() int64 {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.overdue
+}
+
+var sharedTestKEK = sync.OnceValues(func() (*sharedcrypto.KEKPrivateKey, error) {
+	return sharedcrypto.DeriveKEKPair([]byte("testkit-root-kek-material-exceeding-32-bytes-for-user-admin"))
+})
+
+// fastTestPasswordHasher implements [service.PasswordHasher] with real schema-DEK
+// ppenc1 AEAD encryption and user_id ColumnAAD binding while substituting
+// salted HMAC-SHA-384 for 64 MiB Argon2id so service and transport tests run
+// rapidly under -race (real Argon2id is tested exhaustively in internal/crypto).
+type fastTestPasswordHasher struct {
+	schemaRing *sharedcrypto.KeyRing
+	key        []byte
+}
+
+func newFastTestPasswordHasher(schemaRing *sharedcrypto.KeyRing) *fastTestPasswordHasher {
+	key := make([]byte, 32)
+	if _, err := rand.Read(key); err != nil {
+		panic(fmt.Sprintf("testkit fastTestPasswordHasher rand.Read: %v", err))
+	}
+	return &fastTestPasswordHasher{
+		schemaRing: schemaRing,
+		key:        key,
+	}
+}
+
+func (f *fastTestPasswordHasher) passwordAAD(userID uuid.UserID) sharedcrypto.AAD {
+	return sharedcrypto.ColumnAAD("user_admin", "users", "password_hash_enc", userID.String())
+}
+
+func (f *fastTestPasswordHasher) mac(salt []byte, password string) []byte {
+	h := hmac.New(sha512.New384, f.key)
+	h.Write(salt)
+	h.Write([]byte{0})
+	h.Write([]byte(password))
+	return h.Sum(nil)
+}
+
+func (f *fastTestPasswordHasher) HashPassword(ctx context.Context, userID uuid.UserID, password string) ([]byte, error) {
+	if userID.IsNil() {
+		return nil, fmt.Errorf("%w: user_id must not be nil", domain.ErrInvalidArgument)
+	}
+	if password == "" || len(password) > uacrypto.MaxPasswordBytes {
+		return nil, fmt.Errorf("%w: invalid password length", domain.ErrInvalidArgument)
+	}
+	salt := make([]byte, 16)
+	if _, err := rand.Read(salt); err != nil {
+		return nil, fmt.Errorf("generate test password salt: %w", err)
+	}
+	digest := f.mac(salt, password)
+	payload := fmt.Sprintf("fast-hmac384$%s$%s", hex.EncodeToString(salt), hex.EncodeToString(digest))
+	return f.schemaRing.Seal(ctx, f.passwordAAD(userID), []byte(payload))
+}
+
+func (f *fastTestPasswordHasher) VerifyPassword(ctx context.Context, userID uuid.UserID, password string, sealedHash []byte) (uacrypto.PasswordVerifyResult, error) {
+	if userID.IsNil() {
+		return uacrypto.PasswordVerifyResult{}, fmt.Errorf("%w: user_id must not be nil", domain.ErrInvalidArgument)
+	}
+	if password == "" || len(password) > uacrypto.MaxPasswordBytes {
+		return uacrypto.PasswordVerifyResult{}, fmt.Errorf("%w: invalid password length", domain.ErrInvalidArgument)
+	}
+	if len(sealedHash) == 0 {
+		return uacrypto.PasswordVerifyResult{}, fmt.Errorf("%w: sealed password hash is empty", uacrypto.ErrInvalidPasswordHash)
+	}
+	plain, err := f.schemaRing.Open(ctx, f.passwordAAD(userID), sealedHash)
+	if err != nil {
+		return uacrypto.PasswordVerifyResult{}, err
+	}
+	raw := string(plain)
+	if strings.HasPrefix(raw, "DELETED_TOMBSTONE:") {
+		return uacrypto.PasswordVerifyResult{}, uacrypto.ErrInvalidPasswordHash
+	}
+	parts := strings.Split(raw, "$")
+	if len(parts) != 3 || parts[0] != "fast-hmac384" {
+		return uacrypto.PasswordVerifyResult{}, uacrypto.ErrInvalidPasswordHash
+	}
+	salt, err := hex.DecodeString(parts[1])
+	if err != nil {
+		return uacrypto.PasswordVerifyResult{}, uacrypto.ErrInvalidPasswordHash
+	}
+	expected, err := hex.DecodeString(parts[2])
+	if err != nil {
+		return uacrypto.PasswordVerifyResult{}, uacrypto.ErrInvalidPasswordHash
+	}
+	got := f.mac(salt, password)
+	if subtle.ConstantTimeCompare(got, expected) != 1 {
+		return uacrypto.PasswordVerifyResult{Matched: false}, nil
+	}
+	needsRehash, err := f.schemaRing.NeedsReencryption(sealedHash)
+	if err != nil {
+		return uacrypto.PasswordVerifyResult{}, err
+	}
+	return uacrypto.PasswordVerifyResult{Matched: true, NeedsRehash: needsRehash}, nil
+}
+
+func (f *fastTestPasswordHasher) VerifyDummy(ctx context.Context, candidatePassword string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	_ = f.mac([]byte("dummy-salt-012345"), candidatePassword)
+	return nil
+}
+
+func (f *fastTestPasswordHasher) SealTombstonePassword(ctx context.Context, userID uuid.UserID) ([]byte, error) {
+	if userID.IsNil() {
+		return nil, fmt.Errorf("%w: user_id must not be nil", domain.ErrInvalidArgument)
+	}
+	raw := make([]byte, 32)
+	if _, err := rand.Read(raw); err != nil {
+		return nil, fmt.Errorf("generate tombstone bytes: %w", err)
+	}
+	return f.schemaRing.Seal(ctx, f.passwordAAD(userID), []byte("DELETED_TOMBSTONE:"+hex.EncodeToString(raw)))
 }

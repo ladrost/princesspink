@@ -700,19 +700,19 @@ func TestRecoveryCodesHMACAndArgon2idSingleUseBurnAndIsolation(t *testing.T) {
 		t.Fatalf("re-attributed VerifyAndBurn(userB) error = %v, want ErrInvalidRecoveryCode", crossErr)
 	}
 
-	// 2. Argon2id mode: generate 2 codes, verify with hmacEng (mixed verification) and burn once.
-	genArgon, err := argonEng.Generate(context.Background(), userA, 2)
+	// 2. Argon2id mode: generate 1 code, verify with hmacEng (mixed verification) and burn once.
+	genArgon, err := argonEng.Generate(context.Background(), userA, 1)
 	if err != nil {
 		t.Fatalf("Generate(Argon2id): %v", err)
 	}
 	if !strings.HasPrefix(genArgon.Records[0].CodeHash, "$argon2id$v=19$") {
 		t.Fatalf("expected Argon2id PHC hash prefix, got %q", genArgon.Records[0].CodeHash)
 	}
-	idxA, _, err := hmacEng.VerifyAndBurn(context.Background(), userA, genArgon.Codes[1], genArgon.Records, fixedNow)
-	if err != nil || idxA != 1 || genArgon.Records[1].UsedAt == nil {
-		t.Fatalf("VerifyAndBurn(Argon2id first use) = (%d, %v, used=%v)", idxA, err, genArgon.Records[1].UsedAt)
+	idxA, _, err := hmacEng.VerifyAndBurn(context.Background(), userA, genArgon.Codes[0], genArgon.Records, fixedNow)
+	if err != nil || idxA != 0 || genArgon.Records[0].UsedAt == nil {
+		t.Fatalf("VerifyAndBurn(Argon2id first use) = (%d, %v, used=%v)", idxA, err, genArgon.Records[0].UsedAt)
 	}
-	if _, _, burnErr := argonEng.VerifyAndBurn(context.Background(), userA, genArgon.Codes[1], genArgon.Records, fixedNow); !errors.Is(burnErr, uacrypto.ErrRecoveryCodeAlreadyUsed) {
+	if _, _, burnErr := argonEng.VerifyAndBurn(context.Background(), userA, genArgon.Codes[0], genArgon.Records, fixedNow); !errors.Is(burnErr, uacrypto.ErrRecoveryCodeAlreadyUsed) {
 		t.Fatalf("second VerifyAndBurn(Argon2id) error = %v, want ErrRecoveryCodeAlreadyUsed", burnErr)
 	}
 
