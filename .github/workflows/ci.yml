@@ -718,25 +718,36 @@ jobs:
       checks: write
       security-events: write
     steps:
-      - name: Evaluate Qodana token & fork PR policy
+      - name: Evaluate Qodana token & restricted PR policy
         id: preflight
         env:
           EVENT_NAME: ${{ github.event_name }}
           PR_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
           BASE_REPO: ${{ github.repository }}
+          ACTOR: ${{ github.actor }}
+          SENDER: ${{ github.event.sender.login }}
           HAS_QODANA_TOKEN: ${{ secrets.QODANA_TOKEN != '' }}
         run: |
           set -euo pipefail
           is_fork_pr="false"
+          is_dependabot_pr="false"
           if [ "${EVENT_NAME}" = "pull_request" ] && [ "${PR_HEAD_REPO}" != "${BASE_REPO}" ]; then
             is_fork_pr="true"
           fi
+          if [ "${EVENT_NAME}" = "pull_request" ] && { [ "${ACTOR}" = "dependabot[bot]" ] || [ "${SENDER}" = "dependabot[bot]" ]; }; then
+            is_dependabot_pr="true"
+          fi
+
+          is_restricted_pr="false"
+          if [ "${is_fork_pr}" = "true" ] || [ "${is_dependabot_pr}" = "true" ]; then
+            is_restricted_pr="true"
+          fi
 
           if [ "${HAS_QODANA_TOKEN}" != "true" ]; then
-            if [ "${is_fork_pr}" = "true" ]; then
-              echo "::notice::Skipping Qodana Go scan and SARIF upload on fork pull request because secrets.QODANA_TOKEN and security-events: write are unavailable to untrusted fork workflows."
+            if [ "${is_restricted_pr}" = "true" ]; then
+              echo "::notice::Skipping Qodana Go scan and SARIF upload on fork or Dependabot pull request because secrets.QODANA_TOKEN and security-events: write are unavailable to untrusted or bot pull_request workflows."
               echo "run_scan=false" >> "${GITHUB_OUTPUT}"
-              echo "is_fork_pr=true" >> "${GITHUB_OUTPUT}"
+              echo "is_restricted_pr=true" >> "${GITHUB_OUTPUT}"
               exit 0
             fi
             echo "::error::secrets.QODANA_TOKEN is required to run Qodana for Go (qodana-go) on main and same-repository pull requests. Configure QODANA_TOKEN in repository Actions secrets from Qodana Cloud."
@@ -744,7 +755,7 @@ jobs:
           fi
 
           echo "run_scan=true" >> "${GITHUB_OUTPUT}"
-          echo "is_fork_pr=${is_fork_pr}" >> "${GITHUB_OUTPUT}"
+          echo "is_restricted_pr=${is_restricted_pr}" >> "${GITHUB_OUTPUT}"
 
       - name: Checkout repository
         if: steps.preflight.outputs.run_scan == 'true'
@@ -786,7 +797,7 @@ jobs:
 
       - name: Check Qodana SARIF report availability
         id: sarif
-        if: always() && steps.preflight.outputs.run_scan == 'true' && steps.preflight.outputs.is_fork_pr != 'true'
+        if: always() && steps.preflight.outputs.run_scan == 'true' && steps.preflight.outputs.is_restricted_pr != 'true'
         run: |
           set -euo pipefail
           sarif_path="${RUNNER_TEMP}/qodana/results/qodana.sarif.json"
