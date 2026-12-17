@@ -340,6 +340,9 @@ jobs:
           cache: 'true'
           cache-dir: ${{ runner.temp }}/trivy-cache
 
+      - name: Prepare SBOM output directory
+        run: mkdir -p "${RUNNER_TEMP}/sbom"
+
       - name: Generate SPDX JSON SBOM (linux/amd64)
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         env:
