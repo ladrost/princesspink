@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
-	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -82,42 +81,75 @@ func assignRowValues(src, dest []any) error {
 	if len(src) != len(dest) {
 		return fmt.Errorf("column count mismatch: have %d, want %d", len(src), len(dest))
 	}
-	for i := range src {
-		dv := reflect.ValueOf(dest[i])
-		if dv.Kind() != reflect.Pointer || dv.IsNil() {
-			return fmt.Errorf("dest[%d] is not a non-nil pointer (%T)", i, dest[i])
+	for i, target := range dest {
+		if err := assignColumn(src[i], target); err != nil {
+			return fmt.Errorf("column %d: %w", i, err)
 		}
-		target := dv.Elem()
-		val := src[i]
-		if val == nil {
-			target.Set(reflect.Zero(target.Type()))
-			continue
+	}
+	return nil
+}
+
+func assignColumn(src, dest any) error {
+	switch d := dest.(type) {
+	case *int:
+		return setTypedValue(d, src)
+	case *int16:
+		return setTypedValue(d, src)
+	case *int32:
+		return setTypedValue(d, src)
+	case *int64:
+		return setTypedValue(d, src)
+	case *string:
+		return setTypedValue(d, src)
+	case *[]byte:
+		return setTypedValue(d, src)
+	case *time.Time:
+		return setTypedValue(d, src)
+	case *uuid.UUID:
+		return setTypedValue(d, src)
+	case *uuid.NullUUID:
+		return assignNullUUID(d, src)
+	default:
+		return fmt.Errorf("unsupported destination pointer %T", dest)
+	}
+}
+
+func setTypedValue[T any](dst *T, src any) error {
+	if dst == nil {
+		return errors.New("destination pointer is nil")
+	}
+	if src == nil {
+		var zero T
+		*dst = zero
+		return nil
+	}
+	v, ok := src.(T)
+	if !ok {
+		return fmt.Errorf("cannot assign %T into %T", src, dst)
+	}
+	*dst = v
+	return nil
+}
+
+func assignNullUUID(dst *uuid.NullUUID, src any) error {
+	if dst == nil {
+		return errors.New("destination NullUUID pointer is nil")
+	}
+	switch v := src.(type) {
+	case nil:
+		*dst = uuid.NullUUID{}
+	case uuid.NullUUID:
+		*dst = v
+	case uuid.UUID:
+		*dst = uuid.NullUUID{UUID: v, Valid: true}
+	case *uuid.UUID:
+		if v == nil {
+			*dst = uuid.NullUUID{}
+		} else {
+			*dst = uuid.NullUUID{UUID: *v, Valid: true}
 		}
-		if nullUID, ok := dest[i].(*uuid.NullUUID); ok {
-			switch v := val.(type) {
-			case uuid.NullUUID:
-				*nullUID = v
-			case *uuid.UUID:
-				if v != nil {
-					*nullUID = uuid.NullUUID{UUID: *v, Valid: true}
-				} else {
-					*nullUID = uuid.NullUUID{}
-				}
-			case uuid.UUID:
-				*nullUID = uuid.NullUUID{UUID: v, Valid: true}
-			}
-			continue
-		}
-		rv := reflect.ValueOf(val)
-		if rv.Type().AssignableTo(target.Type()) {
-			target.Set(rv)
-			continue
-		}
-		if rv.Type().ConvertibleTo(target.Type()) {
-			target.Set(rv.Convert(target.Type()))
-			continue
-		}
-		return fmt.Errorf("cannot assign %T into %s", val, target.Type())
+	default:
+		return fmt.Errorf("cannot assign %T into *uuid.NullUUID", src)
 	}
 	return nil
 }
@@ -700,7 +732,7 @@ func TestFakeChatDBMigrateKeyRingRepoAndOutbox(t *testing.T) {
 	if _, poolErr := NewPool(t.Context(), sharedcfg.PostgresConfig{Port: 0}, sharedcfg.EnvironmentLocal, encCfg); poolErr == nil {
 		t.Fatal("expected NewPool failure for invalid postgres config")
 	}
-	poolCfg, err := buildPoolConfig(sharedcfg.PostgresConfig{
+	poolCfg, err := assemblePoolConfig(sharedcfg.PostgresConfig{
 		Host:              "127.0.0.1",
 		Port:              5432,
 		Database:          "princesspink",
@@ -715,14 +747,14 @@ func TestFakeChatDBMigrateKeyRingRepoAndOutbox(t *testing.T) {
 		ConnectTimeout:    time.Second,
 	}, sharedcfg.EnvironmentLocal, encCfg)
 	if err != nil || poolCfg.ConnConfig.RuntimeParams["search_path"] != schemaName {
-		t.Fatalf("buildPoolConfig = (%+v, %v)", poolCfg, err)
+		t.Fatalf("assemblePoolConfig = (%+v, %v)", poolCfg, err)
 	}
-	dsnPoolCfg, err := buildPoolConfig(sharedcfg.PostgresConfig{
+	dsnPoolCfg, err := assemblePoolConfig(sharedcfg.PostgresConfig{
 		DSN:            sharedcfg.NewSecret("postgres://user:pass@127.0.0.1:5432/princesspink?sslmode=disable"),
 		ConnectTimeout: time.Second,
 	}, sharedcfg.EnvironmentLocal, encCfg)
 	if err != nil || dsnPoolCfg.ConnConfig.Database != "princesspink" {
-		t.Fatalf("buildPoolConfig(DSN) = (%+v, %v)", dsnPoolCfg, err)
+		t.Fatalf("assemblePoolConfig(DSN) = (%+v, %v)", dsnPoolCfg, err)
 	}
 
 	// Verify withTx error rollback & begin error propagation.
@@ -771,9 +803,9 @@ func TestFakeChatDBMigrateKeyRingRepoAndOutbox(t *testing.T) {
 	}
 
 	// Verify local SSLMode="require" builds TLS config without cloud CA error.
-	tlsCfg, tlsErr := configurePostgresTLS(sharedcfg.PostgresConfig{SSLMode: "require", TLSMinVersion: "1.3"}, sharedcfg.EnvironmentLocal, encCfg, "127.0.0.1")
+	tlsCfg, tlsErr := postgresTLSConfig(sharedcfg.PostgresConfig{SSLMode: "require", TLSMinVersion: "1.3"}, sharedcfg.EnvironmentLocal, encCfg, "127.0.0.1")
 	if tlsErr != nil || tlsCfg == nil || !tlsCfg.InsecureSkipVerify {
-		t.Fatalf("configurePostgresTLS(local require) = (%+v, %v)", tlsCfg, tlsErr)
+		t.Fatalf("postgresTLSConfig(local require) = (%+v, %v)", tlsCfg, tlsErr)
 	}
 }
 

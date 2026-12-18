@@ -15,52 +15,69 @@ import (
 )
 
 func actorFromProto(ctxActor *commonv1.ActorContext) (domain.Actor, error) {
-	if ctxActor == nil || ctxActor.GetUserId() == nil {
-		return domain.Actor{}, fmt.Errorf("%w: actor context with user_id is required", domain.ErrUnauthenticated)
-	}
-	uid, err := uuid.ParseUserID(ctxActor.GetUserId().GetValue())
+	uid, err := parseActorUserID(ctxActor)
 	if err != nil {
-		return domain.Actor{}, fmt.Errorf("%w: invalid actor.user_id: %w", domain.ErrUnauthenticated, err)
+		return domain.Actor{}, err
 	}
-
-	var sessionID uuid.UUID
-	if ctxActor.GetSessionId() != nil && ctxActor.GetSessionId().GetValue() != "" {
-		parsedSess, sessErr := uuid.ParseNonNil(ctxActor.GetSessionId().GetValue())
-		if sessErr != nil {
-			return domain.Actor{}, fmt.Errorf("%w: invalid actor.session_id: %w", domain.ErrUnauthenticated, sessErr)
-		}
-		sessionID = parsedSess
+	sessID, err := parseActorSessionID(ctxActor.GetSessionId())
+	if err != nil {
+		return domain.Actor{}, err
 	}
-
-	var role domain.Role
-	if ctxActor.GetRole() != commonv1.Role_ROLE_UNSPECIFIED {
-		parsedRole, roleErr := roleFromProto(ctxActor.GetRole())
-		if roleErr != nil {
-			return domain.Actor{}, roleErr
-		}
-		role = parsedRole
+	role, err := parseActorRole(ctxActor.GetRole())
+	if err != nil {
+		return domain.Actor{}, err
 	}
-
 	corrID, err := optionalCorrelationIDFromProto(ctxActor.GetCorrelationId())
 	if err != nil {
 		return domain.Actor{}, err
 	}
 
-	var mfaAt *time.Time
-	if ctxActor.GetMfaVerifiedAt() != nil {
-		t := ctxActor.GetMfaVerifiedAt().AsTime().UTC()
-		mfaAt = &t
-	}
-
 	return domain.Actor{
-		UserID:                  uid,
-		Role:                    role,
-		SessionID:               sessionID,
-		MFAVerified:             ctxActor.GetMfaVerified(),
-		MFAVerifiedAt:           mfaAt,
 		BootstrapOnboardingOnly: ctxActor.GetBootstrapOnboardingOnly(),
 		CorrelationID:           corrID,
+		MFAVerified:             ctxActor.GetMfaVerified(),
+		MFAVerifiedAt:           optionalTimestampUTC(ctxActor.GetMfaVerifiedAt()),
+		Role:                    role,
+		SessionID:               sessID,
+		UserID:                  uid,
 	}, nil
+}
+
+func parseActorUserID(ctxActor *commonv1.ActorContext) (uuid.UserID, error) {
+	if ctxActor == nil || ctxActor.GetUserId() == nil {
+		return uuid.UserID{}, fmt.Errorf("%w: actor context with user_id is required", domain.ErrUnauthenticated)
+	}
+	uid, err := uuid.ParseUserID(ctxActor.GetUserId().GetValue())
+	if err != nil {
+		return uuid.UserID{}, fmt.Errorf("%w: invalid actor.user_id: %w", domain.ErrUnauthenticated, err)
+	}
+	return uid, nil
+}
+
+func parseActorSessionID(pb *commonv1.Uuid) (uuid.UUID, error) {
+	if pb == nil || pb.GetValue() == "" {
+		return uuid.Nil, nil
+	}
+	sessID, err := uuid.ParseNonNil(pb.GetValue())
+	if err != nil {
+		return uuid.Nil, fmt.Errorf("%w: invalid actor.session_id: %w", domain.ErrUnauthenticated, err)
+	}
+	return sessID, nil
+}
+
+func parseActorRole(r commonv1.Role) (domain.Role, error) {
+	if r == commonv1.Role_ROLE_UNSPECIFIED {
+		return "", nil
+	}
+	return roleFromProto(r)
+}
+
+func optionalTimestampUTC(ts *timestamppb.Timestamp) *time.Time {
+	if ts == nil {
+		return nil
+	}
+	t := ts.AsTime().UTC()
+	return &t
 }
 
 func roleFromProto(r commonv1.Role) (domain.Role, error) {

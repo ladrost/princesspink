@@ -31,9 +31,11 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -41,8 +43,6 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/nats-io/nats.go"
-	"github.com/nats-io/nats.go/jetstream"
-	"google.golang.org/grpc"
 
 	sharedcfg "github.com/ladrost/princesspink/libs/config"
 	sharedcrypto "github.com/ladrost/princesspink/libs/crypto"
@@ -106,60 +106,64 @@ func run(ctx context.Context, args []string, stdout io.Writer) error {
 }
 
 func runHealthcheck(ctx context.Context, args []string) error {
-	endpointURL, timeout, err := parseHealthcheckFlags(args)
+	target, timeout, err := parseReadinessTarget(args)
 	if err != nil {
 		return err
 	}
-	return probeReadyzEndpoint(ctx, endpointURL, timeout)
+	return checkHTTPReadiness(ctx, target, timeout)
 }
 
-func parseHealthcheckFlags(args []string) (string, time.Duration, error) {
-	fs := flag.NewFlagSet("healthcheck", flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
+func parseReadinessTarget(args []string) (string, time.Duration, error) {
+	flags := flag.NewFlagSet("healthcheck", flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
 
-	port := fs.Int("port", 9090, "Loopback admin port serving /readyz")
-	timeout := fs.Duration("timeout", 3*time.Second, "Healthcheck HTTP probe timeout")
-	if err := fs.Parse(args); err != nil {
+	adminPort := flags.Int("port", 9090, "Loopback admin port serving /readyz")
+	probeTimeout := flags.Duration("timeout", 3*time.Second, "Healthcheck HTTP probe timeout")
+	if err := flags.Parse(args); err != nil {
 		return "", 0, fmt.Errorf("parse healthcheck flags: %w", err)
 	}
-	if fs.NArg() > 0 {
-		return "", 0, fmt.Errorf("healthcheck does not accept positional arguments: %v", fs.Args())
+	switch {
+	case flags.NArg() > 0:
+		return "", 0, fmt.Errorf("healthcheck does not accept positional arguments: %v", flags.Args())
+	case *adminPort < 1 || *adminPort > 65535:
+		return "", 0, fmt.Errorf("invalid healthcheck port %d", *adminPort)
+	case *probeTimeout <= 0:
+		return "", 0, fmt.Errorf("healthcheck timeout %s must be positive", *probeTimeout)
 	}
-	if *port < 1 || *port > 65535 {
-		return "", 0, fmt.Errorf("invalid healthcheck port %d", *port)
+
+	u := url.URL{
+		Scheme: "http",
+		Host:   net.JoinHostPort("127.0.0.1", strconv.Itoa(*adminPort)),
+		Path:   "/readyz",
 	}
-	if *timeout <= 0 {
-		return "", 0, fmt.Errorf("healthcheck timeout %s must be positive", *timeout)
-	}
-	return fmt.Sprintf("http://127.0.0.1:%d/readyz", *port), *timeout, nil
+	return u.String(), *probeTimeout, nil
 }
 
-func probeReadyzEndpoint(ctx context.Context, endpointURL string, timeout time.Duration) error {
-	probeCtx, cancel := context.WithTimeout(ctx, timeout)
+func checkHTTPReadiness(ctx context.Context, target string, timeout time.Duration) error {
+	reqCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	req, err := http.NewRequestWithContext(probeCtx, http.MethodGet, endpointURL, http.NoBody)
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, target, http.NoBody)
 	if err != nil {
-		return fmt.Errorf("build healthcheck request: %w", err)
+		return fmt.Errorf("create readiness request: %w", err)
 	}
 
-	httpClient := &http.Client{Timeout: timeout}
-	defer httpClient.CloseIdleConnections()
+	client := http.Client{Timeout: timeout}
+	defer client.CloseIdleConnections()
 
-	resp, err := httpClient.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
-		return fmt.Errorf("probe %s: %w", endpointURL, err)
+		return fmt.Errorf("probe readiness endpoint %s: %w", target, err)
 	}
-	snippet, readErr := io.ReadAll(io.LimitReader(resp.Body, 4096))
-	closeErr := resp.Body.Close()
+	body, readErr := io.ReadAll(io.LimitReader(resp.Body, 4096))
+	if closeErr := resp.Body.Close(); closeErr != nil {
+		return errors.Join(readErr, fmt.Errorf("close readiness response: %w", closeErr))
+	}
 	if readErr != nil {
-		return fmt.Errorf("read healthcheck response body: %w", readErr)
-	}
-	if closeErr != nil {
-		return fmt.Errorf("close healthcheck response body: %w", closeErr)
+		return fmt.Errorf("read readiness response: %w", readErr)
 	}
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("healthcheck %s returned status %d (%s)", endpointURL, resp.StatusCode, strings.TrimSpace(string(snippet)))
+		return fmt.Errorf("readiness endpoint %s returned %d: %s", target, resp.StatusCode, strings.TrimSpace(string(body)))
 	}
 	return nil
 }
@@ -186,7 +190,7 @@ func runMigrate(ctx context.Context, args []string, stdout io.Writer, buildInfo 
 		return fmt.Errorf("load migrate configuration: %w", err)
 	}
 
-	report, err := executeSchemaMigration(ctx, cfg, buildInfo)
+	report, err := migrateChatSchema(ctx, cfg, buildInfo)
 	if err != nil {
 		return err
 	}
@@ -196,23 +200,25 @@ func runMigrate(ctx context.Context, args []string, stdout io.Writer, buildInfo 
 	return err
 }
 
-func executeSchemaMigration(ctx context.Context, cfg svccfg.MigrateConfig, buildInfo sharedcfg.BuildInfo) (repository.MigrationReport, error) {
-	logger, err := newCommandLogger(cfg.Log, cfg.Service, buildInfo)
-	if err != nil {
-		return repository.MigrationReport{}, err
-	}
-
-	pool, err := repository.NewPool(ctx, cfg.Postgres, cfg.Service.Environment, cfg.Encryption)
-	if err != nil {
-		return repository.MigrationReport{}, fmt.Errorf("connect postgresql 19+: %w", err)
-	}
-	defer pool.Close()
-
-	report, err := repository.Migrate(ctx, pool, cfg.Encryption, logger)
-	if err != nil {
-		return repository.MigrationReport{}, fmt.Errorf("migrate chat schema: %w", err)
-	}
-	return report, nil
+func migrateChatSchema(ctx context.Context, cfg svccfg.MigrateConfig, buildInfo sharedcfg.BuildInfo) (repository.MigrationReport, error) {
+	var report repository.MigrationReport
+	err := withCommandPool(
+		ctx,
+		cfg.Log,
+		cfg.Service,
+		buildInfo,
+		cfg.Postgres,
+		cfg.Encryption,
+		func(runCtx context.Context, pool *pgxpool.Pool, logger *slog.Logger) error {
+			var migErr error
+			report, migErr = repository.Migrate(runCtx, pool, cfg.Encryption, logger)
+			if migErr != nil {
+				return fmt.Errorf("migrate chat schema: %w", migErr)
+			}
+			return nil
+		},
+	)
+	return report, err
 }
 
 func runBootstrap(ctx context.Context, args []string, stdout io.Writer, buildInfo sharedcfg.BuildInfo) error {
@@ -225,33 +231,35 @@ func runBootstrap(ctx context.Context, args []string, stdout io.Writer, buildInf
 		return fmt.Errorf("load bootstrap configuration: %w", err)
 	}
 
-	logger, err := newCommandLogger(cfg.Log, cfg.Service, buildInfo)
-	if err != nil {
-		return err
-	}
-
 	encPolicy := sharedcfg.EncryptionConfig{
 		TLSRequirePQ:          cfg.TLSRequirePQ,
 		TLSAllowPureMLKEM1024: cfg.TLSAllowPureMLKEM1024,
 	}
-	pool, err := repository.NewPool(ctx, cfg.Postgres, cfg.Service.Environment, encPolicy)
-	if err != nil {
-		return fmt.Errorf("connect postgresql 19+: %w", err)
-	}
-	defer pool.Close()
-
-	if _, baseErr := repository.VerifyPostgresBaseline(ctx, pool); baseErr != nil {
-		return fmt.Errorf("verify postgresql 19+ baseline: %w", baseErr)
-	}
-
-	worldRepo, err := repository.NewWorldServerRepository(pool, nil)
-	if err != nil {
-		return fmt.Errorf("initialize world server repository: %w", err)
-	}
-
-	report, err := service.Bootstrap(ctx, worldRepo, logger)
-	if err != nil {
-		return fmt.Errorf("bootstrap starter world servers: %w", err)
+	var report service.BootstrapReport
+	if runErr := withCommandPool(
+		ctx,
+		cfg.Log,
+		cfg.Service,
+		buildInfo,
+		cfg.Postgres,
+		encPolicy,
+		func(runCtx context.Context, pool *pgxpool.Pool, logger *slog.Logger) error {
+			if _, baseErr := repository.VerifyPostgresBaseline(runCtx, pool); baseErr != nil {
+				return fmt.Errorf("verify postgresql 19+ baseline: %w", baseErr)
+			}
+			worldRepo, repoErr := repository.NewWorldServerRepository(pool, nil)
+			if repoErr != nil {
+				return fmt.Errorf("initialize world server repository: %w", repoErr)
+			}
+			var bootErr error
+			report, bootErr = service.Bootstrap(runCtx, worldRepo, logger)
+			if bootErr != nil {
+				return fmt.Errorf("bootstrap starter world servers: %w", bootErr)
+			}
+			return nil
+		},
+	); runErr != nil {
+		return runErr
 	}
 
 	createdCount := 0
@@ -265,6 +273,27 @@ func runBootstrap(ctx context.Context, args []string, stdout io.Writer, buildInf
 	return err
 }
 
+func withCommandPool(
+	ctx context.Context,
+	logCfg sharedcfg.LogConfig,
+	svcInfo sharedcfg.ServiceInfo,
+	buildInfo sharedcfg.BuildInfo,
+	pgCfg sharedcfg.PostgresConfig,
+	encCfg sharedcfg.EncryptionConfig,
+	fn func(context.Context, *pgxpool.Pool, *slog.Logger) error,
+) error {
+	logger, err := newCommandLogger(logCfg, svcInfo, buildInfo)
+	if err != nil {
+		return err
+	}
+	pool, err := repository.NewPool(ctx, pgCfg, svcInfo.Environment, encCfg)
+	if err != nil {
+		return fmt.Errorf("connect postgresql 19+: %w", err)
+	}
+	defer pool.Close()
+	return fn(ctx, pool, logger)
+}
+
 func runServe(ctx context.Context, args []string, buildInfo sharedcfg.BuildInfo) error {
 	if len(args) > 0 {
 		return fmt.Errorf("serve subcommand does not accept positional arguments")
@@ -275,267 +304,235 @@ func runServe(ctx context.Context, args []string, buildInfo sharedcfg.BuildInfo)
 		return fmt.Errorf("load runtime configuration: %w", err)
 	}
 
-	app, cleanup, err := buildRegistryApp(ctx, cfg, buildInfo)
+	app, closers, err := assembleRegistryApp(ctx, cfg, buildInfo)
 	if err != nil {
 		return err
 	}
-	defer cleanup()
+	defer closers.closeAll()
 
 	return app.run(ctx)
 }
 
-func initObservability(
+type closerStack struct {
+	fns []func()
+}
+
+func (c *closerStack) add(fn func()) {
+	if fn != nil {
+		c.fns = append(c.fns, fn)
+	}
+}
+
+func (c *closerStack) closeAll() {
+	for _, fn := range slices.Backward(c.fns) {
+		fn()
+	}
+}
+
+func setupObservability(
 	ctx context.Context,
 	cfg svccfg.Config,
 	buildInfo sharedcfg.BuildInfo,
-) (*slog.Logger, *telemetry.Runtime, func(), error) {
+	closers *closerStack,
+) (*slog.Logger, *telemetry.Runtime, error) {
 	logger, err := newCommandLogger(cfg.Log, cfg.Service, buildInfo)
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, nil, err
 	}
 
-	rt, err := telemetry.Init(
-		ctx,
-		telemetry.Config{
-			Service:   cfg.Service,
-			Telemetry: cfg.Telemetry,
-			Server:    cfg.Server,
-		},
-		buildInfo,
-		telemetry.WithLogger(logger),
-	)
+	telCfg := telemetry.Config{
+		Service:   cfg.Service,
+		Telemetry: cfg.Telemetry,
+		Server:    cfg.Server,
+	}
+	rt, err := telemetry.Init(ctx, telCfg, buildInfo, telemetry.WithLogger(logger))
 	if err != nil {
-		return nil, nil, nil, fmt.Errorf("initialize telemetry: %w", err)
+		return nil, nil, fmt.Errorf("initialize telemetry: %w", err)
 	}
 
-	cleanup := func() {
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	closers.add(func() {
+		drainCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		if shutErr := rt.Shutdown(shutdownCtx); shutErr != nil {
-			logger.ErrorContext(shutdownCtx, "telemetry shutdown failed", slog.String("error", shutErr.Error()))
+		if shutErr := rt.Shutdown(drainCtx); shutErr != nil {
+			logger.ErrorContext(drainCtx, "telemetry shutdown failed", slog.String("error", shutErr.Error()))
 		}
-	}
-	return logger, rt, cleanup, nil
+	})
+	return logger, rt, nil
 }
 
-type outboxStack struct {
-	worldRepo *repository.WorldServerRepository
-	nc        *nats.Conn
-	js        jetstream.JetStream
-	relay     *outbox.Relay
-}
-
-func initOutboxStack(
+func openEncryptedDataPlane(
 	ctx context.Context,
-	cfg svccfg.Config,
-	pool *pgxpool.Pool,
-	keyRing *sharedcrypto.KeyRing,
-	logger *slog.Logger,
-	rt *telemetry.Runtime,
-) (outboxStack, error) {
+	pgCfg sharedcfg.PostgresConfig,
+	env sharedcfg.Environment,
+	encCfg sharedcfg.EncryptionConfig,
+	closers *closerStack,
+) (*pgxpool.Pool, *sharedcrypto.KeyRing, *repository.OutboxStore, *repository.WorldServerRepository, error) {
+	pool, err := repository.NewPool(ctx, pgCfg, env, encCfg)
+	if err != nil {
+		return nil, nil, nil, nil, fmt.Errorf("connect postgresql 19+: %w", err)
+	}
+	closers.add(pool.Close)
+
+	if _, baseErr := repository.VerifyPostgresBaseline(ctx, pool); baseErr != nil {
+		return nil, nil, nil, nil, fmt.Errorf("verify postgresql 19+ baseline: %w", baseErr)
+	}
+
+	kek, err := repository.DeriveKEK(encCfg)
+	if err != nil {
+		return nil, nil, nil, nil, fmt.Errorf("derive CHAT_KEK_FILE: %w", err)
+	}
+
+	keyRing, err := repository.LoadKeyRing(ctx, pool, kek)
+	if err != nil {
+		return nil, nil, nil, nil, fmt.Errorf("load chat encryption keyring: %w", err)
+	}
+	closers.add(keyRing.Zeroize)
+
 	outboxStore, err := repository.NewOutboxStore(pool, keyRing)
 	if err != nil {
-		return outboxStack{}, fmt.Errorf("initialize outbox store: %w", err)
+		return nil, nil, nil, nil, fmt.Errorf("initialize outbox store: %w", err)
 	}
 	worldRepo, err := repository.NewWorldServerRepository(pool, outboxStore)
 	if err != nil {
-		return outboxStack{}, fmt.Errorf("initialize world server repository: %w", err)
+		return nil, nil, nil, nil, fmt.Errorf("initialize world server repository: %w", err)
 	}
+	return pool, keyRing, outboxStore, worldRepo, nil
+}
 
+func startOutboxInfrastructure(
+	ctx context.Context,
+	cfg svccfg.Config,
+	outboxStore *repository.OutboxStore,
+	logger *slog.Logger,
+	rt *telemetry.Runtime,
+	closers *closerStack,
+) (*nats.Conn, *outbox.Relay, error) {
 	nc, js, err := outbox.ConnectNATS(cfg.Service.Environment, cfg.NATS, cfg.Encryption, logger)
 	if err != nil {
-		return outboxStack{}, fmt.Errorf("connect nats jetstream: %w", err)
+		return nil, nil, fmt.Errorf("connect nats jetstream: %w", err)
 	}
-	streamReplicas := 1
+	closers.add(nc.Close)
+
+	replicas := 1
 	if cfg.Service.Environment == sharedcfg.EnvironmentStaging || cfg.Service.Environment == sharedcfg.EnvironmentProd {
-		streamReplicas = 3
+		replicas = 3
 	}
-	if _, streamErr := outbox.EnsureChatWorldStream(ctx, js, cfg.Outbox.StreamName, streamReplicas); streamErr != nil {
-		nc.Close()
-		return outboxStack{}, fmt.Errorf("ensure chat_world jetstream stream: %w", streamErr)
-	}
-
-	jsPublisher, err := outbox.NewJetStreamPublisher(js, rt)
-	if err != nil {
-		nc.Close()
-		return outboxStack{}, fmt.Errorf("initialize jetstream publisher: %w", err)
-	}
-	relay, err := outbox.NewRelay(outboxStore, jsPublisher, cfg.Outbox, logger, rt)
-	if err != nil {
-		nc.Close()
-		return outboxStack{}, fmt.Errorf("initialize outbox relay: %w", err)
+	if _, streamErr := outbox.EnsureChatWorldStream(ctx, js, cfg.Outbox.StreamName, replicas); streamErr != nil {
+		return nil, nil, fmt.Errorf("ensure chat_world jetstream stream: %w", streamErr)
 	}
 
-	return outboxStack{
-		worldRepo: worldRepo,
-		nc:        nc,
-		js:        js,
-		relay:     relay,
-	}, nil
+	pub, err := outbox.NewJetStreamPublisher(js, rt)
+	if err != nil {
+		return nil, nil, fmt.Errorf("initialize jetstream publisher: %w", err)
+	}
+	relay, err := outbox.NewRelay(outboxStore, pub, cfg.Outbox, logger, rt)
+	if err != nil {
+		return nil, nil, fmt.Errorf("initialize outbox relay: %w", err)
+	}
+	return nc, relay, nil
 }
 
-type upstreamWiring struct {
-	authorizer service.Authorizer
-	closeConns func()
-}
-
-func wireUpstreamClients(
+func openUserAdminAuthorizer(
 	ctx context.Context,
 	cfg svccfg.Config,
 	serviceVersion string,
 	rt *telemetry.Runtime,
 	logger *slog.Logger,
-) (upstreamWiring, error) {
+	closers *closerStack,
+) (service.Authorizer, error) {
 	if logger == nil {
 		logger = slog.New(slog.DiscardHandler)
 	}
-	clientTLS := service.BuildClientTLSConfig(cfg.Upstreams, cfg.Server, cfg.Encryption)
-	var dialConns []*grpc.ClientConn
-	closeConns := func() {
-		for _, conn := range dialConns {
-			if closeErr := conn.Close(); closeErr != nil {
-				logger.WarnContext(context.Background(), "failed to close upstream gRPC connection", slog.String("error", closeErr.Error()))
-			}
-		}
-	}
-
-	wiring := upstreamWiring{
-		authorizer: unconfiguredAuthorizer{},
-		closeConns: closeConns,
-	}
-
-	if target := strings.TrimSpace(cfg.Upstreams.UserAdminTarget); target != "" {
-		uaConn, dialErr := service.DialGRPCClient(target, cfg.Service.Environment, serviceVersion, cfg.Upstreams.CallTimeout, clientTLS, rt)
-		if dialErr != nil {
-			closeConns()
-			return upstreamWiring{}, fmt.Errorf("dial user-admin gRPC target %q: %w", target, dialErr)
-		}
-		dialConns = append(dialConns, uaConn)
-
-		authzClient, authzErr := service.NewUserAdminAuthorizer(useradminv1.NewAuthorizationServiceClient(uaConn))
-		if authzErr != nil {
-			closeConns()
-			return upstreamWiring{}, authzErr
-		}
-		wiring.authorizer = authzClient
-	} else {
+	target := strings.TrimSpace(cfg.Upstreams.UserAdminTarget)
+	if target == "" {
 		logger.WarnContext(ctx, "USER_ADMIN_GRPC_TARGET unset in local mode; authenticated SetWorldServerStatus and actor-scoped directory queries will fail closed")
+		return unconfiguredAuthorizer{}, nil
 	}
 
-	return wiring, nil
+	clientTLS := service.BuildClientTLSConfig(cfg.Upstreams, cfg.Server, cfg.Encryption)
+	conn, err := service.DialGRPCClient(target, cfg.Service.Environment, serviceVersion, cfg.Upstreams.CallTimeout, clientTLS, rt)
+	if err != nil {
+		return nil, fmt.Errorf("dial user-admin gRPC target %q: %w", target, err)
+	}
+	closers.add(func() {
+		if closeErr := conn.Close(); closeErr != nil {
+			logger.WarnContext(context.Background(), "failed to close user-admin gRPC connection", slog.String("error", closeErr.Error()))
+		}
+	})
+
+	authz, err := service.NewUserAdminAuthorizer(useradminv1.NewAuthorizationServiceClient(conn))
+	if err != nil {
+		return nil, err
+	}
+	return authz, nil
 }
 
-func buildRegistryApp(ctx context.Context, cfg svccfg.Config, buildInfo sharedcfg.BuildInfo) (*registryApp, func(), error) {
-	logger, rt, stopTelemetry, err := initObservability(ctx, cfg, buildInfo)
-	if err != nil {
-		return nil, nil, err
-	}
-
-	var cleanups []func()
-	cleanups = append(cleanups, stopTelemetry)
-	runCleanups := func() {
-		for _, fn := range slices.Backward(cleanups) {
-			fn()
+func assembleRegistryApp(ctx context.Context, cfg svccfg.Config, buildInfo sharedcfg.BuildInfo) (*registryApp, *closerStack, error) {
+	closers := &closerStack{}
+	success := false
+	defer func() {
+		if !success {
+			closers.closeAll()
 		}
-	}
+	}()
 
-	pool, keyRing, err := openPoolAndKeyRing(ctx, cfg.Postgres, cfg.Service.Environment, cfg.Encryption)
+	logger, rt, err := setupObservability(ctx, cfg, buildInfo, closers)
 	if err != nil {
-		runCleanups()
 		return nil, nil, err
 	}
-	cleanups = append(cleanups, pool.Close, keyRing.Zeroize)
 
-	stack, err := initOutboxStack(ctx, cfg, pool, keyRing, logger, rt)
+	pool, keyRing, outboxStore, worldRepo, err := openEncryptedDataPlane(ctx, cfg.Postgres, cfg.Service.Environment, cfg.Encryption, closers)
 	if err != nil {
-		runCleanups()
 		return nil, nil, err
 	}
-	cleanups = append(cleanups, stack.nc.Close)
 
-	if probeErr := registerReadinessChecks(rt, pool, stack.nc, keyRing); probeErr != nil {
-		runCleanups()
+	nc, relay, err := startOutboxInfrastructure(ctx, cfg, outboxStore, logger, rt, closers)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	if probeErr := registerReadinessChecks(rt, pool, nc, keyRing); probeErr != nil {
 		return nil, nil, fmt.Errorf("register readiness checks: %w", probeErr)
 	}
 
-	upstreams, err := wireUpstreamClients(ctx, cfg, buildInfo.Version, rt, logger)
+	authz, err := openUserAdminAuthorizer(ctx, cfg, buildInfo.Version, rt, logger, closers)
 	if err != nil {
-		runCleanups()
 		return nil, nil, err
 	}
-	cleanups = append(cleanups, upstreams.closeConns)
 
 	registrySvc, err := service.NewRegistryService(
-		stack.worldRepo,
-		upstreams.authorizer,
+		worldRepo,
+		authz,
 		buildInfo.Version,
 		logger,
 		rt,
-		service.WithOutboxNotifier(stack.relay.Notify),
+		service.WithOutboxNotifier(relay.Notify),
 		service.WithRequireAdminMFA(cfg.Upstreams.AdminMFARequired()),
 	)
 	if err != nil {
-		runCleanups()
 		return nil, nil, fmt.Errorf("initialize registry service: %w", err)
 	}
 
 	adminSrv, err := rt.NewAdminServer(nil)
 	if err != nil {
-		runCleanups()
 		return nil, nil, fmt.Errorf("create internal admin server: %w", err)
 	}
 	grpcSrv, err := transport.NewGRPCServer(cfg, buildInfo, registrySvc, logger, rt)
 	if err != nil {
-		runCleanups()
 		return nil, nil, fmt.Errorf("create grpc server: %w", err)
 	}
 
-	app := &registryApp{
+	success = true
+	return &registryApp{
 		runtime:          rt,
 		adminServer:      adminSrv,
 		grpcServer:       grpcSrv,
-		outboxRelay:      stack.relay,
-		drainNATS:        stack.nc.Drain,
+		outboxRelay:      relay,
+		drainNATS:        nc.Drain,
 		logger:           logger,
 		outboxStreamName: cfg.Outbox.StreamName,
 		shutdownTimeout:  cfg.Server.ShutdownTimeout,
-	}
-	return app, runCleanups, nil
-}
-
-func openPoolAndKeyRing(
-	ctx context.Context,
-	pgCfg sharedcfg.PostgresConfig,
-	env sharedcfg.Environment,
-	encCfg sharedcfg.EncryptionConfig,
-) (*pgxpool.Pool, *sharedcrypto.KeyRing, error) {
-	pool, err := repository.NewPool(ctx, pgCfg, env, encCfg)
-	if err != nil {
-		return nil, nil, fmt.Errorf("connect postgresql 19+: %w", err)
-	}
-	cleanupPool := true
-	defer func() {
-		if cleanupPool {
-			pool.Close()
-		}
-	}()
-
-	if _, baselineErr := repository.VerifyPostgresBaseline(ctx, pool); baselineErr != nil {
-		return nil, nil, fmt.Errorf("verify postgresql 19+ baseline: %w", baselineErr)
-	}
-
-	kek, err := repository.DeriveKEK(encCfg)
-	if err != nil {
-		return nil, nil, fmt.Errorf("derive CHAT_KEK_FILE: %w", err)
-	}
-
-	keyRing, err := repository.LoadKeyRing(ctx, pool, kek)
-	if err != nil {
-		return nil, nil, fmt.Errorf("load chat encryption keyring: %w", err)
-	}
-
-	cleanupPool = false
-	return pool, keyRing, nil
+	}, closers, nil
 }
 
 func registerReadinessChecks(
@@ -544,28 +541,44 @@ func registerReadinessChecks(
 	nc interface{ IsConnected() bool },
 	keyRing *sharedcrypto.KeyRing,
 ) error {
-	if err := rt.Probes().RegisterReadinessCheck("postgres", func(checkCtx context.Context) error {
-		if pool == nil {
-			return errors.New("postgres pool is nil")
-		}
-		return pool.Ping(checkCtx)
-	}); err != nil {
-		return err
+	checks := []struct {
+		name string
+		fn   func(context.Context) error
+	}{
+		{
+			name: "postgres",
+			fn: func(checkCtx context.Context) error {
+				if pool == nil {
+					return errors.New("postgres pool is nil")
+				}
+				return pool.Ping(checkCtx)
+			},
+		},
+		{
+			name: "nats",
+			fn: func(_ context.Context) error {
+				if !nc.IsConnected() {
+					return errors.New("nats connection is not connected")
+				}
+				return nil
+			},
+		},
+		{
+			name: "encryption_keyring",
+			fn: func(_ context.Context) error {
+				if _, ok := keyRing.ActiveVersion(); !ok {
+					return errors.New("no active chat encryption key loaded")
+				}
+				return nil
+			},
+		},
 	}
-	if err := rt.Probes().RegisterReadinessCheck("nats", func(_ context.Context) error {
-		if !nc.IsConnected() {
-			return errors.New("nats connection is not connected")
+	for _, c := range checks {
+		if err := rt.Probes().RegisterReadinessCheck(c.name, c.fn); err != nil {
+			return err
 		}
-		return nil
-	}); err != nil {
-		return err
 	}
-	return rt.Probes().RegisterReadinessCheck("encryption_keyring", func(_ context.Context) error {
-		if _, ok := keyRing.ActiveVersion(); !ok {
-			return errors.New("no active chat encryption key loaded")
-		}
-		return nil
-	})
+	return nil
 }
 
 type unconfiguredAuthorizer struct{}
@@ -607,11 +620,6 @@ type registryApp struct {
 	shutdownTimeout  time.Duration
 }
 
-type drainStep struct {
-	label string
-	stop  func(context.Context) error
-}
-
 func (a *registryApp) run(ctx context.Context) error {
 	if ctx == nil {
 		ctx = context.Background()
@@ -621,9 +629,13 @@ func (a *registryApp) run(ctx context.Context) error {
 		logger = slog.New(slog.DiscardHandler)
 	}
 
-	adminLn, grpcLn, err := bindServerListeners(ctx, a.adminServer.Addr(), a.grpcServer.Addr())
+	adminLn, err := openTCPListener(ctx, "internal admin server", a.adminServer.Addr())
 	if err != nil {
 		return err
+	}
+	grpcLn, err := openTCPListener(ctx, "grpc server", a.grpcServer.Addr())
+	if err != nil {
+		return errors.Join(err, adminLn.Close())
 	}
 
 	if a.outboxRelay != nil {
@@ -643,76 +655,74 @@ func (a *registryApp) run(ctx context.Context) error {
 		slog.String("outbox_stream", a.outboxStreamName),
 	)
 
-	serveErr := waitForServeTermination(ctx, errCh, logger)
-	return a.drainAndCollectErrors(serveErr, &wg, errCh)
-}
-
-func bindServerListeners(ctx context.Context, adminAddr, grpcAddr string) (net.Listener, net.Listener, error) {
-	var lc net.ListenConfig
-	adminLn, err := lc.Listen(ctx, "tcp", adminAddr)
-	if err != nil {
-		return nil, nil, fmt.Errorf("listen internal admin server %s: %w", adminAddr, err)
-	}
-	grpcLn, err := lc.Listen(ctx, "tcp", grpcAddr)
-	if err != nil {
-		return nil, nil, errors.Join(fmt.Errorf("listen grpc server %s: %w", grpcAddr, err), adminLn.Close())
-	}
-	return adminLn, grpcLn, nil
-}
-
-func waitForServeTermination(ctx context.Context, errCh <-chan error, logger *slog.Logger) error {
+	var triggerErr error
 	select {
 	case <-ctx.Done():
 		logger.InfoContext(context.Background(), "shutdown signal received; beginning graceful drain")
-		return nil
-	case err := <-errCh:
-		return err
+	case triggerErr = <-errCh:
 	}
+
+	return a.gracefulDrain(triggerErr, &wg, errCh)
 }
 
-func (a *registryApp) drainAndCollectErrors(serveErr error, wg *sync.WaitGroup, errCh chan error) error {
-	timeout := a.shutdownTimeout
-	if timeout <= 0 {
-		timeout = 30 * time.Second
+func openTCPListener(ctx context.Context, label, addr string) (net.Listener, error) {
+	var lc net.ListenConfig
+	ln, err := lc.Listen(ctx, "tcp", addr)
+	if err != nil {
+		return nil, fmt.Errorf("listen %s %s: %w", label, addr, err)
 	}
-	drainCtx, cancel := context.WithTimeout(context.Background(), timeout)
-	defer cancel()
+	return ln, nil
+}
 
+func (a *registryApp) gracefulDrain(triggerErr error, wg *sync.WaitGroup, errCh chan error) error {
 	if a.runtime != nil {
 		a.runtime.MarkNotReady()
 	}
 	a.grpcServer.MarkNotServing()
 
-	errs := []error{serveErr}
-	for _, step := range a.shutdownSequence() {
-		if step.stop == nil {
-			continue
-		}
-		if err := step.stop(drainCtx); err != nil {
-			errs = append(errs, fmt.Errorf("%s shutdown: %w", step.label, err))
+	budget := a.shutdownTimeout
+	if budget <= 0 {
+		budget = 30 * time.Second
+	}
+	drainCtx, cancel := context.WithTimeout(context.Background(), budget)
+	defer cancel()
+
+	var errs []error
+	errs = append(errs, triggerErr)
+
+	stopSteps := []struct {
+		name string
+		fn   func(context.Context) error
+	}{
+		{name: "grpc server", fn: a.grpcServer.Shutdown},
+	}
+	if a.outboxRelay != nil {
+		stopSteps = append(stopSteps, struct {
+			name string
+			fn   func(context.Context) error
+		}{name: "outbox relay", fn: a.outboxRelay.Shutdown})
+	}
+	if a.drainNATS != nil {
+		stopSteps = append(stopSteps, struct {
+			name string
+			fn   func(context.Context) error
+		}{name: "nats", fn: func(_ context.Context) error { return a.drainNATS() }})
+	}
+	stopSteps = append(stopSteps, struct {
+		name string
+		fn   func(context.Context) error
+	}{name: "admin server", fn: a.adminServer.Shutdown})
+
+	for _, step := range stopSteps {
+		if stepErr := step.fn(drainCtx); stepErr != nil {
+			errs = append(errs, fmt.Errorf("%s shutdown: %w", step.name, stepErr))
 		}
 	}
 
 	wg.Wait()
 	close(errCh)
-	for remaining := range errCh {
-		if remaining != nil {
-			errs = append(errs, remaining)
-		}
+	for serveErr := range errCh {
+		errs = append(errs, serveErr)
 	}
 	return errors.Join(errs...)
-}
-
-func (a *registryApp) shutdownSequence() []drainStep {
-	steps := []drainStep{
-		{label: "grpc server", stop: a.grpcServer.Shutdown},
-	}
-	if a.outboxRelay != nil {
-		steps = append(steps, drainStep{label: "outbox relay", stop: a.outboxRelay.Shutdown})
-	}
-	if a.drainNATS != nil {
-		steps = append(steps, drainStep{label: "nats", stop: func(_ context.Context) error { return a.drainNATS() }})
-	}
-	steps = append(steps, drainStep{label: "admin server", stop: a.adminServer.Shutdown})
-	return steps
 }

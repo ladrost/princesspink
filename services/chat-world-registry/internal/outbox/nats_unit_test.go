@@ -113,7 +113,7 @@ func TestNATSTLSOptionsStreamAndPublisher(t *testing.T) {
 	certFile, keyFile, caFile := writeSelfSignedTestCertPair(t, dir)
 
 	// Plaintext allowed in local mode.
-	tlsCfg, err := buildNATSTLSConfig(sharedcfg.EnvironmentLocal, sharedcfg.NATSConfig{TLSEnabled: false}, sharedcfg.EncryptionConfig{})
+	tlsCfg, err := resolveNATSTLSConfig(sharedcfg.EnvironmentLocal, sharedcfg.NATSConfig{TLSEnabled: false}, sharedcfg.EncryptionConfig{})
 	if err != nil || tlsCfg != nil {
 		t.Fatalf("expected nil TLS config in local plaintext mode, got (%v, %v)", tlsCfg, err)
 	}
@@ -133,9 +133,9 @@ func TestNATSTLSOptionsStreamAndPublisher(t *testing.T) {
 		MaxReconnects:  2,
 	}
 	encCfg := sharedcfg.EncryptionConfig{TLSRequirePQ: true}
-	opts, err := buildNATSOptions(sharedcfg.EnvironmentProd, natsCfg, encCfg, nil)
+	opts, err := composeNATSOptions(sharedcfg.EnvironmentProd, natsCfg, encCfg, nil)
 	if err != nil || len(opts) < 5 {
-		t.Fatalf("buildNATSOptions(prod) = (%d opts, %v)", len(opts), err)
+		t.Fatalf("composeNATSOptions(prod) = (%d opts, %v)", len(opts), err)
 	}
 
 	// Existing stream matching chat.world_server.status_changed is preserved untouched.

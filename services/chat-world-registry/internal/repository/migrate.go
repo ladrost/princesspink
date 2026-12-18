@@ -17,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	sharedcfg "github.com/ladrost/princesspink/libs/config"
+	"github.com/ladrost/princesspink/libs/crypto"
 	"github.com/ladrost/princesspink/libs/uuid"
 	"github.com/ladrost/princesspink/services/chat-world-registry/internal/domain"
 )
@@ -75,15 +76,7 @@ func VerifyPostgresBaseline(ctx context.Context, db DBTX) (PostgresBaseline, err
 		return PostgresBaseline{}, fmt.Errorf("%w: database handle is nil", domain.ErrInvalidArgument)
 	}
 
-	probe, err := queryClusterBaselineProbe(ctx, db)
-	if err != nil {
-		return PostgresBaseline{}, err
-	}
-	return validateClusterBaselineProbe(probe)
-}
-
-func queryClusterBaselineProbe(ctx context.Context, db DBTX) (clusterBaselineProbe, error) {
-	const preflightSQL = `
+	const probeSQL = `
 		SELECT
 			current_setting('server_version_num')::int,
 			current_setting('data_checksums'),
@@ -91,43 +84,42 @@ func queryClusterBaselineProbe(ctx context.Context, db DBTX) (clusterBaselinePro
 			uuidv7()::text
 	`
 	var probe clusterBaselineProbe
-	if err := db.QueryRow(ctx, preflightSQL).Scan(&probe.versionNum, &probe.checksums, &probe.ioMethod, &probe.rawUUID); err != nil {
-		return clusterBaselineProbe{}, fmt.Errorf("postgresql 19+ baseline pre-flight query failed: %w", err)
-	}
-	return probe, nil
-}
-
-func validateClusterBaselineProbe(probe clusterBaselineProbe) (PostgresBaseline, error) {
-	switch {
-	case probe.versionNum < minPostgresVersionNum:
-		return PostgresBaseline{}, fmt.Errorf(
-			"%w: PostgreSQL 19+ (server_version_num >= %d) is required, got %d (ADR-0001)",
-			domain.ErrFailedPrecondition, minPostgresVersionNum, probe.versionNum,
-		)
-	case !strings.EqualFold(strings.TrimSpace(probe.checksums), "on"):
-		return PostgresBaseline{}, fmt.Errorf(
-			"%w: PostgreSQL data_checksums must be 'on', got %q (ADR-0001, ADR-0017)",
-			domain.ErrFailedPrecondition, probe.checksums,
-		)
-	case strings.EqualFold(strings.TrimSpace(probe.ioMethod), "io_uring"):
-		return PostgresBaseline{}, fmt.Errorf(
-			"%w: PostgreSQL io_method='io_uring' is forbidden (Azure Database for PostgreSQL Flexible Server requires worker I/O; ADR-0001)",
-			domain.ErrFailedPrecondition,
-		)
+	if err := db.QueryRow(ctx, probeSQL).Scan(&probe.versionNum, &probe.checksums, &probe.ioMethod, &probe.rawUUID); err != nil {
+		return PostgresBaseline{}, fmt.Errorf("postgresql 19+ baseline pre-flight query failed: %w", err)
 	}
 
-	parsedUUID, err := uuid.ParseNonNil(probe.rawUUID)
-	if err != nil || !parsedUUID.IsV7() {
-		return PostgresBaseline{}, fmt.Errorf(
-			"%w: native PostgreSQL uuidv7() returned invalid UUIDv7 %q",
-			domain.ErrFailedPrecondition, probe.rawUUID,
-		)
+	guards := []struct {
+		violated bool
+		reason   string
+	}{
+		{
+			violated: probe.versionNum < minPostgresVersionNum,
+			reason:   fmt.Sprintf("PostgreSQL 19+ (server_version_num >= %d) is required, got %d (ADR-0001)", minPostgresVersionNum, probe.versionNum),
+		},
+		{
+			violated: !strings.EqualFold(strings.TrimSpace(probe.checksums), "on"),
+			reason:   fmt.Sprintf("PostgreSQL data_checksums must be 'on', got %q (ADR-0001, ADR-0017)", probe.checksums),
+		},
+		{
+			violated: strings.EqualFold(strings.TrimSpace(probe.ioMethod), "io_uring"),
+			reason:   "PostgreSQL io_method='io_uring' is forbidden (Azure Database for PostgreSQL Flexible Server requires worker I/O; ADR-0001)",
+		},
+	}
+	for _, g := range guards {
+		if g.violated {
+			return PostgresBaseline{}, fmt.Errorf("%w: %s", domain.ErrFailedPrecondition, g.reason)
+		}
+	}
+
+	uid, err := uuid.ParseNonNil(probe.rawUUID)
+	if err != nil || !uid.IsV7() {
+		return PostgresBaseline{}, fmt.Errorf("%w: native PostgreSQL uuidv7() returned invalid UUIDv7 %q", domain.ErrFailedPrecondition, probe.rawUUID)
 	}
 
 	return PostgresBaseline{
-		ServerVersionNum: probe.versionNum,
 		DataChecksums:    probe.checksums,
 		IOMethod:         probe.ioMethod,
+		ServerVersionNum: probe.versionNum,
 	}, nil
 }
 
@@ -145,9 +137,12 @@ func Migrate(
 		return MigrationReport{}, fmt.Errorf("%w: postgres pool is nil", domain.ErrInvalidArgument)
 	}
 	return runMigrate(ctx, func(lockCtx context.Context, l *slog.Logger, fn func(conn txBeginner) error) error {
-		return withMigrationAdvisoryLock(lockCtx, pool, l, func(conn *pgxpool.Conn) error {
-			return fn(conn)
-		})
+		conn, release, err := acquireLockedConn(lockCtx, pool, l)
+		if err != nil {
+			return err
+		}
+		defer release()
+		return fn(conn)
 	}, encCfg, logger)
 }
 
@@ -175,35 +170,17 @@ func runMigrate(
 	}
 
 	var report MigrationReport
-	lockErr := withLock(ctx, logger, func(conn txBeginner) error {
-		baseline, applied, prepErr := prepareMigrationSession(ctx, conn, logger)
-		if prepErr != nil {
-			return prepErr
-		}
-		report.Baseline = baseline
-
-		for _, m := range migrations {
-			if applied[m.version] {
-				continue
-			}
-			if applyErr := applySingleMigration(ctx, conn, m); applyErr != nil {
-				return applyErr
-			}
-			report.AppliedVersions = append(report.AppliedVersions, m.version)
-			logger.InfoContext(ctx, "applied chat migration",
-				slog.Int64("migration_version", m.version),
-				slog.String("migration_file", m.name),
-			)
-		}
-
-		activeKey, keyErr := ensureActiveSchemaDEK(ctx, conn, kek, encCfg.AEADAlgorithm)
-		if keyErr != nil {
-			return keyErr
-		}
-		report.ActiveSchemaKey = activeKey
-		return nil
-	})
-	if lockErr != nil {
+	runner := chatMigrator{
+		migrations: migrations,
+		kek:        kek,
+		aeadAlg:    encCfg.AEADAlgorithm,
+		logger:     logger,
+	}
+	if lockErr := withLock(ctx, logger, func(conn txBeginner) error {
+		var execErr error
+		report, execErr = runner.execute(ctx, conn)
+		return execErr
+	}); lockErr != nil {
 		return MigrationReport{}, lockErr
 	}
 
@@ -216,54 +193,79 @@ func runMigrate(
 	return report, nil
 }
 
-func withMigrationAdvisoryLock(
-	ctx context.Context,
-	pool *pgxpool.Pool,
-	logger *slog.Logger,
-	fn func(conn *pgxpool.Conn) error,
-) error {
-	conn, err := pool.Acquire(ctx)
-	if err != nil {
-		return fmt.Errorf("acquire postgres connection for migration: %w", err)
-	}
-	defer conn.Release()
-
-	if _, lockErr := conn.Exec(ctx, `SELECT pg_advisory_lock($1)`, migrateAdvisoryLockKey); lockErr != nil {
-		return fmt.Errorf("acquire migration advisory lock: %w", lockErr)
-	}
-	defer func() {
-		unlockCtx := context.WithoutCancel(ctx)
-		if _, unlockErr := conn.Exec(unlockCtx, `SELECT pg_advisory_unlock($1)`, migrateAdvisoryLockKey); unlockErr != nil {
-			logger.WarnContext(unlockCtx, "failed to release migration advisory lock", slog.String("error", unlockErr.Error()))
-		}
-	}()
-
-	return fn(conn)
+type chatMigrator struct {
+	migrations []migrationFile
+	kek        *crypto.KEKPrivateKey
+	aeadAlg    sharedcfg.AEADAlgorithm
+	logger     *slog.Logger
 }
 
-func prepareMigrationSession(
-	ctx context.Context,
-	conn DBTX,
-	logger *slog.Logger,
-) (PostgresBaseline, map[int64]bool, error) {
+func (m chatMigrator) execute(ctx context.Context, conn txBeginner) (MigrationReport, error) {
 	baseline, err := VerifyPostgresBaseline(ctx, conn)
 	if err != nil {
-		return PostgresBaseline{}, nil, err
+		return MigrationReport{}, err
 	}
-	logger.InfoContext(ctx, "verified postgresql 19+ baseline",
+	m.logger.InfoContext(ctx, "verified postgresql 19+ baseline",
 		slog.Int("server_version_num", baseline.ServerVersionNum),
 		slog.String("data_checksums", baseline.DataChecksums),
 		slog.String("io_method", baseline.IOMethod),
 	)
 
 	if ledgerErr := ensureMigrationLedger(ctx, conn); ledgerErr != nil {
-		return PostgresBaseline{}, nil, ledgerErr
+		return MigrationReport{}, ledgerErr
 	}
 	applied, err := loadAppliedMigrations(ctx, conn)
 	if err != nil {
-		return PostgresBaseline{}, nil, err
+		return MigrationReport{}, err
 	}
-	return baseline, applied, nil
+
+	appliedVersions := make([]int64, 0, len(m.migrations))
+	for _, mig := range m.migrations {
+		if applied[mig.version] {
+			continue
+		}
+		if applyErr := applySingleMigration(ctx, conn, mig); applyErr != nil {
+			return MigrationReport{}, applyErr
+		}
+		appliedVersions = append(appliedVersions, mig.version)
+		m.logger.InfoContext(ctx, "applied chat migration",
+			slog.Int64("migration_version", mig.version),
+			slog.String("migration_file", mig.name),
+		)
+	}
+
+	activeKey, keyErr := ensureActiveSchemaDEK(ctx, conn, m.kek, m.aeadAlg)
+	if keyErr != nil {
+		return MigrationReport{}, keyErr
+	}
+	return MigrationReport{
+		AppliedVersions: appliedVersions,
+		Baseline:        baseline,
+		ActiveSchemaKey: activeKey,
+	}, nil
+}
+
+func acquireLockedConn(
+	ctx context.Context,
+	pool *pgxpool.Pool,
+	logger *slog.Logger,
+) (*pgxpool.Conn, func(), error) {
+	conn, err := pool.Acquire(ctx)
+	if err != nil {
+		return nil, nil, fmt.Errorf("acquire postgres connection for migration: %w", err)
+	}
+	if _, lockErr := conn.Exec(ctx, `SELECT pg_advisory_lock($1)`, migrateAdvisoryLockKey); lockErr != nil {
+		conn.Release()
+		return nil, nil, fmt.Errorf("acquire migration advisory lock: %w", lockErr)
+	}
+	release := func() {
+		unlockCtx := context.WithoutCancel(ctx)
+		if _, unlockErr := conn.Exec(unlockCtx, `SELECT pg_advisory_unlock($1)`, migrateAdvisoryLockKey); unlockErr != nil {
+			logger.WarnContext(unlockCtx, "failed to release migration advisory lock", slog.String("error", unlockErr.Error()))
+		}
+		conn.Release()
+	}
+	return conn, release, nil
 }
 
 func applySingleMigration(ctx context.Context, conn txBeginner, m migrationFile) error {
@@ -305,18 +307,13 @@ func loadAppliedMigrations(ctx context.Context, db DBTX) (map[int64]bool, error)
 	if err != nil {
 		return nil, fmt.Errorf("query chat.schema_migrations: %w", mapPGError(err))
 	}
-	defer rows.Close()
-
-	applied := make(map[int64]bool)
-	for rows.Next() {
-		var v int64
-		if scanErr := rows.Scan(&v); scanErr != nil {
-			return nil, fmt.Errorf("scan chat.schema_migrations version: %w", scanErr)
-		}
-		applied[v] = true
+	versions, err := pgx.CollectRows(rows, pgx.RowTo[int64])
+	if err != nil {
+		return nil, fmt.Errorf("collect chat.schema_migrations: %w", err)
 	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate chat.schema_migrations: %w", err)
+	applied := make(map[int64]bool, len(versions))
+	for _, v := range versions {
+		applied[v] = true
 	}
 	return applied, nil
 }

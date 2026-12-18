@@ -9,8 +9,6 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -62,62 +60,72 @@ func (w *stubWorker) Start(context.Context) error {
 }
 func (w *stubWorker) Shutdown(context.Context) error { w.stopped = true; return nil }
 
-func TestRunVersionHealthcheckAndLifecycleHelpers(t *testing.T) {
+func TestCLIDispatchAndHealthcheck(t *testing.T) {
 	t.Parallel()
 
-	var out bytes.Buffer
-	if err := run(t.Context(), []string{"version"}, &out); err != nil {
-		t.Fatalf("run(version) error: %v", err)
-	}
-	if !strings.Contains(out.String(), "chat-world-registry version=") {
-		t.Fatalf("unexpected version output: %q", out.String())
-	}
-
-	if err := run(t.Context(), []string{"unknown-cmd"}, &out); err == nil {
-		t.Fatal("expected error on unknown subcommand")
-	}
-	if err := run(t.Context(), []string{"migrate", "extra"}, &out); err == nil {
-		t.Fatal("expected migrate extra args error")
-	}
-	if err := run(t.Context(), []string{"bootstrap", "extra"}, &out); err == nil {
-		t.Fatal("expected bootstrap extra args error")
-	}
-	if err := run(t.Context(), []string{"serve", "extra"}, &out); err == nil {
-		t.Fatal("expected serve extra args error")
-	}
-	if _, _, err := parseHealthcheckFlags([]string{"-port", "0"}); err == nil {
-		t.Fatal("expected invalid port error")
-	}
-	if _, _, err := parseHealthcheckFlags([]string{"-timeout", "0s"}); err == nil {
-		t.Fatal("expected invalid timeout error")
-	}
-	if _, _, err := parseHealthcheckFlags([]string{"extra"}); err == nil {
-		t.Fatal("expected positional args error")
-	}
-
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/readyz" {
-			w.WriteHeader(http.StatusOK)
-			return
+	t.Run("version", func(t *testing.T) {
+		t.Parallel()
+		var out bytes.Buffer
+		if err := run(t.Context(), []string{"version"}, &out); err != nil {
+			t.Fatalf("run(version) error: %v", err)
 		}
-		w.WriteHeader(http.StatusServiceUnavailable)
-	}))
-	defer srv.Close()
+		if !strings.Contains(out.String(), "chat-world-registry version=") {
+			t.Fatalf("unexpected version output: %q", out.String())
+		}
+	})
 
-	parsed, err := url.Parse(srv.URL)
-	if err != nil {
-		t.Fatalf("url.Parse: %v", err)
-	}
-	port, err := strconv.Atoi(parsed.Port())
-	if err != nil {
-		t.Fatalf("strconv.Atoi: %v", err)
-	}
-	if hcErr := run(t.Context(), []string{"healthcheck", "-port", strconv.Itoa(port), "-timeout", "2s"}, &out); hcErr != nil {
-		t.Fatalf("run(healthcheck) error: %v", hcErr)
-	}
-	if probeErr := probeReadyzEndpoint(t.Context(), srv.URL+"/other", time.Second); probeErr == nil {
-		t.Fatal("expected 503 healthcheck probe error")
-	}
+	t.Run("invalid_subcommands_and_flags", func(t *testing.T) {
+		t.Parallel()
+		for _, argv := range [][]string{
+			{"unknown-cmd"},
+			{"migrate", "extra"},
+			{"bootstrap", "extra"},
+			{"serve", "extra"},
+		} {
+			var out bytes.Buffer
+			if err := run(t.Context(), argv, &out); err == nil {
+				t.Fatalf("run(%v) expected error", argv)
+			}
+		}
+		for _, flags := range [][]string{
+			{"-port", "0"},
+			{"-timeout", "0s"},
+			{"extra"},
+		} {
+			if _, _, err := parseReadinessTarget(flags); err == nil {
+				t.Fatalf("parseReadinessTarget(%v) expected error", flags)
+			}
+		}
+	})
+
+	t.Run("http_readiness_probe", func(t *testing.T) {
+		t.Parallel()
+		mux := http.NewServeMux()
+		mux.HandleFunc("/readyz", func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusOK)
+		})
+		mux.HandleFunc("/other", func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusServiceUnavailable)
+		})
+		srv := httptest.NewServer(mux)
+		defer srv.Close()
+
+		_, portStr, err := net.SplitHostPort(srv.Listener.Addr().String())
+		if err != nil {
+			t.Fatalf("SplitHostPort: %v", err)
+		}
+		var out bytes.Buffer
+		if hcErr := run(t.Context(), []string{"healthcheck", "-port", portStr, "-timeout", "2s"}, &out); hcErr != nil {
+			t.Fatalf("run(healthcheck) error: %v", hcErr)
+		}
+		if probeErr := checkHTTPReadiness(t.Context(), srv.URL+"/other", time.Second); probeErr == nil {
+			t.Fatal("expected 503 healthcheck probe error")
+		}
+	})
+}
+
+func TestRegistryLifecycleAndWiring(t *testing.T) {
+	t.Parallel()
 
 	uid, err := uuid.NewUserID()
 	if err != nil {
@@ -147,31 +155,25 @@ func TestRunVersionHealthcheckAndLifecycleHelpers(t *testing.T) {
 		t.Fatal("expected complete ordered shutdown sequence on registryApp")
 	}
 
-	wiring, err := wireUpstreamClients(t.Context(), svccfg.Config{
-		Service: sharedcfg.ServiceInfo{Environment: sharedcfg.EnvironmentLocal},
-	}, "0.1.0", nil, nil)
-	if err != nil {
-		t.Fatalf("wireUpstreamClients(local) error: %v", err)
-	}
-	if wiring.closeConns != nil {
-		wiring.closeConns()
-	}
+	closers := &closerStack{}
+	defer closers.closeAll()
 
-	// Verify wireUpstreamClients with USER_ADMIN_GRPC_TARGET configured & closed cleanly.
-	uaWiring, uaErr := wireUpstreamClients(t.Context(), svccfg.Config{
+	if _, authzErr := openUserAdminAuthorizer(t.Context(), svccfg.Config{
+		Service: sharedcfg.ServiceInfo{Environment: sharedcfg.EnvironmentLocal},
+	}, "0.1.0", nil, nil, closers); authzErr != nil {
+		t.Fatalf("openUserAdminAuthorizer(local) error: %v", authzErr)
+	}
+	if _, uaErr := openUserAdminAuthorizer(t.Context(), svccfg.Config{
 		Service: sharedcfg.ServiceInfo{Environment: sharedcfg.EnvironmentLocal},
 		Upstreams: svccfg.UpstreamClientsConfig{
 			UserAdminTarget: "127.0.0.1:50051",
 			CallTimeout:     2 * time.Second,
 		},
-	}, "0.1.0", nil, nil)
-	if uaErr != nil {
-		t.Fatalf("wireUpstreamClients(target) error: %v", uaErr)
+	}, "0.1.0", nil, nil, closers); uaErr != nil {
+		t.Fatalf("openUserAdminAuthorizer(target) error: %v", uaErr)
 	}
-	uaWiring.closeConns()
 
-	// Verify observability init & readiness probe registration with an empty KeyRing.
-	logger, rt, stopTel, telErr := initObservability(t.Context(), svccfg.Config{
+	logger, rt, telErr := setupObservability(t.Context(), svccfg.Config{
 		Service: sharedcfg.ServiceInfo{Name: "chat-world-registry", Namespace: "chat", Environment: sharedcfg.EnvironmentLocal},
 		Server:  sharedcfg.ServerConfig{Host: "127.0.0.1", AdminPort: 9090},
 		Log:     sharedcfg.LogConfig{Level: "info", Format: "json"},
@@ -182,11 +184,10 @@ func TestRunVersionHealthcheckAndLifecycleHelpers(t *testing.T) {
 			TraceSampleRatio:  1.0,
 			MetricsEnabled:    true,
 		},
-	}, sharedcfg.NewBuildInfo("0.1.0", "test", "2026-12-18"))
+	}, sharedcfg.NewBuildInfo("0.1.0", "test", "2026-12-18"), closers)
 	if telErr != nil || logger == nil || rt == nil {
-		t.Fatalf("initObservability error: %v", telErr)
+		t.Fatalf("setupObservability error: %v", telErr)
 	}
-	defer stopTel()
 
 	dek, dekErr := sharedcrypto.GenerateDEK()
 	if dekErr != nil {
@@ -202,22 +203,18 @@ func TestRunVersionHealthcheckAndLifecycleHelpers(t *testing.T) {
 	if ringErr != nil {
 		t.Fatalf("NewKeyRing() error: %v", ringErr)
 	}
-	defer activeRing.Zeroize()
+	closers.add(activeRing.Zeroize)
 	if regErr := registerReadinessChecks(rt, nil, stubNATS{connected: true}, activeRing); regErr != nil {
 		t.Fatalf("registerReadinessChecks error: %v", regErr)
 	}
 
-	// Verify admin HTTP /readyz probe end-to-end (fails on nil pool check -> 503, then exercises probe loop).
 	adminSrv, adminErr := rt.NewAdminServer(nil)
 	if adminErr != nil {
 		t.Fatalf("NewAdminServer error: %v", adminErr)
 	}
-	adminLn, grpcLn, bindErr := bindServerListeners(t.Context(), "127.0.0.1:0", "127.0.0.1:0")
+	adminLn, bindErr := openTCPListener(t.Context(), "admin", "127.0.0.1:0")
 	if bindErr != nil {
-		t.Fatalf("bindServerListeners error: %v", bindErr)
-	}
-	if closeErr := grpcLn.Close(); closeErr != nil {
-		t.Fatalf("grpcLn.Close() error: %v", closeErr)
+		t.Fatalf("openTCPListener error: %v", bindErr)
 	}
 	go func() {
 		if serveErr := adminSrv.Serve(adminLn); serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
@@ -230,12 +227,10 @@ func TestRunVersionHealthcheckAndLifecycleHelpers(t *testing.T) {
 		}
 	}()
 
-	// Exercise the registered readiness checks over HTTP (expects 503 because pool is nil in unit mode).
-	if readyErr := probeReadyzEndpoint(t.Context(), "http://"+adminLn.Addr().String()+"/readyz", 2*time.Second); readyErr == nil {
+	if readyErr := checkHTTPReadiness(t.Context(), "http://"+adminLn.Addr().String()+"/readyz", 2*time.Second); readyErr == nil {
 		t.Fatal("expected 503 /readyz when postgres pool is nil")
 	}
 
-	// Verify start failure cleans up listeners cleanly.
 	errApp := &registryApp{
 		adminServer:     &stubAdminSrv{addr: "127.0.0.1:0"},
 		grpcServer:      newStubGRPCSrv("127.0.0.1:0"),
@@ -246,16 +241,15 @@ func TestRunVersionHealthcheckAndLifecycleHelpers(t *testing.T) {
 		t.Fatal("expected registryApp.run error when outboxRelay.Start fails")
 	}
 
-	// Verify openPoolAndKeyRing fails fast on invalid postgres config without dialing real sockets.
-	if _, _, poolErr := openPoolAndKeyRing(t.Context(), sharedcfg.PostgresConfig{Port: 0}, sharedcfg.EnvironmentLocal, sharedcfg.EncryptionConfig{}); poolErr == nil {
-		t.Fatal("expected openPoolAndKeyRing validation failure")
+	if _, _, _, _, dpErr := openEncryptedDataPlane(t.Context(), sharedcfg.PostgresConfig{Port: 0}, sharedcfg.EnvironmentLocal, sharedcfg.EncryptionConfig{}, closers); dpErr == nil {
+		t.Fatal("expected openEncryptedDataPlane validation failure")
 	}
-	if _, execErr := executeSchemaMigration(t.Context(), svccfg.MigrateConfig{
+	if _, execErr := migrateChatSchema(t.Context(), svccfg.MigrateConfig{
 		Service:  sharedcfg.ServiceInfo{Environment: sharedcfg.EnvironmentLocal},
 		Postgres: sharedcfg.PostgresConfig{Port: 0},
 		Log:      sharedcfg.LogConfig{Level: "info", Format: "json"},
 	}, sharedcfg.NewBuildInfo("0.1.0", "test", "2026-12-18")); execErr == nil {
-		t.Fatal("expected executeSchemaMigration failure")
+		t.Fatal("expected migrateChatSchema failure")
 	}
 }
 

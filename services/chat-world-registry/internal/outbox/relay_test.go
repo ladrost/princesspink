@@ -36,20 +36,22 @@ func (f *fakeBatchStore) RelayBatch(ctx context.Context, limit int, publishFn fu
 	if f.failErr != nil {
 		return 0, f.failErr
 	}
-	if len(f.pending) == 0 {
-		return 0, nil
-	}
-	n := min(limit, len(f.pending))
-	published := 0
-	for i := range n {
-		if err := publishFn(ctx, f.pending[i]); err != nil {
-			f.pending = f.pending[published:]
-			return published, err
+	sent := 0
+	defer func() {
+		if sent > 0 {
+			f.pending = f.pending[sent:]
 		}
-		published++
+	}()
+	for _, ev := range f.pending {
+		if sent >= limit {
+			break
+		}
+		if err := publishFn(ctx, ev); err != nil {
+			return sent, err
+		}
+		sent++
 	}
-	f.pending = f.pending[published:]
-	return published, nil
+	return sent, nil
 }
 
 type fakePublisher struct {

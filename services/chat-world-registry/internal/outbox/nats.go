@@ -5,6 +5,7 @@ package outbox
 import (
 	"context"
 	"crypto/tls"
+	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
@@ -47,42 +48,34 @@ func ConnectNATS(
 	encCfg sharedcfg.EncryptionConfig,
 	logger *slog.Logger,
 ) (*nats.Conn, jetstream.JetStream, error) {
-	if err := validateNATSConfig(env, natsCfg); err != nil {
-		return nil, nil, err
+	if err := errors.Join(natsCfg.Validate(), natsCfg.ValidateForEnvironment(env)); err != nil {
+		return nil, nil, fmt.Errorf("validate nats configuration: %w", err)
 	}
 	if logger == nil {
 		logger = slog.New(slog.DiscardHandler)
 	}
 
-	opts, err := buildNATSOptions(env, natsCfg, encCfg, logger)
+	opts, err := composeNATSOptions(env, natsCfg, encCfg, logger)
 	if err != nil {
 		return nil, nil, err
 	}
+	return openJetStreamClient(natsCfg.URL, opts)
+}
 
-	nc, err := nats.Connect(natsCfg.URL, opts...)
+func openJetStreamClient(serverURL string, opts []nats.Option) (*nats.Conn, jetstream.JetStream, error) {
+	conn, err := nats.Connect(serverURL, opts...)
 	if err != nil {
 		return nil, nil, fmt.Errorf("connect nats: %w", err)
 	}
-
-	js, err := jetstream.New(nc)
+	js, err := jetstream.New(conn)
 	if err != nil {
-		nc.Close()
+		conn.Close()
 		return nil, nil, fmt.Errorf("initialize nats jetstream context: %w", err)
 	}
-	return nc, js, nil
+	return conn, js, nil
 }
 
-func validateNATSConfig(env sharedcfg.Environment, natsCfg sharedcfg.NATSConfig) error {
-	if err := natsCfg.Validate(); err != nil {
-		return fmt.Errorf("validate nats config: %w", err)
-	}
-	if err := natsCfg.ValidateForEnvironment(env); err != nil {
-		return fmt.Errorf("validate cloud nats config: %w", err)
-	}
-	return nil
-}
-
-func buildNATSOptions(
+func composeNATSOptions(
 	env sharedcfg.Environment,
 	natsCfg sharedcfg.NATSConfig,
 	encCfg sharedcfg.EncryptionConfig,
@@ -102,14 +95,9 @@ func buildNATSOptions(
 			logger.InfoContext(context.Background(), "nats connection reconnected")
 		}),
 	}
-	if !natsCfg.Token.IsEmpty() {
-		opts = append(opts, nats.Token(natsCfg.Token.Expose()))
-	}
-	if creds := strings.TrimSpace(natsCfg.CredsFile); creds != "" {
-		opts = append(opts, nats.UserCredentials(creds))
-	}
+	opts = appendNATSAuthOptions(opts, natsCfg)
 
-	tlsCfg, err := buildNATSTLSConfig(env, natsCfg, encCfg)
+	tlsCfg, err := resolveNATSTLSConfig(env, natsCfg, encCfg)
 	if err != nil {
 		return nil, err
 	}
@@ -119,32 +107,40 @@ func buildNATSOptions(
 	return opts, nil
 }
 
-func buildNATSTLSConfig(
+func appendNATSAuthOptions(opts []nats.Option, natsCfg sharedcfg.NATSConfig) []nats.Option {
+	if tok := natsCfg.Token.Expose(); !natsCfg.Token.IsEmpty() {
+		opts = append(opts, nats.Token(tok))
+	}
+	if creds := strings.TrimSpace(natsCfg.CredsFile); creds != "" {
+		opts = append(opts, nats.UserCredentials(creds))
+	}
+	return opts
+}
+
+func resolveNATSTLSConfig(
 	env sharedcfg.Environment,
 	natsCfg sharedcfg.NATSConfig,
 	encCfg sharedcfg.EncryptionConfig,
 ) (*tls.Config, error) {
-	if !natsCfg.TLSEnabled && !env.IsCloud() {
+	if !env.IsCloud() && !natsCfg.TLSEnabled {
 		return nil, nil
 	}
-	tlsOpts := encCfg.ApplyTLSPolicy(sharedcfg.TLSFileOptions{
+	policy := encCfg.ApplyTLSPolicy(sharedcfg.TLSFileOptions{
 		MTLSEnabled:        natsCfg.MTLSEnabled,
 		MinVersion:         natsCfg.TLSMinVersion,
 		CertFile:           natsCfg.TLSCertFile,
 		KeyFile:            natsCfg.TLSKeyFile,
 		CAFile:             natsCfg.TLSCAFile,
 		InsecureSkipVerify: natsCfg.TLSInsecureSkipVerify,
-		RequirePQ:          natsCfg.TLSRequirePQ,
-		AllowPureMLKEM1024: natsCfg.TLSAllowPureMLKEM1024,
 	})
-	if natsCfg.TLSRequirePQ == nil {
-		reqPQ := encCfg.TLSRequirePQ
-		tlsOpts.RequirePQ = &reqPQ
+	if !env.IsCloud() && natsCfg.TLSRequirePQ != nil {
+		policy.RequirePQ = natsCfg.TLSRequirePQ
 	}
-	if !tlsOpts.AllowPureMLKEM1024 {
-		tlsOpts.AllowPureMLKEM1024 = encCfg.TLSAllowPureMLKEM1024
+	if natsCfg.TLSAllowPureMLKEM1024 {
+		policy.AllowPureMLKEM1024 = true
 	}
-	tlsCfg, err := sharedcfg.BuildClientTLSConfig(env, tlsOpts)
+
+	tlsCfg, err := sharedcfg.BuildClientTLSConfig(env, policy)
 	if err != nil {
 		return nil, fmt.Errorf("build nats PQ TLS 1.3 config: %w", err)
 	}
@@ -214,41 +210,33 @@ func NewJetStreamPublisher(js jetstream.JetStream, rt *telemetry.Runtime) (Publi
 // Publish emits event to NATS JetStream with W3C trace headers and
 // Nats-Msg-Id set to event.ID.String() for idempotent deduplication.
 func (p *jetStreamPublisher) Publish(ctx context.Context, event domain.OutboxEvent) error {
-	if p == nil || p.js == nil {
+	switch {
+	case p == nil || p.js == nil:
 		return fmt.Errorf("%w: jetstream publisher is not initialized", domain.ErrFailedPrecondition)
-	}
-	if err := event.Validate(); err != nil {
-		return err
+	case event.Validate() != nil:
+		return event.Validate()
 	}
 
-	header := buildNATSHeaders(event.Headers)
-	enrichedCtx := natstel.Extract(natslog.ExtractContext(ctx, header), header, natstel.WithRuntime(p.telemetry))
-	return p.publishWithOTel(enrichedCtx, event, header)
-}
-
-func buildNATSHeaders(raw map[string]string) nats.Header {
-	header := make(nats.Header, len(raw))
-	for k, v := range raw {
-		if trimmed := strings.TrimSpace(k); trimmed != "" && v != "" {
-			header.Set(trimmed, v)
+	hdr := make(nats.Header, len(event.Headers))
+	for k, v := range event.Headers {
+		if key := strings.TrimSpace(k); key != "" && v != "" {
+			hdr.Set(key, v)
 		}
 	}
-	return header
-}
 
-func (p *jetStreamPublisher) publishWithOTel(ctx context.Context, event domain.OutboxEvent, header nats.Header) error {
+	traceCtx := natstel.Extract(natslog.ExtractContext(ctx, hdr), hdr, natstel.WithRuntime(p.telemetry))
 	return natstel.Publish(
-		ctx,
+		traceCtx,
 		event.Subject,
-		header,
-		func(pubCtx context.Context, populated nats.Header) error {
+		hdr,
+		func(pubCtx context.Context, outgoing nats.Header) error {
 			msg := &nats.Msg{
 				Subject: event.Subject,
-				Header:  natslog.InjectHeaders(pubCtx, populated),
+				Header:  natslog.InjectHeaders(pubCtx, outgoing),
 				Data:    event.Payload,
 			}
-			if _, err := p.js.PublishMsg(pubCtx, msg, jetstream.WithMsgID(event.ID.String())); err != nil {
-				return fmt.Errorf("jetstream publish %s (%s): %w", event.Subject, event.ID, err)
+			if _, pubErr := p.js.PublishMsg(pubCtx, msg, jetstream.WithMsgID(event.ID.String())); pubErr != nil {
+				return fmt.Errorf("jetstream publish %s (%s): %w", event.Subject, event.ID, pubErr)
 			}
 			return nil
 		},

@@ -81,72 +81,61 @@ func randHexSecret(t *testing.T, nBytes int) string {
 	return hex.EncodeToString(b)
 }
 
-func containerEndpoint(ctx context.Context, t *testing.T, ctr testcontainers.Container, containerPort string) (string, int) {
+func runTestContainer(ctx context.Context, t *testing.T, image, port string, opts ...testcontainers.ContainerCustomizer) (string, int) {
 	t.Helper()
+	allOpts := append([]testcontainers.ContainerCustomizer{testcontainers.WithExposedPorts(port)}, opts...)
+	ctr, err := testcontainers.Run(ctx, image, allOpts...)
+	if err != nil {
+		t.Fatalf("start container %s: %v", image, err)
+	}
 	testcontainers.CleanupContainer(t, ctr)
 
 	host, err := ctr.Host(ctx)
 	if err != nil {
-		t.Fatalf("container host: %v", err)
+		t.Fatalf("resolve container %s host: %v", image, err)
 	}
-	mapped, err := ctr.MappedPort(ctx, containerPort)
+	mapped, err := ctr.MappedPort(ctx, port)
 	if err != nil {
-		t.Fatalf("container port %s: %v", containerPort, err)
+		t.Fatalf("resolve container %s port %s: %v", image, port, err)
 	}
-	port, err := strconv.Atoi(mapped.Port())
+	portNum, err := strconv.Atoi(mapped.Port())
 	if err != nil {
-		t.Fatalf("parse mapped port %q: %v", mapped.Port(), err)
+		t.Fatalf("parse container %s port %q: %v", image, mapped.Port(), err)
 	}
-	return host, port
+	return host, portNum
 }
 
 func startPostgres19(ctx context.Context, t *testing.T, superPass string) (string, int) {
 	t.Helper()
-
-	ctr, err := testcontainers.Run(
-		ctx,
-		"postgres:19-alpine",
-		testcontainers.WithExposedPorts("5432/tcp"),
-		testcontainers.WithEnv(map[string]string{
-			"POSTGRES_DB":          intPGDBName,
-			"POSTGRES_USER":        "postgres",
-			"POSTGRES_PASSWORD":    superPass,
-			"POSTGRES_INITDB_ARGS": "--data-checksums --encoding=UTF8 --locale=C.UTF-8",
-		}),
-		testcontainers.WithCmd(
-			"postgres",
-			"-c", "io_method=worker",
-			"-c", "io_min_workers=2",
-			"-c", "io_max_workers=4",
-		),
-		testcontainers.WithWaitStrategy(
-			wait.ForLog("database system is ready to accept connections").
-				WithOccurrence(2).
-				WithStartupTimeout(90*time.Second),
-		),
-	)
-	if err != nil {
-		t.Fatalf("start postgres:19-alpine container: %v", err)
+	envVars := map[string]string{
+		"POSTGRES_DB":          intPGDBName,
+		"POSTGRES_USER":        "postgres",
+		"POSTGRES_PASSWORD":    superPass,
+		"POSTGRES_INITDB_ARGS": "--data-checksums --encoding=UTF8 --locale=C.UTF-8",
 	}
-	return containerEndpoint(ctx, t, ctr, "5432/tcp")
+	pgCmd := []string{"postgres", "-c", "io_method=worker", "-c", "io_min_workers=2", "-c", "io_max_workers=4"}
+	readyWait := wait.ForLog("database system is ready to accept connections").WithOccurrence(2).WithStartupTimeout(90 * time.Second)
+	return runTestContainer(
+		ctx,
+		t,
+		"postgres:19-alpine",
+		"5432/tcp",
+		testcontainers.WithEnv(envVars),
+		testcontainers.WithCmd(pgCmd...),
+		testcontainers.WithWaitStrategy(readyWait),
+	)
 }
 
 func startNATSJetStream(ctx context.Context, t *testing.T) string {
 	t.Helper()
-
-	ctr, err := testcontainers.Run(
+	host, port := runTestContainer(
 		ctx,
+		t,
 		"nats:2-alpine",
-		testcontainers.WithExposedPorts("4222/tcp"),
+		"4222/tcp",
 		testcontainers.WithCmd("-js"),
-		testcontainers.WithWaitStrategy(
-			wait.ForLog("Server is ready").WithStartupTimeout(60*time.Second),
-		),
+		testcontainers.WithWaitStrategy(wait.ForLog("Server is ready").WithStartupTimeout(60*time.Second)),
 	)
-	if err != nil {
-		t.Fatalf("start nats:2-alpine container: %v", err)
-	}
-	host, port := containerEndpoint(ctx, t, ctr, "4222/tcp")
 	return fmt.Sprintf("nats://%s:%d", host, port)
 }
 
@@ -170,6 +159,34 @@ func provisionChatRoles(ctx context.Context, t *testing.T, superPool *pgxpool.Po
 	if _, err := superPool.Exec(ctx, sql); err != nil {
 		t.Fatalf("provision chat roles: %v", err)
 	}
+}
+
+func openEncryptedWorldStores(
+	ctx context.Context,
+	t *testing.T,
+	worldPool *pgxpool.Pool,
+	encCfg sharedcfg.EncryptionConfig,
+) (*repository.OutboxStore, *repository.WorldServerRepository, func()) {
+	t.Helper()
+	kek, err := repository.DeriveKEK(encCfg)
+	if err != nil {
+		t.Fatalf("DeriveKEK: %v", err)
+	}
+	keyRing, err := repository.LoadKeyRing(ctx, worldPool, kek)
+	if err != nil {
+		t.Fatalf("LoadKeyRing: %v", err)
+	}
+	outboxStore, err := repository.NewOutboxStore(worldPool, keyRing)
+	if err != nil {
+		keyRing.Zeroize()
+		t.Fatalf("NewOutboxStore: %v", err)
+	}
+	worldRepo, err := repository.NewWorldServerRepository(worldPool, outboxStore)
+	if err != nil {
+		keyRing.Zeroize()
+		t.Fatalf("NewWorldServerRepository: %v", err)
+	}
+	return outboxStore, worldRepo, keyRing.Zeroize
 }
 
 func assertPGDenied(t *testing.T, err error, action string) {
@@ -281,25 +298,8 @@ func TestChatSchemaRolesBootstrapOccupancyAndOutboxE2E(t *testing.T) {
 	}
 	defer chatSvcPool.Close()
 
-	kek, err := repository.DeriveKEK(encCfg)
-	if err != nil {
-		t.Fatalf("DeriveKEK: %v", err)
-	}
-
-	keyRing, err := repository.LoadKeyRing(ctx, worldPool, kek)
-	if err != nil {
-		t.Fatalf("LoadKeyRing: %v", err)
-	}
-	defer keyRing.Zeroize()
-
-	outboxStore, err := repository.NewOutboxStore(worldPool, keyRing)
-	if err != nil {
-		t.Fatalf("NewOutboxStore: %v", err)
-	}
-	worldRepo, err := repository.NewWorldServerRepository(worldPool, outboxStore)
-	if err != nil {
-		t.Fatalf("NewWorldServerRepository: %v", err)
-	}
+	outboxStore, worldRepo, cleanupRing := openEncryptedWorldStores(ctx, t, worldPool, encCfg)
+	defer cleanupRing()
 
 	boot1, err := service.Bootstrap(ctx, worldRepo, nil)
 	if err != nil {

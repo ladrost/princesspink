@@ -37,23 +37,22 @@ func BuildClientTLSConfig(
 	if cfg.ClientMTLSEnabled != nil {
 		tlsCfg.MTLSEnabled = *cfg.ClientMTLSEnabled
 	}
-	if strings.TrimSpace(cfg.ClientTLSMinVersion) != "" {
-		tlsCfg.MinVersion = cfg.ClientTLSMinVersion
+	for _, override := range []struct {
+		target *string
+		raw    string
+	}{
+		{&tlsCfg.MinVersion, cfg.ClientTLSMinVersion},
+		{&tlsCfg.CertFile, cfg.ClientTLSCertFile},
+		{&tlsCfg.KeyFile, cfg.ClientTLSKeyFile},
+		{&tlsCfg.CAFile, cfg.ClientTLSCAFile},
+		{&tlsCfg.ServerName, cfg.ClientTLSServerName},
+	} {
+		if trimmed := strings.TrimSpace(override.raw); trimmed != "" {
+			*override.target = trimmed
+		}
 	}
-	if strings.TrimSpace(cfg.ClientTLSCertFile) != "" {
-		tlsCfg.CertFile = cfg.ClientTLSCertFile
-	}
-	if strings.TrimSpace(cfg.ClientTLSKeyFile) != "" {
-		tlsCfg.KeyFile = cfg.ClientTLSKeyFile
-	}
-	if strings.TrimSpace(cfg.ClientTLSCAFile) != "" {
-		tlsCfg.CAFile = cfg.ClientTLSCAFile
-	}
-	if strings.TrimSpace(cfg.ClientTLSServerName) != "" {
-		tlsCfg.ServerName = cfg.ClientTLSServerName
-	}
-	requirePQ := encCfg.TLSRequirePQ
-	tlsCfg.RequirePQ = &requirePQ
+	pq := encCfg.TLSRequirePQ
+	tlsCfg.RequirePQ = &pq
 	tlsCfg.AllowPureMLKEM1024 = encCfg.TLSAllowPureMLKEM1024
 	return tlsCfg
 }
@@ -103,13 +102,34 @@ func (a *UserAdminAuthorizer) AuthorizeAction(
 	targetResourceID *uuid.UUID,
 	requireMFA bool,
 ) (domain.Role, error) {
-	if a == nil || a.client == nil {
-		return "", fmt.Errorf("%w: authorizer is not initialized", domain.ErrFailedPrecondition)
-	}
-	if actor.UserID.IsNil() {
-		return "", fmt.Errorf("%w: actor.user_id is required", domain.ErrUnauthenticated)
+	if err := a.checkPreconditions(actor); err != nil {
+		return "", err
 	}
 
+	req := newAuthzRequest(actor, action, targetResourceID, requireMFA)
+	resp, err := a.client.AuthorizeAction(ctx, req)
+	if err != nil {
+		return "", mapAuthzRPCError(action, err)
+	}
+	return resolveAuthzDecision(resp)
+}
+
+func (a *UserAdminAuthorizer) checkPreconditions(actor domain.Actor) error {
+	if a == nil || a.client == nil {
+		return fmt.Errorf("%w: authorizer is not initialized", domain.ErrFailedPrecondition)
+	}
+	if actor.UserID.IsNil() {
+		return fmt.Errorf("%w: actor.user_id is required", domain.ErrUnauthenticated)
+	}
+	return nil
+}
+
+func newAuthzRequest(
+	actor domain.Actor,
+	action useradminv1.AuthorizationAction,
+	targetResourceID *uuid.UUID,
+	requireMFA bool,
+) *useradminv1.AuthorizeActionRequest {
 	req := &useradminv1.AuthorizeActionRequest{
 		Actor:      actorToProto(actor),
 		Action:     action,
@@ -118,36 +138,36 @@ func (a *UserAdminAuthorizer) AuthorizeAction(
 	if targetResourceID != nil && !targetResourceID.IsNil() {
 		req.TargetResourceId = toProtoUUID(*targetResourceID)
 	}
+	return req
+}
 
-	resp, err := a.client.AuthorizeAction(ctx, req)
-	if err != nil {
-		switch status.Code(err) {
-		case codes.Unauthenticated:
-			return "", fmt.Errorf("%w: %w", domain.ErrUnauthenticated, err)
-		case codes.PermissionDenied:
-			return "", fmt.Errorf("%w: %w", domain.ErrPermissionDenied, err)
-		case codes.InvalidArgument:
-			return "", fmt.Errorf("%w: %w", domain.ErrInvalidArgument, err)
-		default:
-			return "", fmt.Errorf("authorize action %s via user-admin: %w", action.String(), err)
-		}
+func mapAuthzRPCError(action useradminv1.AuthorizationAction, err error) error {
+	mapped := map[codes.Code]error{
+		codes.Unauthenticated:  domain.ErrUnauthenticated,
+		codes.PermissionDenied: domain.ErrPermissionDenied,
+		codes.InvalidArgument:  domain.ErrInvalidArgument,
 	}
+	if sentinel, ok := mapped[status.Code(err)]; ok {
+		return fmt.Errorf("%w: %w", sentinel, err)
+	}
+	return fmt.Errorf("authorize action %s via user-admin: %w", action.String(), err)
+}
 
+func resolveAuthzDecision(resp *useradminv1.AuthorizeActionResponse) (domain.Role, error) {
 	if !resp.GetAllowed() {
-		code := strings.ToUpper(strings.TrimSpace(resp.GetDenialCode()))
-		switch {
-		case strings.Contains(code, "UNAUTHENTICATED") || strings.Contains(code, "SESSION"):
-			return "", fmt.Errorf("%w: authorization denied (%s)", domain.ErrUnauthenticated, code)
-		default:
-			return "", fmt.Errorf("%w: authorization denied (%s)", domain.ErrPermissionDenied, code)
+		denial := strings.ToUpper(strings.TrimSpace(resp.GetDenialCode()))
+		sentinel := domain.ErrPermissionDenied
+		if strings.Contains(denial, "UNAUTHENTICATED") || strings.Contains(denial, "SESSION") {
+			sentinel = domain.ErrUnauthenticated
 		}
+		return "", fmt.Errorf("%w: authorization denied (%s)", sentinel, denial)
 	}
 
-	resolved, err := roleFromProto(resp.GetResolvedRole())
+	role, err := roleFromProto(resp.GetResolvedRole())
 	if err != nil {
 		return "", fmt.Errorf("%w: %w", domain.ErrPermissionDenied, err)
 	}
-	return resolved, nil
+	return role, nil
 }
 
 func actorToProto(actor domain.Actor) *commonv1.ActorContext {

@@ -57,58 +57,69 @@ func wrapEnvelopeOutboxEvent(
 	occurredAt time.Time,
 	payloadMsg proto.Message,
 ) (domain.OutboxEvent, error) {
-	eventID, err := uuid.NewV7()
+	id, corr, err := allocateEnvelopeIDs(correlationID)
 	if err != nil {
-		return domain.OutboxEvent{}, fmt.Errorf("generate event uuidv7: %w", err)
+		return domain.OutboxEvent{}, err
 	}
-	if correlationID.IsNil() {
-		corrID, corrErr := uuid.NewCorrelationID()
-		if corrErr != nil {
-			return domain.OutboxEvent{}, fmt.Errorf("generate correlation uuidv7: %w", corrErr)
-		}
-		correlationID = corrID
-	}
-
-	anyPayload, err := anypb.New(payloadMsg)
+	packed, err := anypb.New(payloadMsg)
 	if err != nil {
 		return domain.OutboxEvent{}, fmt.Errorf("pack event payload into Any: %w", err)
 	}
 
-	rawHeaders := telemetry.InjectNATSHeaders(ctx, nil)
-	headers := make(map[string]string, len(rawHeaders)+2)
-	for k, vals := range rawHeaders {
-		if len(vals) > 0 && vals[0] != "" {
-			headers[k] = vals[0]
-		}
-	}
-	headers["x-correlation-id"] = correlationID.String()
-	headers["x-service-version"] = serviceVersion
-
-	env := &commonv1.EventEnvelope{
-		EventId:         toProtoUUID(eventID),
+	headers := buildEnvelopeHeaders(ctx, corr, serviceVersion)
+	ts := occurredAt.UTC()
+	raw, err := proto.Marshal(&commonv1.EventEnvelope{
+		EventId:         toProtoUUID(id),
 		Subject:         subject,
-		OccurredAt:      timestamppb.New(occurredAt.UTC()),
-		CorrelationId:   toProtoUUID(correlationID.UUID()),
+		OccurredAt:      timestamppb.New(ts),
+		CorrelationId:   toProtoUUID(corr.UUID()),
 		ProducerService: eventProducerService,
 		ServiceVersion:  serviceVersion,
 		SchemaVersion:   eventSchemaVersion,
 		Traceparent:     headers["traceparent"],
 		Tracestate:      headers["tracestate"],
-		Payload:         anyPayload,
-	}
-
-	rawBytes, err := proto.Marshal(env)
+		Payload:         packed,
+	})
 	if err != nil {
 		return domain.OutboxEvent{}, fmt.Errorf("marshal EventEnvelope for %s: %w", subject, err)
 	}
 
 	return domain.OutboxEvent{
-		ID:        eventID,
-		Subject:   subject,
-		Payload:   rawBytes,
+		CreatedAt: ts,
 		Headers:   headers,
-		CreatedAt: occurredAt.UTC(),
+		ID:        id,
+		Payload:   raw,
+		Subject:   subject,
 	}, nil
+}
+
+func allocateEnvelopeIDs(corr uuid.CorrelationID) (uuid.UUID, uuid.CorrelationID, error) {
+	evID, err := uuid.NewV7()
+	if err != nil {
+		return uuid.Nil, uuid.CorrelationID{}, fmt.Errorf("generate event uuidv7: %w", err)
+	}
+	if !corr.IsNil() {
+		return evID, corr, nil
+	}
+	genCorr, err := uuid.NewCorrelationID()
+	if err != nil {
+		return uuid.Nil, uuid.CorrelationID{}, fmt.Errorf("generate correlation uuidv7: %w", err)
+	}
+	return evID, genCorr, nil
+}
+
+func buildEnvelopeHeaders(ctx context.Context, corr uuid.CorrelationID, serviceVersion string) map[string]string {
+	injected := telemetry.InjectNATSHeaders(ctx, nil)
+	flat := map[string]string{
+		"x-correlation-id":  corr.String(),
+		"x-service-version": serviceVersion,
+	}
+	for key, vals := range injected {
+		if len(vals) > 0 && vals[0] != "" {
+			flat[key] = vals[0]
+		}
+	}
+	return flat
 }
 
 func toProtoUUID(id uuid.UUID) *commonv1.Uuid {
