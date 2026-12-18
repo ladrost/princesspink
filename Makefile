@@ -28,9 +28,9 @@ TRIVY             ?= trivy
 # Update these versions during scheduled Go/toolchain upgrades.
 GOIMPORTS_VERSION     ?= v0.54.0
 GOLANGCI_LINT_VERSION ?= v2.15.0
-GOVULNCHECK_VERSION   ?= v1.10.0
+GOVULNCHECK_VERSION   ?= v1.11.0
 BUF_VERSION           ?= v1.75.0
-QODANA_VERSION        ?= v2026.3.2
+QODANA_VERSION        ?= v2026.3.4
 
 # Append Go's tool install directory (GOBIN or GOPATH/bin) and ~/.local/bin as
 # PATH fallbacks so binaries installed via 'make tools', 'make tools-qodana', or
