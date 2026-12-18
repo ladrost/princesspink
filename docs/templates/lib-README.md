@@ -41,7 +41,7 @@
 Run all Linux-only quality gates from the repository root (`GOOS=linux` enforced by root [`Makefile`](../../Makefile)):
 
 ```bash
-# Full CI quality gate for libs/<name> (fmt-check, vet, lint, test-race, vuln)
+# Full CI quality gate for libs/<name> (fmt-check, goimports-check, vet, lint, test-race, vuln)
 GOWORK=off make check MODULE=libs/<name>
 
 # Render package documentation and verified executable examples

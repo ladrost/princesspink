@@ -367,7 +367,7 @@ All asynchronous cross-service state changes are serialized inside [`princesspin
 All contract linting, code generation, and Go builds run strictly in a **Linux execution environment** (`linux/amd64` or `linux/arm64`, [`ADR-0023`](../architecture/ADR-0023-linux-binaries-only-for-dev-test-and-prod.md)) via the root [`Makefile`](../../Makefile) ([`ADR-0008`](../architecture/ADR-0008-multi-module-makefile-build-automation.md)):
 
 ```bash
-# 1. Install pinned Go developer tools (golangci-lint v2, govulncheck, buf)
+# 1. Install pinned Go developer tools (goimports, golangci-lint v2, govulncheck, buf)
 make tools
 
 # 2. Validate OpenAPI 3.1.0 YAML syntax locally using Go-native tooling (e.g. vacuum or yq, ADR-0011)
@@ -378,7 +378,7 @@ make proto-lint      # Enforce buf STANDARD + COMMENTS across libs/proto/
 make proto-breaking  # Enforce backward compatibility against main
 make proto-gen       # Regenerate Go Protobuf/gRPC bindings under libs/proto/gen/go/
 make proto-gen-check # Verify zero uncommitted diffs under libs/proto/gen/go/
-make check           # Full CI gate: fmt-check, vet, lint (.golangci.yml), test-race, vuln
+make check           # Full CI gate: fmt-check, goimports-check, vet, lint (.golangci.yml), test-gate, vuln
 make doc             # Render Go package docs & verify runnable Example* tests
 make qodana          # Optional JetBrains Qodana Go static analysis (qodana.yaml)
 ```

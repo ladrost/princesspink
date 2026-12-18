@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-18
+
+- Bumped libs/crypto to `v0.1.4`
+
 ## [0.1.0] - 2026-12-18
 
 ### Added
@@ -21,5 +25,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Strict non-overlapping least-privilege PostgreSQL grants and Row-Level Security policies separating `chat_world_registry_app` (`world_servers`, `GLOBAL` `channels`, `chat-world-registry` `outbox_events`, read-only `encryption_keys`) from `chat_service_app`, preventing `chat_world_registry_app` from reading or writing `chat.messages`, `chat.user_blocks`, `chat.moderation_logs`, or `chat.user_world_preferences`.
 - Isolated `CHAT_KEK_FILE` + `chat.encryption_keys` HPKE `ML-KEM-1024+P-384` DEK wrapping and `ppenc1` AEAD encryption for `chat.outbox_events.payload_enc` (`ADR-0024`), plus synchronous `user-admin.AuthorizationService` MFA-verified `SYSTEM_ADMIN` checks on `SetWorldServerStatus` (`ONLINE`, `DRAINING`, `MAINTENANCE`) and RBAC validation on actor-scoped directory queries.
 
-[Unreleased]: https://github.com/ladrost/princesspink/compare/chat-world-registry/v0.1.0...HEAD
+[Unreleased]: https://github.com/ladrost/princesspink/compare/chat-world-registry/v0.1.1...HEAD
+[0.1.1]: https://github.com/ladrost/princesspink/releases/tag/chat-world-registry/v0.1.1
 [0.1.0]: https://github.com/ladrost/princesspink/releases/tag/chat-world-registry/v0.1.0

@@ -63,6 +63,7 @@ Verify that every pinned tool in [`Makefile`](../Makefile) and `.github/workflow
 | Tool / Image | Authoritative Pin Location | What to Verify Upstream |
 | :--- | :--- | :--- |
 | **Go GitHub Runner SDK** | `GO_VERSION` in [`.github/workflows/ci.yml`](../.github/workflows/ci.yml), [`release-service.yml`](../.github/workflows/release-service.yml), [`security.yml`](../.github/workflows/security.yml) | Target version `1.XX.Y` is published in `actions/go-versions` for Linux `ubuntu-latest`. |
+| **`goimports`** | `GOIMPORTS_VERSION` in [`Makefile`](../Makefile) *(parsed dynamically by `ci.yml`)* | Upstream `golang.org/x/tools/cmd/goimports` release supports Go `1.XX` syntax & `-local github.com/ladrost/princesspink` grouping. |
 | **`golangci-lint` v2** | `GOLANGCI_LINT_VERSION` in [`Makefile`](../Makefile) *(parsed dynamically by `ci.yml`)* | Upstream `golangci-lint` v2 release explicitly supports Go `1.XX` language syntax & `go/types` (check whether new `govet` or `staticcheck` rules require targeted code fixes). |
 | **`govulncheck`** | `GOVULNCHECK_VERSION` in [`Makefile`](../Makefile) *(parsed by `ci.yml`; `security.yml` uses `@latest`)* | Compatible with target Go `1.XX` `go/packages` and stdlib vulnerability database entries. |
 | **`buf` & BSR Plugins** | `BUF_VERSION` in [`Makefile`](../Makefile); plugins in [`libs/proto/buf.gen.yaml`](../libs/proto/buf.gen.yaml) | `make proto-lint`, `make proto-breaking`, and `make proto-gen-check` produce clean diffs. |
@@ -361,7 +362,7 @@ grep -rn 'replace[[:space:]]' libs/*/go.mod services/*/go.mod && exit 1 || true
 # 2. Download & cryptographically verify all standalone module dependencies
 GOWORK=off make deps
 
-# 3. Full CI quality gate (fmt-check -> vet -> golangci-lint v2 -> -race tests -> govulncheck)
+# 3. Full CI quality gate (fmt-check -> goimports-check -> vet -> golangci-lint v2 -> test-gate -> govulncheck)
 GOWORK=off make check
 
 # 4. Render Go package docs & verified Example* tests across every module

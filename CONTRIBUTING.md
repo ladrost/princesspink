@@ -154,14 +154,14 @@ Inspect all available build, test, lint, and release targets:
 make help
 ```
 
-Install the core Go developer tools (`govulncheck`, `golangci-lint` v2, and `buf`), and optionally install the pinned, SHA-256-verified Linux Qodana CLI (`v2026.3.2`):
+Install the core Go developer tools (`goimports`, `govulncheck`, `golangci-lint` v2, and `buf`), and optionally install the pinned, SHA-256-verified Linux Qodana CLI (`v2026.3.2`):
 
 ```bash
 make tools
 make tools-qodana   # Optional: installs pinned Linux `qodana` (do not use `go install ...qodana-cli@latest`)
 ```
 
-Ensure `$(go env GOPATH)/bin` is on your `PATH` so `golangci-lint`, `govulncheck`, `buf`, and `qodana` are discoverable directly in your shell (`Makefile` also appends `$(go env GOBIN)` / `$(go env GOPATH)/bin` and `~/.local/bin` automatically).
+Ensure `$(go env GOPATH)/bin` is on your `PATH` so `goimports`, `golangci-lint`, `govulncheck`, `buf`, and `qodana` are discoverable directly in your shell (`Makefile` also appends `$(go env GOBIN)` / `$(go env GOPATH)/bin` and `~/.local/bin` automatically).
 
 ### Working with the Go Multi-Module Repository (Optional Local `go.work`)
 
@@ -226,10 +226,11 @@ Always use the root [`Makefile`](Makefile) targets so your local validation matc
 
 | Command | Description |
 | :--- | :--- |
-| `make check` | Full CI quality gate: `fmt-check`, `vet`, `lint`, `test-race`, and `vuln`. |
+| `make check` | Full CI quality gate: `fmt-check`, `goimports-check`, `vet`, `lint`, `test-gate` (`test-cover` 70%–90% on `services/*`, `test-race` on `libs/*` & `tools/*`), and `vuln`. |
 | `make check MODULE=<path>` | Run the full CI quality gate scoped to a single shared library or microservice (e.g., `MODULE=libs/uuid`). |
 | `make check SERVICE=<name>` | Run the full CI quality gate scoped to a single microservice (shorthand for `MODULE=services/<name>`). |
 | `make fmt` / `make fmt-check` | Format Go files with `gofmt -s -w` / verify formatting without modifying files. |
+| `make goimports` / `make goimports-check` | Organize Go imports (`-local github.com/ladrost/princesspink`) & format non-generated files / verify imports without modifying files. |
 | `make vet` | Run `go vet ./...` across target modules. |
 | `make lint` | Run `golangci-lint` (v2) with root [`.golangci.yml`](.golangci.yml) across target modules (enforces compulsory documentation per [ADR-0014](docs/architecture/ADR-0014-compulsory-go-and-open-source-source-code-documentation.md)). |
 | `make doc` | Render Go package documentation and executable examples via `go doc -all -ex`. |
@@ -309,7 +310,7 @@ Fix warnings reported by `golangci-lint` (configured in root [`.golangci.yml`](.
 ### Idiomatic Go & Pure-Go Discipline
 
 - Follow [Effective Go](https://go.dev/doc/effective_go) and [Go Code Review Comments](https://go.dev/wiki/CodeReviewComments).
-- Format all Go source files with `gofmt -s` (`make fmt`). Group imports cleanly: standard library, third-party packages, and workspace/internal packages.
+- Format all Go source files with `gofmt -s` (`make fmt`) and organize imports with `goimports -local github.com/ladrost/princesspink` (`make goimports`). Group imports cleanly: standard library, third-party packages, and workspace/internal packages.
 - Follow all compulsory Go and Open-Source source code documentation rules in [Source Code Documentation (Compulsory — ADR-0014)](#source-code-documentation-compulsory--adr-0014).
 - Prefer simple, readable control flow with early returns over deep nesting; avoid premature abstraction and unnecessary reflection.
 - Define small, focused interfaces **at the consumer side** rather than preemptively in implementation packages.
@@ -399,7 +400,7 @@ Before marking a PR ready for review, confirm that:
 
 - [ ] The PR links to the relevant GitHub issue(s) or ADR(s) and clearly explains the motivation, approach, and verification performed.
 - [ ] All changes strictly uphold the **zero-violence, zero-nudity** Content & Safety Policy.
-- [ ] `make check` passes cleanly on Linux (formatting, `go vet`, `golangci-lint` with root `.golangci.yml`, Linux `-race` unit tests including `Example*` tests, and `govulncheck`) and no Windows/macOS binary builds, runners, or OS-specific shims were introduced ([ADR-0023](docs/architecture/ADR-0023-linux-binaries-only-for-dev-test-and-prod.md)).
+- [ ] `make check` passes cleanly on Linux (formatting, `goimports-check`, `go vet`, `golangci-lint` with root `.golangci.yml`, Linux `-race` unit tests including `Example*` tests & `70%–90%` service coverage, and `govulncheck`) and no Windows/macOS binary builds, runners, or OS-specific shims were introduced ([ADR-0023](docs/architecture/ADR-0023-linux-binaries-only-for-dev-test-and-prod.md)).
 - [ ] Compulsory Go & Open-Source source code documentation ([ADR-0014](docs/architecture/ADR-0014-compulsory-go-and-open-source-source-code-documentation.md)) is complete and accurate (SPDX `BSD-3-Clause` headers, `doc.go` / package comments, Go doc comments on exported symbols, runnable `Example*` tests for `libs/`, module/service `README.md` & `CHANGELOG.md` matching [`docs/templates/`](docs/templates/README.md), `.proto` `COMMENTS`, high-signal "why" comments, and zero commented-out code or untracked `TODO`s).
 - [ ] Additional applicable checks pass (`make doc`, `make test-sim`, `make test-integration`, `make proto-lint`, `make proto-breaking`, `make qodana`, `make docker-scan`).
 - [ ] Regenerated files under `libs/proto/gen/go/` are committed if `.proto` definitions changed.

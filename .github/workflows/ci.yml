@@ -13,7 +13,7 @@
 #       * Makefile, .github/workflows/ci.yml, or push to main -> full-workspace
 #         parallel fan-out across all modules, Protobuf Contracts, and Qodana Go.
 #   - Layered Go quality gates (module VERSION, README.md & CHANGELOG.md DoD,
-#     tagged internal libs/* SemVer guard, fmt-check, vet, doc, lint, test-race,
+#     tagged internal libs/* SemVer guard, fmt-check, goimports-check, vet, doc, lint, test-race / test-cover,
 #     build, vuln), JetBrains Qodana Go static analysis (qodana.yaml, failThreshold: 0)
 #     with scoped SARIF Code Scanning upload, Protobuf contract gates (proto-lint, proto-breaking against
 #     main, proto-gen-check), deterministic simulation cohort tests (test-sim),
@@ -60,6 +60,7 @@ jobs:
       run_proto: ${{ steps.detect.outputs.run_proto }}
       run_refdata: ${{ steps.detect.outputs.run_refdata }}
       run_qodana: ${{ steps.detect.outputs.run_qodana }}
+      goimports_version: ${{ steps.detect.outputs.goimports_version }}
       golangci_lint_version: ${{ steps.detect.outputs.golangci_lint_version }}
       govulncheck_version: ${{ steps.detect.outputs.govulncheck_version }}
       buf_version: ${{ steps.detect.outputs.buf_version }}
@@ -288,6 +289,7 @@ jobs:
           }
 
           # Parse pinned developer tool versions from root Makefile (single source of truth).
+          goimports_version="$(extract_makefile_var GOIMPORTS_VERSION)"
           golangci_lint_version="$(extract_makefile_var GOLANGCI_LINT_VERSION)"
           govulncheck_version="$(extract_makefile_var GOVULNCHECK_VERSION)"
           buf_version="$(extract_makefile_var BUF_VERSION)"
@@ -455,6 +457,7 @@ jobs:
             echo "run_proto=${run_proto}"
             echo "run_refdata=${run_refdata}"
             echo "run_qodana=${run_qodana}"
+            echo "goimports_version=${goimports_version}"
             echo "golangci_lint_version=${golangci_lint_version}"
             echo "govulncheck_version=${govulncheck_version}"
             echo "buf_version=${buf_version}"
@@ -468,7 +471,7 @@ jobs:
           echo "run_proto=${run_proto}"
           echo "run_refdata=${run_refdata}"
           echo "run_qodana=${run_qodana}"
-          echo "tools: golangci-lint=${golangci_lint_version}, govulncheck=${govulncheck_version}, buf=${buf_version}"
+          echo "tools: goimports=${goimports_version}, golangci-lint=${golangci_lint_version}, govulncheck=${govulncheck_version}, buf=${buf_version}"
 
   go-check:
     name: Go Check (${{ matrix.module }})
@@ -501,6 +504,22 @@ jobs:
 
       - name: Check Go formatting (gofmt -s)
         run: make fmt-check "${SCOPE_ARG}"
+
+      - name: Cache goimports binary
+        id: cache-goimports-bin
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.go.outputs.go-bin-path }}/goimports
+          key: tool-goimports-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ needs.changes.outputs.goimports_version }}
+
+      - name: Install pinned goimports
+        if: steps.cache-goimports-bin.outputs.cache-hit != 'true'
+        env:
+          GOIMPORTS_VERSION: ${{ needs.changes.outputs.goimports_version }}
+        run: go install "golang.org/x/tools/cmd/goimports@${GOIMPORTS_VERSION}"
+
+      - name: Check Go imports (goimports)
+        run: make goimports-check "${SCOPE_ARG}"
 
       - name: Run go vet
         run: make vet "${SCOPE_ARG}"

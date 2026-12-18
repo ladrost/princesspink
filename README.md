@@ -150,13 +150,13 @@ The repository provides a multi-module `Makefile` (see [ADR-0008](docs/architect
 # List all available targets and examples
 make help
 
-# Install pinned Go developer tooling (golangci-lint v2, govulncheck, buf)
+# Install pinned Go developer tooling (goimports, golangci-lint v2, govulncheck, buf)
 make tools
 
 # Optional: install pinned Linux Qodana CLI (SHA-256 verified)
 make tools-qodana
 
-# Run the full CI quality gate (fmt-check, vet, lint, test-race, vuln)
+# Run the full CI quality gate (fmt-check, goimports-check, vet, lint, test-gate, vuln)
 make check
 
 # Optional: run JetBrains Qodana Go static analysis (reads QODANA_TOKEN or .local/secrets/qodana-token)

@@ -13,6 +13,8 @@ SHELL        := /usr/bin/env bash
 # ------------------------------------------------------------------------------
 GO                ?= go
 GOFMT             ?= gofmt
+GOIMPORTS         ?= goimports
+GOIMPORTS_LOCAL   ?= github.com/ladrost/princesspink
 GOLANGCI_LINT     ?= golangci-lint
 QODANA            ?= qodana
 QODANA_FLAGS      ?=
@@ -24,6 +26,7 @@ TRIVY             ?= trivy
 
 # Pinned developer tool versions for reproducible local and CI runs (installed via 'make tools' / 'make tools-qodana').
 # Update these versions during scheduled Go/toolchain upgrades.
+GOIMPORTS_VERSION     ?= v0.54.0
 GOLANGCI_LINT_VERSION ?= v2.15.0
 GOVULNCHECK_VERSION   ?= v1.10.0
 BUF_VERSION           ?= v1.75.0
@@ -177,6 +180,7 @@ help: ## Display this help message
 	@printf "\nExamples:\n"
 	@printf "  make check                                # Run full Linux CI quality gate across workspace\n"
 	@printf "  make check MODULE=libs/uuid               # Run quality gate for a single shared library\n"
+	@printf "  make goimports                            # Organize imports & format non-generated Go files\n"
 	@printf "  make test-race SERVICE=user-admin         # Run Linux race-enabled tests for one microservice\n"
 	@printf "  make doc MODULE=libs/config               # Render Go docs & examples for a single module\n"
 	@printf "  make qodana MODULE=libs/uuid              # Run JetBrains Qodana Go static analysis on one module\n"
@@ -455,6 +459,55 @@ fmt-check: ## Verify non-generated Go files are formatted (CI check; or MODULE= 
 		exit 1; \
 	fi
 
+.PHONY: goimports
+goimports: ## Organize imports & format non-generated Go files with goimports -w (or MODULE= / SERVICE=)
+	@if [ -z "$(TARGET_MODULES)" ]; then \
+		echo "No Go modules found under libs/, services/, or tools/."; \
+		exit 0; \
+	fi; \
+	command -v $(GOIMPORTS) >/dev/null 2>&1 || { echo "Error: $(GOIMPORTS) is not installed (run 'make tools')." >&2; exit 1; }; \
+	for mod in $(TARGET_MODULES); do \
+		if [ ! -f "$$mod/go.mod" ]; then \
+			echo "Error: Go module not found at $$mod/go.mod" >&2; \
+			exit 1; \
+		fi; \
+		files="$$(find "$$mod" -path '$(PROTO_GEN_DIR)' -prune -o -name '*.go' -print 2>/dev/null || true)"; \
+		if [ -z "$$files" ]; then \
+			continue; \
+		fi; \
+		rel_files="$$(printf '%s\n' "$$files" | sed "s|^$$mod/||")"; \
+		echo "==> [goimports] $$mod"; \
+		(cd "$$mod" && printf '%s\n' "$$rel_files" | tr '\n' '\0' | xargs -0 $(GOIMPORTS) -local "$(GOIMPORTS_LOCAL)" -w) || exit 1; \
+	done
+
+.PHONY: goimports-check
+goimports-check: ## Verify non-generated Go imports & formatting with goimports (CI check; or MODULE= / SERVICE=)
+	@if [ -z "$(TARGET_MODULES)" ]; then \
+		echo "No Go modules found under libs/, services/, or tools/."; \
+		exit 0; \
+	fi; \
+	command -v $(GOIMPORTS) >/dev/null 2>&1 || { echo "Error: $(GOIMPORTS) is not installed (run 'make tools')." >&2; exit 1; }; \
+	failed=0; \
+	for mod in $(TARGET_MODULES); do \
+		if [ ! -f "$$mod/go.mod" ]; then \
+			echo "Error: Go module not found at $$mod/go.mod" >&2; \
+			exit 1; \
+		fi; \
+		files="$$(find "$$mod" -path '$(PROTO_GEN_DIR)' -prune -o -name '*.go' -print 2>/dev/null || true)"; \
+		if [ -z "$$files" ]; then \
+			continue; \
+		fi; \
+		rel_files="$$(printf '%s\n' "$$files" | sed "s|^$$mod/||")"; \
+		echo "==> [goimports-check] $$mod"; \
+		unformatted="$$(cd "$$mod" && printf '%s\n' "$$rel_files" | tr '\n' '\0' | xargs -0 $(GOIMPORTS) -local "$(GOIMPORTS_LOCAL)" -l)"; \
+		if [ -n "$$unformatted" ]; then \
+			echo "The following files in $$mod have unformatted or ungrouped imports (run 'make goimports'):" >&2; \
+			printf '%s\n' "$$unformatted" | sed "s|^|  $$mod/|" >&2; \
+			failed=1; \
+		fi; \
+	done; \
+	exit "$$failed"
+
 .PHONY: vet
 vet: ## Run 'go vet' across all modules (or MODULE=<path> / SERVICE=<name>)
 	@if [ -z "$(TARGET_MODULES)" ]; then \
@@ -585,7 +638,7 @@ test-gate: require-linux-host ## Run test-cover (70–90% gate + -race) on servi
 	done
 
 .PHONY: check
-check: fmt-check vet lint test-gate vuln ## Run full Linux CI quality gate (fmt-check, vet, lint, test-race + 70–90% service coverage, vuln; or MODULE= / SERVICE=)
+check: fmt-check goimports-check vet lint test-gate vuln ## Run full Linux CI quality gate (fmt-check, goimports-check, vet, lint, test-race + 70–90% service coverage, vuln; or MODULE= / SERVICE=)
 
 # ------------------------------------------------------------------------------
 # Code Generation & API Contracts (gRPC / Protobuf)
@@ -950,7 +1003,8 @@ refdata-verify: require-linux-host ## Verify ML-DSA-65 + SHA-384 signed SQLite d
 ##@ Tooling & Cleanup
 
 .PHONY: tools
-tools: require-linux-host ## Install pinned Go developer tools (golangci-lint, govulncheck, buf)
+tools: require-linux-host ## Install pinned Go developer tools (goimports, golangci-lint, govulncheck, buf)
+	$(GO) install golang.org/x/tools/cmd/goimports@$(GOIMPORTS_VERSION)
 	$(GO) install golang.org/x/vuln/cmd/govulncheck@$(GOVULNCHECK_VERSION)
 	$(GO) install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(GOLANGCI_LINT_VERSION)
 	$(GO) install github.com/bufbuild/buf/cmd/buf@$(BUF_VERSION)
