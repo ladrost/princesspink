@@ -4,6 +4,7 @@ package repository
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -35,11 +36,60 @@ type ReadinessReport struct {
 	SchemaVersion   int64
 }
 
-type clusterBaselineProbe struct {
+type pgServerSettings struct {
 	checksums  string
 	ioMethod   string
-	rawUUID    string
+	sampleUUID string
 	versionNum int
+}
+
+func (s pgServerSettings) verify() (PostgresBaseline, error) {
+	if err := errors.Join(
+		s.checkVersion(),
+		s.checkChecksums(),
+		s.checkIOMethod(),
+		s.checkUUIDv7(),
+	); err != nil {
+		return PostgresBaseline{}, err
+	}
+	return PostgresBaseline{
+		DataChecksums:    s.checksums,
+		IOMethod:         s.ioMethod,
+		ServerVersionNum: s.versionNum,
+	}, nil
+}
+
+func (s pgServerSettings) checkVersion() error {
+	if s.versionNum < minPostgresVersionNum {
+		return fmt.Errorf("%w: PostgreSQL 19+ (server_version_num >= %d) is required, got %d (ADR-0001)",
+			domain.ErrFailedPrecondition, minPostgresVersionNum, s.versionNum)
+	}
+	return nil
+}
+
+func (s pgServerSettings) checkChecksums() error {
+	if !strings.EqualFold(strings.TrimSpace(s.checksums), "on") {
+		return fmt.Errorf("%w: PostgreSQL data_checksums must be 'on', got %q (ADR-0001, ADR-0017)",
+			domain.ErrFailedPrecondition, s.checksums)
+	}
+	return nil
+}
+
+func (s pgServerSettings) checkIOMethod() error {
+	if strings.EqualFold(strings.TrimSpace(s.ioMethod), "io_uring") {
+		return fmt.Errorf("%w: PostgreSQL io_method='io_uring' is forbidden (Azure Database for PostgreSQL Flexible Server requires worker I/O; ADR-0001)",
+			domain.ErrFailedPrecondition)
+	}
+	return nil
+}
+
+func (s pgServerSettings) checkUUIDv7() error {
+	uid, err := uuid.ParseNonNil(s.sampleUUID)
+	if err != nil || !uid.IsV7() {
+		return fmt.Errorf("%w: native PostgreSQL uuidv7() returned invalid UUIDv7 %q",
+			domain.ErrFailedPrecondition, s.sampleUUID)
+	}
+	return nil
 }
 
 // VerifyPostgresBaseline enforces ADR-0001 and ADR-0017 PostgreSQL 19+
@@ -50,51 +100,18 @@ func VerifyPostgresBaseline(ctx context.Context, db DBTX) (PostgresBaseline, err
 		return PostgresBaseline{}, fmt.Errorf("%w: database handle is nil", domain.ErrInvalidArgument)
 	}
 
-	const probeSQL = `
+	const settingsSQL = `
 		SELECT
 			current_setting('server_version_num')::int,
 			current_setting('data_checksums'),
 			current_setting('io_method'),
 			uuidv7()::text
 	`
-	var probe clusterBaselineProbe
-	if err := db.QueryRow(ctx, probeSQL).Scan(&probe.versionNum, &probe.checksums, &probe.ioMethod, &probe.rawUUID); err != nil {
+	var settings pgServerSettings
+	if err := db.QueryRow(ctx, settingsSQL).Scan(&settings.versionNum, &settings.checksums, &settings.ioMethod, &settings.sampleUUID); err != nil {
 		return PostgresBaseline{}, fmt.Errorf("postgresql 19+ baseline pre-flight query failed: %w", err)
 	}
-
-	guards := []struct {
-		violated bool
-		reason   string
-	}{
-		{
-			violated: probe.versionNum < minPostgresVersionNum,
-			reason:   fmt.Sprintf("PostgreSQL 19+ (server_version_num >= %d) is required, got %d (ADR-0001)", minPostgresVersionNum, probe.versionNum),
-		},
-		{
-			violated: !strings.EqualFold(strings.TrimSpace(probe.checksums), "on"),
-			reason:   fmt.Sprintf("PostgreSQL data_checksums must be 'on', got %q (ADR-0001, ADR-0017)", probe.checksums),
-		},
-		{
-			violated: strings.EqualFold(strings.TrimSpace(probe.ioMethod), "io_uring"),
-			reason:   "PostgreSQL io_method='io_uring' is forbidden (Azure Database for PostgreSQL Flexible Server requires worker I/O; ADR-0001)",
-		},
-	}
-	for _, g := range guards {
-		if g.violated {
-			return PostgresBaseline{}, fmt.Errorf("%w: %s", domain.ErrFailedPrecondition, g.reason)
-		}
-	}
-
-	uid, err := uuid.ParseNonNil(probe.rawUUID)
-	if err != nil || !uid.IsV7() {
-		return PostgresBaseline{}, fmt.Errorf("%w: native PostgreSQL uuidv7() returned invalid UUIDv7 %q", domain.ErrFailedPrecondition, probe.rawUUID)
-	}
-
-	return PostgresBaseline{
-		DataChecksums:    probe.checksums,
-		IOMethod:         probe.ioMethod,
-		ServerVersionNum: probe.versionNum,
-	}, nil
+	return settings.verify()
 }
 
 // VerifyReadiness confirms PostgreSQL 19+ baseline guardrails, verifies that

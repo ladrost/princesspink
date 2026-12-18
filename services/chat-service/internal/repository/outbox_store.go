@@ -121,68 +121,87 @@ func (s *OutboxStore) RelayBatch(
 	limit int,
 	publishFn func(ctx context.Context, event domain.OutboxEvent) error,
 ) (int, error) {
-	if err := checkRelayBatchCall(s, limit, publishFn); err != nil {
+	if err := s.ensureRelayReady(limit, publishFn); err != nil {
 		return 0, err
 	}
 
-	ackedCount := 0
-	var deliveryErr error
-	err := withTx(ctx, s.pool, pgx.ReadCommitted, func(txCtx context.Context, tx pgx.Tx) error {
-		ackedCount, deliveryErr = s.relayPendingTx(txCtx, tx, limit, publishFn)
+	var (
+		delivered   int
+		deliveryErr error
+	)
+	if txErr := withTx(ctx, s.pool, pgx.ReadCommitted, func(txCtx context.Context, tx pgx.Tx) error {
+		delivered, deliveryErr = s.processPendingBatchTx(txCtx, tx, limit, publishFn)
 		return nil
-	})
-	if err != nil {
-		return 0, err
+	}); txErr != nil {
+		return 0, txErr
 	}
-	return ackedCount, deliveryErr
+	return delivered, deliveryErr
 }
 
-func checkRelayBatchCall(s *OutboxStore, limit int, publishFn func(ctx context.Context, event domain.OutboxEvent) error) error {
-	if s == nil || s.pool == nil || s.keyRing == nil {
+func (s *OutboxStore) ensureRelayReady(limit int, publishFn func(ctx context.Context, event domain.OutboxEvent) error) error {
+	switch {
+	case s == nil || s.pool == nil || s.keyRing == nil:
 		return fmt.Errorf("%w: outbox store is not initialized", domain.ErrFailedPrecondition)
-	}
-	if limit < 1 {
+	case limit < 1:
 		return fmt.Errorf("%w: outbox batch limit must be >= 1 (got %d)", domain.ErrInvalidArgument, limit)
-	}
-	if publishFn == nil {
+	case publishFn == nil:
 		return fmt.Errorf("%w: publish callback must not be nil", domain.ErrInvalidArgument)
+	default:
+		return nil
 	}
-	return nil
 }
 
-func (s *OutboxStore) relayPendingTx(
+func (s *OutboxStore) processPendingBatchTx(
 	ctx context.Context,
 	tx pgx.Tx,
 	limit int,
 	publishFn func(ctx context.Context, event domain.OutboxEvent) error,
 ) (int, error) {
-	pending, claimErr := fetchPendingOutboxRows(ctx, tx, limit)
-	if claimErr != nil || len(pending) == 0 {
-		return 0, claimErr
+	rows, err := fetchPendingOutboxRows(ctx, tx, limit)
+	if err != nil {
+		return 0, err
+	}
+	if len(rows) == 0 {
+		return 0, nil
 	}
 
-	var deliveryErr error
-	ackedIDs := make([]uuid.UUID, 0, len(pending))
-	for _, rec := range pending {
-		ev, openErr := s.unsealRow(ctx, rec)
-		if openErr != nil {
-			deliveryErr = openErr
-			break
+	acknowledged, sendErr := s.publishRowsUntilError(ctx, rows, publishFn)
+	if len(acknowledged) > 0 {
+		if markErr := acknowledgeOutboxRows(ctx, tx, acknowledged); markErr != nil {
+			return 0, markErr
 		}
-		if pubErr := publishFn(ctx, ev); pubErr != nil {
-			deliveryErr = fmt.Errorf("publish outbox event %s (%s): %w", rec.id, rec.subject, pubErr)
-			break
-		}
-		ackedIDs = append(ackedIDs, rec.id)
 	}
+	return len(acknowledged), sendErr
+}
 
-	if len(ackedIDs) == 0 {
-		return 0, deliveryErr
+func (s *OutboxStore) publishRowsUntilError(
+	ctx context.Context,
+	rows []claimedOutboxRow,
+	publishFn func(ctx context.Context, event domain.OutboxEvent) error,
+) ([]uuid.UUID, error) {
+	acknowledged := make([]uuid.UUID, 0, len(rows))
+	for _, rec := range rows {
+		if err := s.decryptAndPublishRow(ctx, rec, publishFn); err != nil {
+			return acknowledged, err
+		}
+		acknowledged = append(acknowledged, rec.id)
 	}
-	if markErr := acknowledgeOutboxRows(ctx, tx, ackedIDs); markErr != nil {
-		return 0, markErr
+	return acknowledged, nil
+}
+
+func (s *OutboxStore) decryptAndPublishRow(
+	ctx context.Context,
+	rec claimedOutboxRow,
+	publishFn func(ctx context.Context, event domain.OutboxEvent) error,
+) error {
+	ev, err := s.openOutboxRow(ctx, rec)
+	if err != nil {
+		return err
 	}
-	return len(ackedIDs), deliveryErr
+	if pubErr := publishFn(ctx, ev); pubErr != nil {
+		return fmt.Errorf("publish outbox event %s (%s): %w", rec.id, rec.subject, pubErr)
+	}
+	return nil
 }
 
 func fetchPendingOutboxRows(ctx context.Context, tx pgx.Tx, limit int) ([]claimedOutboxRow, error) {
@@ -214,26 +233,33 @@ func scanOutboxRow(r pgx.CollectableRow) (claimedOutboxRow, error) {
 	return rec, nil
 }
 
-func (s *OutboxStore) unsealRow(ctx context.Context, rec claimedOutboxRow) (domain.OutboxEvent, error) {
+func (s *OutboxStore) openOutboxRow(ctx context.Context, rec claimedOutboxRow) (domain.OutboxEvent, error) {
+	headers, err := parseOutboxHeaders(rec.id, rec.headersRaw)
+	if err != nil {
+		return domain.OutboxEvent{}, err
+	}
 	plaintext, err := s.keyRing.Open(ctx, s.payloadAAD(rec.id), rec.payloadEnc)
 	if err != nil {
 		return domain.OutboxEvent{}, fmt.Errorf("decrypt outbox event %s payload_enc: %w", rec.id, err)
 	}
-
-	var headers map[string]string
-	if len(rec.headersRaw) > 0 {
-		if jsonErr := json.Unmarshal(rec.headersRaw, &headers); jsonErr != nil {
-			return domain.OutboxEvent{}, fmt.Errorf("unmarshal outbox event %s headers: %w", rec.id, jsonErr)
-		}
-	}
-
 	return domain.OutboxEvent{
-		CreatedAt: rec.createdAt,
-		Headers:   headers,
 		ID:        rec.id,
-		Payload:   plaintext,
 		Subject:   rec.subject,
+		Payload:   plaintext,
+		Headers:   headers,
+		CreatedAt: rec.createdAt,
 	}, nil
+}
+
+func parseOutboxHeaders(eventID uuid.UUID, raw []byte) (map[string]string, error) {
+	if len(raw) == 0 {
+		return nil, nil
+	}
+	var headers map[string]string
+	if err := json.Unmarshal(raw, &headers); err != nil {
+		return nil, fmt.Errorf("unmarshal outbox event %s headers: %w", eventID, err)
+	}
+	return headers, nil
 }
 
 func acknowledgeOutboxRows(ctx context.Context, tx pgx.Tx, ids []uuid.UUID) error {

@@ -58,62 +58,72 @@ func randHexSecret(t *testing.T, nBytes int) string {
 	return hex.EncodeToString(b)
 }
 
-func runTestContainer(ctx context.Context, t *testing.T, image, port string, opts ...testcontainers.ContainerCustomizer) (string, int) {
+func startChatBackingInfra(ctx context.Context, t *testing.T, superPass string) (string, int, string) {
 	t.Helper()
-	allOpts := append([]testcontainers.ContainerCustomizer{testcontainers.WithExposedPorts(port)}, opts...)
-	ctr, err := testcontainers.Run(ctx, image, allOpts...)
+
+	var (
+		pgHost, natsHost string
+		pgPort, natsPort int
+		pgErr, natsErr   error
+		wg               sync.WaitGroup
+	)
+	wg.Go(func() {
+		pgHost, pgPort, pgErr = launchGenericContainer(ctx, t, testcontainers.ContainerRequest{
+			Image:        "postgres:19-alpine",
+			ExposedPorts: []string{"5432/tcp"},
+			Env: map[string]string{
+				"POSTGRES_DB":          intPGDBName,
+				"POSTGRES_USER":        "postgres",
+				"POSTGRES_PASSWORD":    superPass,
+				"POSTGRES_INITDB_ARGS": "--data-checksums --encoding=UTF8 --locale=C.UTF-8",
+			},
+			Cmd:        []string{"postgres", "-c", "io_method=worker", "-c", "io_min_workers=2", "-c", "io_max_workers=4"},
+			WaitingFor: wait.ForLog("database system is ready to accept connections").WithOccurrence(2).WithStartupTimeout(90 * time.Second),
+		}, "5432/tcp")
+	})
+	wg.Go(func() {
+		natsHost, natsPort, natsErr = launchGenericContainer(ctx, t, testcontainers.ContainerRequest{
+			Image:        "nats:2-alpine",
+			ExposedPorts: []string{"4222/tcp"},
+			Cmd:          []string{"-js"},
+			WaitingFor:   wait.ForLog("Server is ready").WithStartupTimeout(60 * time.Second),
+		}, "4222/tcp")
+	})
+	wg.Wait()
+
+	if pgErr != nil {
+		t.Fatalf("start postgres:19-alpine: %v", pgErr)
+	}
+	if natsErr != nil {
+		t.Fatalf("start nats:2-alpine: %v", natsErr)
+	}
+	return pgHost, pgPort, "nats://" + natsHost + ":" + strconv.Itoa(natsPort)
+}
+
+func launchGenericContainer(ctx context.Context, t *testing.T, spec testcontainers.ContainerRequest, tcpPort string) (string, int, error) {
+	t.Helper()
+	ctr, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
+		ContainerRequest: spec,
+		Started:          true,
+	})
 	if err != nil {
-		t.Fatalf("start container %s: %v", image, err)
+		return "", 0, err
 	}
 	testcontainers.CleanupContainer(t, ctr)
 
 	host, err := ctr.Host(ctx)
 	if err != nil {
-		t.Fatalf("resolve container %s host: %v", image, err)
+		return "", 0, err
 	}
-	mapped, err := ctr.MappedPort(ctx, port)
+	mappedPort, err := ctr.MappedPort(ctx, tcpPort)
 	if err != nil {
-		t.Fatalf("resolve container %s port %s: %v", image, port, err)
+		return "", 0, err
 	}
-	portNum, err := strconv.Atoi(mapped.Port())
+	portVal, err := strconv.Atoi(mappedPort.Port())
 	if err != nil {
-		t.Fatalf("parse container %s port %q: %v", image, mapped.Port(), err)
+		return "", 0, err
 	}
-	return host, portNum
-}
-
-func startPostgres19(ctx context.Context, t *testing.T, superPass string) (string, int) {
-	t.Helper()
-	envVars := map[string]string{
-		"POSTGRES_DB":          intPGDBName,
-		"POSTGRES_USER":        "postgres",
-		"POSTGRES_PASSWORD":    superPass,
-		"POSTGRES_INITDB_ARGS": "--data-checksums --encoding=UTF8 --locale=C.UTF-8",
-	}
-	pgCmd := []string{"postgres", "-c", "io_method=worker", "-c", "io_min_workers=2", "-c", "io_max_workers=4"}
-	readyWait := wait.ForLog("database system is ready to accept connections").WithOccurrence(2).WithStartupTimeout(90 * time.Second)
-	return runTestContainer(
-		ctx,
-		t,
-		"postgres:19-alpine",
-		"5432/tcp",
-		testcontainers.WithEnv(envVars),
-		testcontainers.WithCmd(pgCmd...),
-		testcontainers.WithWaitStrategy(readyWait),
-	)
-}
-
-func startNATSJetStream(ctx context.Context, t *testing.T) string {
-	t.Helper()
-	host, port := runTestContainer(
-		ctx,
-		t,
-		"nats:2-alpine",
-		"4222/tcp",
-		testcontainers.WithCmd("-js"),
-		testcontainers.WithWaitStrategy(wait.ForLog("Server is ready").WithStartupTimeout(60*time.Second)),
-	)
-	return "nats://" + host + ":" + strconv.Itoa(port)
+	return host, portVal, nil
 }
 
 func testPGConfig(host string, port int, user, pass string, minConns, maxConns int32) sharedcfg.PostgresConfig {
@@ -243,8 +253,7 @@ func TestChatServiceIntegrationEndToEnd(t *testing.T) {
 	migPass := randHexSecret(t, 16)
 	chatSvcPass := randHexSecret(t, 16)
 
-	pgHost, pgPort := startPostgres19(ctx, t, superPass)
-	natsURL := startNATSJetStream(ctx, t)
+	pgHost, pgPort, natsURL := startChatBackingInfra(ctx, t, superPass)
 
 	encCfg := sharedcfg.EncryptionConfig{
 		KEK:           sharedcfg.NewSecret(intHexKEK),

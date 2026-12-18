@@ -144,15 +144,15 @@ func TestNATSHelpersAndPublisherValidation(t *testing.T) {
 		t.Fatalf("expected uninitialized publisher error, got %v", err)
 	}
 
-	opts, err := buildNATSOptions(sharedcfg.EnvironmentLocal, sharedcfg.NATSConfig{
+	opts := assembleNATSOptions(sharedcfg.NATSConfig{
 		URL:            "nats://127.0.0.1:4222",
 		Token:          sharedcfg.NewSecret("dev-token"),
 		ConnectTimeout: time.Second,
 		ReconnectWait:  time.Second,
 		MaxReconnects:  1,
-	}, sharedcfg.EncryptionConfig{}, nil)
-	if err != nil || len(opts) == 0 {
-		t.Fatalf("buildNATSOptions(local) = (%d opts, %v)", len(opts), err)
+	}, nil, nil)
+	if len(opts) == 0 {
+		t.Fatal("assembleNATSOptions returned empty slice")
 	}
 
 	// Verify FlushOnce propagates store/publisher errors cleanly.
@@ -170,7 +170,7 @@ func TestNATSHelpersAndPublisherValidation(t *testing.T) {
 	if _, err := errRelay.FlushOnce(t.Context()); err == nil {
 		t.Fatal("expected FlushOnce error")
 	}
-	if _, err := buildNATSTLSConfig(sharedcfg.EnvironmentProd, sharedcfg.NATSConfig{
+	if _, err := resolveNATSTLS(sharedcfg.EnvironmentProd, sharedcfg.NATSConfig{
 		URL:                   "tls://nats.internal:4222",
 		TLSEnabled:            true,
 		MTLSEnabled:           true,
@@ -178,14 +178,14 @@ func TestNATSHelpersAndPublisherValidation(t *testing.T) {
 	}, sharedcfg.EncryptionConfig{TLSRequirePQ: true}); err == nil {
 		t.Fatal("expected cloud PQ TLS config failure with missing cert files")
 	}
-	if _, err := buildNATSOptions(sharedcfg.EnvironmentLocal, sharedcfg.NATSConfig{
+	if opts := assembleNATSOptions(sharedcfg.NATSConfig{
 		URL:            "nats://127.0.0.1:4222",
 		CredsFile:      "/tmp/nonexistent.creds",
 		ConnectTimeout: time.Second,
 		ReconnectWait:  time.Second,
 		MaxReconnects:  1,
-	}, sharedcfg.EncryptionConfig{}, nil); err != nil {
-		t.Fatalf("buildNATSOptions with CredsFile returned unexpected error: %v", err)
+	}, nil, nil); len(opts) == 0 {
+		t.Fatal("assembleNATSOptions with CredsFile returned empty options")
 	}
 }
 

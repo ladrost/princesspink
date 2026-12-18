@@ -4,7 +4,6 @@ package repository
 
 import (
 	"context"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"math"
@@ -34,19 +33,17 @@ func DeriveKEK(encCfg sharedcfg.EncryptionConfig) (*crypto.KEKPrivateKey, error)
 	if err := encCfg.Validate(); err != nil {
 		return nil, fmt.Errorf("validate encryption config: %w", err)
 	}
-	raw := strings.TrimSpace(encCfg.KEK.Expose())
-	if raw == "" {
+	material := strings.TrimSpace(encCfg.KEK.Expose())
+	if material == "" {
 		return nil, fmt.Errorf("%w: CHAT_KEK_FILE material is empty", domain.ErrFailedPrecondition)
 	}
-
-	seed, hexErr := hex.DecodeString(raw)
-	if hexErr != nil {
-		crypto.ZeroBytes(seed)
-		seed = []byte(raw)
+	if kek, hexErr := crypto.DeriveKEKFromHex(material); hexErr == nil {
+		return kek, nil
 	}
-	defer crypto.ZeroBytes(seed)
 
-	kek, err := crypto.DeriveKEKPair(seed)
+	rawSeed := []byte(material)
+	defer crypto.ZeroBytes(rawSeed)
+	kek, err := crypto.DeriveKEKPair(rawSeed)
 	if err != nil {
 		return nil, fmt.Errorf("derive kek: %w", err)
 	}
@@ -57,11 +54,8 @@ func DeriveKEK(encCfg sharedcfg.EncryptionConfig) (*crypto.KEKPrivateKey, error)
 // ACTIVE and DECRYPT_ONLY entries using kek, and returns a concurrency-safe
 // [*crypto.KeyRing] ready for ppenc1 Seal/Open operations.
 func LoadKeyRing(ctx context.Context, db DBTX, kek *crypto.KEKPrivateKey) (*crypto.KeyRing, error) {
-	if db == nil {
-		return nil, fmt.Errorf("%w: database handle is nil", domain.ErrInvalidArgument)
-	}
-	if kek == nil {
-		return nil, fmt.Errorf("%w: root KEK is nil", domain.ErrInvalidArgument)
+	if err := validateKeyQueryArgs(db, kek); err != nil {
+		return nil, err
 	}
 
 	const selectAllSQL = `
@@ -69,53 +63,66 @@ func LoadKeyRing(ctx context.Context, db DBTX, kek *crypto.KEKPrivateKey) (*cryp
 		FROM chat.encryption_keys
 		ORDER BY key_version ASC
 	`
-
 	rows, err := db.Query(ctx, selectAllSQL)
 	if err != nil {
 		return nil, fmt.Errorf("query chat.encryption_keys: %w", mapPGError(err))
 	}
-	defer rows.Close()
-
-	var entries []crypto.KeyEntry
-	cleanupEntries := func() {
-		for i := range entries {
-			crypto.ZeroBytes(entries[i].DEK)
-		}
+	records, collectErr := pgx.CollectRows(rows, func(r pgx.CollectableRow) (encryptionKeyRow, error) {
+		return readKeyRow(r)
+	})
+	if collectErr != nil {
+		return nil, fmt.Errorf("collect chat.encryption_keys rows: %w", mapPGError(collectErr))
 	}
 
-	for rows.Next() {
-		rec, scanErr := scanEncryptionKeyRow(rows)
-		if scanErr != nil {
-			cleanupEntries()
-			return nil, fmt.Errorf("scan chat.encryption_keys row: %w", scanErr)
-		}
+	entries, unwrapErr := unwrapSchemaEntries(kek, records)
+	defer zeroKeyEntries(entries)
+	if unwrapErr != nil {
+		return nil, unwrapErr
+	}
 
+	ring, err := crypto.NewKeyRing(entries...)
+	if err != nil {
+		return nil, fmt.Errorf("construct chat key ring: %w", err)
+	}
+	return ring, nil
+}
+
+func validateKeyQueryArgs(db DBTX, kek *crypto.KEKPrivateKey) error {
+	switch {
+	case db == nil:
+		return fmt.Errorf("%w: database handle is nil", domain.ErrInvalidArgument)
+	case kek == nil:
+		return fmt.Errorf("%w: root KEK is nil", domain.ErrInvalidArgument)
+	default:
+		return nil
+	}
+}
+
+func unwrapSchemaEntries(kek *crypto.KEKPrivateKey, records []encryptionKeyRow) ([]crypto.KeyEntry, error) {
+	entries := make([]crypto.KeyEntry, 0, len(records))
+	for _, rec := range records {
 		entry := crypto.KeyEntry{
 			Version:   rec.keyVersion,
 			Algorithm: rec.record.AEADAlg,
 			Status:    rec.record.Status,
 		}
 		if rec.record.Status != crypto.KeyStatusRetired {
-			dek, unwrapErr := crypto.UnwrapDEK(kek, rec.wrappedDEK, schemaDEKWrapContext(rec.keyVersion))
-			if unwrapErr != nil {
-				cleanupEntries()
-				return nil, fmt.Errorf("unwrap chat.encryption_keys v%d: %w", rec.keyVersion, unwrapErr)
+			dek, err := crypto.UnwrapDEK(kek, rec.wrappedDEK, schemaDEKWrapContext(rec.keyVersion))
+			if err != nil {
+				zeroKeyEntries(entries)
+				return nil, fmt.Errorf("unwrap chat.encryption_keys v%d: %w", rec.keyVersion, err)
 			}
 			entry.DEK = dek
 		}
 		entries = append(entries, entry)
 	}
-	if rowsErr := rows.Err(); rowsErr != nil {
-		cleanupEntries()
-		return nil, fmt.Errorf("iterate chat.encryption_keys: %w", rowsErr)
-	}
+	return entries, nil
+}
 
-	ring, err := crypto.NewKeyRing(entries...)
-	cleanupEntries()
-	if err != nil {
-		return nil, fmt.Errorf("construct chat key ring: %w", err)
+func zeroKeyEntries(entries []crypto.KeyEntry) {
+	for i := range entries {
+		crypto.ZeroBytes(entries[i].DEK)
 	}
-	return ring, nil
 }
 
 type encryptionKeyRow struct {
@@ -132,7 +139,7 @@ func loadActiveKeyRow(ctx context.Context, db DBTX) (encryptionKeyRow, bool, err
 		ORDER BY key_version DESC
 		LIMIT 1
 	`
-	row, err := scanEncryptionKeyRow(db.QueryRow(ctx, selectActiveSQL))
+	row, err := readKeyRow(db.QueryRow(ctx, selectActiveSQL))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return encryptionKeyRow{}, false, nil
 	}
@@ -142,7 +149,7 @@ func loadActiveKeyRow(ctx context.Context, db DBTX) (encryptionKeyRow, bool, err
 	return row, true, nil
 }
 
-func scanEncryptionKeyRow(row pgx.Row) (encryptionKeyRow, error) {
+func readKeyRow(row pgx.Row) (encryptionKeyRow, error) {
 	var (
 		rawVersion int16
 		dekID      uuid.UUID
@@ -154,18 +161,10 @@ func scanEncryptionKeyRow(row pgx.Row) (encryptionKeyRow, error) {
 	if err := row.Scan(&rawVersion, &dekID, &wrapAlg, &wrappedDEK, &rawAEAD, &rawStatus); err != nil {
 		return encryptionKeyRow{}, err
 	}
-	if rawVersion < 1 || int64(rawVersion) > math.MaxUint16 {
-		return encryptionKeyRow{}, fmt.Errorf("%w: invalid key_version %d", domain.ErrFailedPrecondition, rawVersion)
-	}
-	alg, err := crypto.ParseAlgorithm(rawAEAD)
+	ver, alg, status, err := parseKeyRowMetadata(rawVersion, rawAEAD, rawStatus)
 	if err != nil {
-		return encryptionKeyRow{}, fmt.Errorf("parse key aead_alg: %w", err)
+		return encryptionKeyRow{}, err
 	}
-	status, err := crypto.ParseKeyStatus(rawStatus)
-	if err != nil {
-		return encryptionKeyRow{}, fmt.Errorf("%w: invalid encryption key status %q: %w", domain.ErrFailedPrecondition, rawStatus, err)
-	}
-	ver := uint16(rawVersion)
 	return encryptionKeyRow{
 		keyVersion: ver,
 		wrappedDEK: wrappedDEK,
@@ -177,6 +176,21 @@ func scanEncryptionKeyRow(row pgx.Row) (encryptionKeyRow, error) {
 			Status:     status,
 		},
 	}, nil
+}
+
+func parseKeyRowMetadata(rawVersion int16, rawAEAD, rawStatus string) (uint16, crypto.Algorithm, crypto.KeyStatus, error) {
+	if rawVersion < 1 || int64(rawVersion) > math.MaxUint16 {
+		return 0, 0, "", fmt.Errorf("%w: invalid key_version %d", domain.ErrFailedPrecondition, rawVersion)
+	}
+	alg, err := crypto.ParseAlgorithm(rawAEAD)
+	if err != nil {
+		return 0, 0, "", fmt.Errorf("parse key aead_alg: %w", err)
+	}
+	status, err := crypto.ParseKeyStatus(rawStatus)
+	if err != nil {
+		return 0, 0, "", fmt.Errorf("%w: invalid encryption key status %q: %w", domain.ErrFailedPrecondition, rawStatus, err)
+	}
+	return uint16(rawVersion), alg, status, nil
 }
 
 func schemaDEKWrapContext(keyVersion uint16) []byte {

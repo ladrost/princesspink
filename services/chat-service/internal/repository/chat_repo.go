@@ -1940,40 +1940,64 @@ func (r *ChatRepository) openOptionalCard(ctx context.Context, msgID, channelID 
 }
 
 func scanWorldServerRow(row pgx.Row) (domain.WorldServer, error) {
-	var (
-		srv             domain.WorldServer
-		rawCat          string
-		rawStatus       string
-		rawBand         string
-		globalChannelID uuid.NullUUID
-	)
+	var rec worldServerScanRecord
 	if err := row.Scan(
-		&srv.ID,
-		&srv.Slug,
-		&srv.DisplayName,
-		&srv.Region,
-		&srv.Language,
-		&rawCat,
-		&rawStatus,
-		&srv.MaxCapacity,
-		&srv.ActiveOccupancy,
-		&rawBand,
-		&globalChannelID,
-		&srv.CreatedAt,
-		&srv.UpdatedAt,
+		&rec.id,
+		&rec.slug,
+		&rec.displayName,
+		&rec.region,
+		&rec.language,
+		&rec.rawCategory,
+		&rec.rawStatus,
+		&rec.maxCapacity,
+		&rec.activeOccupancy,
+		&rec.rawBand,
+		&rec.globalChannelID,
+		&rec.createdAt,
+		&rec.updatedAt,
 	); err != nil {
 		return domain.WorldServer{}, err
 	}
-	srv.Category = domain.WorldServerCategory(strings.TrimSpace(rawCat))
-	srv.Status = domain.WorldServerStatus(strings.TrimSpace(rawStatus))
-	srv.PopulationBand = domain.PopulationBand(strings.TrimSpace(rawBand))
-	if globalChannelID.Valid {
-		chID := globalChannelID.UUID
-		srv.GlobalChannelID = &chID
+	return rec.toDomain(), nil
+}
+
+type worldServerScanRecord struct {
+	createdAt       time.Time
+	updatedAt       time.Time
+	slug            string
+	displayName     string
+	region          string
+	language        string
+	rawCategory     string
+	rawStatus       string
+	rawBand         string
+	globalChannelID uuid.NullUUID
+	id              uuid.UUID
+	maxCapacity     int32
+	activeOccupancy int32
+}
+
+func (r worldServerScanRecord) toDomain() domain.WorldServer {
+	var globalCh *uuid.UUID
+	if r.globalChannelID.Valid {
+		ch := r.globalChannelID.UUID
+		globalCh = &ch
 	}
-	srv.CreatedAt = srv.CreatedAt.UTC()
-	srv.UpdatedAt = srv.UpdatedAt.UTC()
-	return srv, nil
+	return domain.WorldServer{
+		ID:              r.id,
+		Slug:            r.slug,
+		DisplayName:     r.displayName,
+		Region:          r.region,
+		Language:        r.language,
+		Category:        domain.WorldServerCategory(strings.TrimSpace(r.rawCategory)),
+		Status:          domain.WorldServerStatus(strings.TrimSpace(r.rawStatus)),
+		MaxCapacity:     r.maxCapacity,
+		ActiveOccupancy: r.activeOccupancy,
+		PopulationBand:  domain.PopulationBand(strings.TrimSpace(r.rawBand)),
+		GlobalChannelID: globalCh,
+		CreatedAt:       r.createdAt.UTC(),
+		UpdatedAt:       r.updatedAt.UTC(),
+	}
 }
 
 func clampRowsAffected(n int64) int32 {

@@ -31,17 +31,51 @@ type Publisher interface {
 // chat-service onto NATS JetStream and supports clean SIGTERM shutdown with
 // in-flight batch drain.
 type Relay struct {
-	store            BatchStore
-	publisher        Publisher
-	logger           *slog.Logger
-	publishedCounter metric.Int64Counter
-	errorCounter     metric.Int64Counter
-	wakeCh           chan struct{}
-	cancel           context.CancelFunc
-	wg               sync.WaitGroup
-	cfg              svccfg.OutboxConfig
-	mu               sync.Mutex
-	started          bool
+	store     BatchStore
+	publisher Publisher
+	logger    *slog.Logger
+	metrics   relayMetrics
+	wakeCh    chan struct{}
+	cancel    context.CancelFunc
+	stoppedCh chan struct{}
+	cfg       svccfg.OutboxConfig
+	mu        sync.Mutex
+}
+
+type relayMetrics struct {
+	published metric.Int64Counter
+	errors    metric.Int64Counter
+}
+
+func newRelayMetrics(rt *telemetry.Runtime) (relayMetrics, error) {
+	if rt == nil {
+		return relayMetrics{}, nil
+	}
+	meter := rt.MeterProvider().Meter("github.com/ladrost/princesspink/services/chat-service/internal/outbox")
+	pub, err := meter.Int64Counter(
+		"princesspink_chat_service_outbox_published_events",
+		metric.WithDescription("Total transactional outbox events successfully relayed to NATS JetStream."),
+	)
+	if err != nil {
+		return relayMetrics{}, fmt.Errorf("create outbox published counter: %w", err)
+	}
+	errs, err := meter.Int64Counter(
+		"princesspink_chat_service_outbox_relay_errors",
+		metric.WithDescription("Total transactional outbox relay batch errors."),
+	)
+	if err != nil {
+		return relayMetrics{}, fmt.Errorf("create outbox error counter: %w", err)
+	}
+	return relayMetrics{published: pub, errors: errs}, nil
+}
+
+func (m relayMetrics) record(ctx context.Context, count int, err error) {
+	if count > 0 && m.published != nil {
+		m.published.Add(ctx, int64(count))
+	}
+	if err != nil && !errors.Is(err, context.Canceled) && m.errors != nil {
+		m.errors.Add(ctx, 1)
+	}
 }
 
 // NewRelay constructs an outbox [Relay] polling store and publishing via
@@ -53,31 +87,31 @@ func NewRelay(
 	logger *slog.Logger,
 	rt *telemetry.Runtime,
 ) (*Relay, error) {
-	if err := validateRelayArgs(store, publisher, cfg); err != nil {
+	if err := checkRelayDeps(store, publisher, cfg); err != nil {
 		return nil, err
 	}
 	if logger == nil {
 		logger = slog.New(slog.DiscardHandler)
 	}
-
-	relay := &Relay{
-		store:     store,
-		publisher: publisher,
-		cfg:       cfg,
-		logger:    logger,
-		wakeCh:    make(chan struct{}, 1),
-	}
-	if err := relay.initMetrics(rt); err != nil {
+	metrics, err := newRelayMetrics(rt)
+	if err != nil {
 		return nil, err
 	}
-	return relay, nil
+	return &Relay{
+		store:     store,
+		publisher: publisher,
+		logger:    logger,
+		metrics:   metrics,
+		wakeCh:    make(chan struct{}, 1),
+		cfg:       cfg,
+	}, nil
 }
 
-func validateRelayArgs(store BatchStore, publisher Publisher, cfg svccfg.OutboxConfig) error {
-	switch {
-	case store == nil:
+func checkRelayDeps(store BatchStore, publisher Publisher, cfg svccfg.OutboxConfig) error {
+	if store == nil {
 		return fmt.Errorf("%w: outbox store is nil", domain.ErrInvalidArgument)
-	case publisher == nil:
+	}
+	if publisher == nil {
 		return fmt.Errorf("%w: outbox publisher is nil", domain.ErrInvalidArgument)
 	}
 	if err := cfg.Validate(); err != nil {
@@ -86,48 +120,23 @@ func validateRelayArgs(store BatchStore, publisher Publisher, cfg svccfg.OutboxC
 	return nil
 }
 
-func (r *Relay) initMetrics(rt *telemetry.Runtime) error {
-	if rt == nil {
-		return nil
-	}
-	meter := rt.MeterProvider().Meter("github.com/ladrost/princesspink/services/chat-service/internal/outbox")
-	pubCounter, err := meter.Int64Counter(
-		"princesspink_chat_service_outbox_published_events",
-		metric.WithDescription("Total transactional outbox events successfully relayed to NATS JetStream."),
-	)
-	if err != nil {
-		return fmt.Errorf("create outbox published counter: %w", err)
-	}
-	errCounter, err := meter.Int64Counter(
-		"princesspink_chat_service_outbox_relay_errors",
-		metric.WithDescription("Total transactional outbox relay batch errors."),
-	)
-	if err != nil {
-		return fmt.Errorf("create outbox error counter: %w", err)
-	}
-	r.publishedCounter = pubCounter
-	r.errorCounter = errCounter
-	return nil
-}
-
 // Start launches the background polling goroutine tied to a derived cancellable
 // context. Call [Relay.Shutdown] on SIGTERM to drain the active batch cleanly.
 func (r *Relay) Start(ctx context.Context) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.cancel != nil {
+		return fmt.Errorf("%w: outbox relay is already running", domain.ErrFailedPrecondition)
+	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if r.started {
-		return fmt.Errorf("%w: outbox relay is already running", domain.ErrFailedPrecondition)
-	}
 
 	runCtx, cancel := context.WithCancel(ctx)
-	r.started = true
+	stoppedCh := make(chan struct{})
 	r.cancel = cancel
-	r.wg.Go(func() {
-		r.loop(runCtx)
-	})
+	r.stoppedCh = stoppedCh
+	go r.runPollingLoop(runCtx, stoppedCh)
 	return nil
 }
 
@@ -149,7 +158,7 @@ func (r *Relay) FlushOnce(ctx context.Context) (int, error) {
 		ctx = context.Background()
 	}
 	count, err := r.store.RelayBatch(ctx, r.cfg.BatchSize, r.publishWithDeadline)
-	r.recordFlushMetrics(ctx, count, err)
+	r.metrics.record(ctx, count, err)
 	return count, err
 }
 
@@ -159,78 +168,77 @@ func (r *Relay) publishWithDeadline(ctx context.Context, event domain.OutboxEven
 	return r.publisher.Publish(pubCtx, event)
 }
 
-func (r *Relay) recordFlushMetrics(ctx context.Context, count int, err error) {
-	if count > 0 && r.publishedCounter != nil {
-		r.publishedCounter.Add(ctx, int64(count))
-	}
-	if err != nil && !errors.Is(err, context.Canceled) && r.errorCounter != nil {
-		r.errorCounter.Add(ctx, 1)
-	}
-}
-
 // Shutdown stops the polling loop, attempts a bounded best-effort flush using
 // shutdownCtx, and waits for the worker goroutine to exit cleanly.
 func (r *Relay) Shutdown(shutdownCtx context.Context) error {
+	cancel, stoppedCh, ok := r.detachWorker()
+	if !ok {
+		return nil
+	}
 	if shutdownCtx == nil {
 		shutdownCtx = context.Background()
 	}
-	if !r.stopWorker() {
-		return nil
+
+	cancel()
+	select {
+	case <-stoppedCh:
+	case <-shutdownCtx.Done():
+		return fmt.Errorf("wait for outbox relay stop: %w", shutdownCtx.Err())
 	}
-	if err := waitWithContext(shutdownCtx, &r.wg); err != nil {
-		return fmt.Errorf("wait for outbox relay stop: %w", err)
-	}
-	if err := r.drainBatches(shutdownCtx); err != nil {
-		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-			return fmt.Errorf("final outbox drain: %w", err)
-		}
-		r.logger.WarnContext(shutdownCtx, "final outbox drain encountered error", slog.String("error", err.Error()))
-		return err
-	}
-	return nil
+	return r.finalFlush(shutdownCtx)
 }
 
-func (r *Relay) stopWorker() bool {
+func (r *Relay) detachWorker() (context.CancelFunc, chan struct{}, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if !r.started {
-		return false
+	if r.cancel == nil {
+		return nil, nil, false
 	}
 	cancel := r.cancel
-	r.started = false
+	stoppedCh := r.stoppedCh
 	r.cancel = nil
-	cancel()
-	return true
+	r.stoppedCh = nil
+	return cancel, stoppedCh, true
 }
 
-func waitWithContext(ctx context.Context, wg *sync.WaitGroup) error {
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		wg.Wait()
-	}()
-	select {
-	case <-done:
+func (r *Relay) finalFlush(ctx context.Context) error {
+	err := r.drainBatches(ctx)
+	if err == nil {
 		return nil
-	case <-ctx.Done():
-		return ctx.Err()
 	}
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return fmt.Errorf("final outbox drain: %w", err)
+	}
+	r.logger.WarnContext(ctx, "final outbox drain encountered error", slog.String("error", err.Error()))
+	return err
 }
 
-func (r *Relay) loop(ctx context.Context) {
-	ticker := time.NewTicker(r.cfg.PollInterval)
-	defer ticker.Stop()
+func (r *Relay) runPollingLoop(ctx context.Context, stoppedCh chan struct{}) {
+	defer close(stoppedCh)
+
+	timer := time.NewTimer(r.cfg.PollInterval)
+	defer timer.Stop()
 
 	for {
 		if err := r.drainBatches(ctx); err != nil && !errors.Is(err, context.Canceled) {
 			r.logger.WarnContext(ctx, "outbox relay batch failed", slog.String("error", err.Error()))
 		}
+		if ctx.Err() != nil {
+			return
+		}
 
+		timer.Reset(r.cfg.PollInterval)
 		select {
 		case <-ctx.Done():
 			return
 		case <-r.wakeCh:
-		case <-ticker.C:
+			if !timer.Stop() {
+				select {
+				case <-timer.C:
+				default:
+				}
+			}
+		case <-timer.C:
 		}
 	}
 }

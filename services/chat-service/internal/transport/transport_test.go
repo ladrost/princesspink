@@ -4,7 +4,6 @@ package transport_test
 
 import (
 	"context"
-	"errors"
 	"net"
 	"testing"
 	"time"
@@ -13,7 +12,6 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/status"
-	"google.golang.org/grpc/test/bufconn"
 
 	sharedcfg "github.com/ladrost/princesspink/libs/config"
 	chatv1 "github.com/ladrost/princesspink/libs/proto/gen/go/princesspink/chat/v1"
@@ -176,26 +174,28 @@ func TestChatHandlerRoundTripAndServerStartup(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewGRPCServer: %v", err)
 	}
-	_ = grpcSrv
-
-	lis := bufconn.Listen(1024 * 1024)
 	handler, err := transport.NewChatHandler(svc)
 	if err != nil {
 		t.Fatalf("NewChatHandler: %v", err)
 	}
-	srv := grpc.NewServer()
-	chatv1.RegisterChatServiceServer(srv, handler)
+
+	var lc net.ListenConfig
+	ln, err := lc.Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("Listen loopback: %v", err)
+	}
 	go func() {
-		if serveErr := srv.Serve(lis); serveErr != nil && !errors.Is(serveErr, grpc.ErrServerStopped) {
-			t.Errorf("bufconn serve error: %v", serveErr)
+		if serveErr := grpcSrv.Serve(ln); serveErr != nil {
+			t.Logf("loopback grpc serve finished: %v", serveErr)
 		}
 	}()
-	t.Cleanup(srv.GracefulStop)
+	t.Cleanup(func() {
+		if shutErr := grpcSrv.Shutdown(context.Background()); shutErr != nil {
+			t.Errorf("grpcSrv.Shutdown: %v", shutErr)
+		}
+	})
 
-	conn, err := grpc.NewClient("passthrough:///bufnet",
-		grpc.WithContextDialer(func(context.Context, string) (net.Conn, error) { return lis.Dial() }),
-		grpc.WithTransportCredentials(insecure.NewCredentials()),
-	)
+	conn, err := grpc.NewClient(ln.Addr().String(), grpc.WithTransportCredentials(insecure.NewCredentials()))
 	if err != nil {
 		t.Fatalf("grpc.NewClient: %v", err)
 	}

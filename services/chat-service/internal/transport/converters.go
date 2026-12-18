@@ -284,25 +284,32 @@ func tabletopCardToProto(c *domain.TabletopEventCard) *chatv1.TabletopEventCard 
 	return out
 }
 
+func optionalTypedUUIDProto[T interface {
+	IsNil() bool
+	String() string
+}](id *T) *commonv1.Uuid {
+	if id == nil || (*id).IsNil() {
+		return nil
+	}
+	return &commonv1.Uuid{Value: (*id).String()}
+}
+
 func worldServerToProto(s domain.WorldServer) *chatv1.WorldServer {
-	pb := &chatv1.WorldServer{
-		WorldServerId:   &commonv1.Uuid{Value: s.ID.String()},
-		Slug:            s.Slug,
-		DisplayName:     s.DisplayName,
-		Region:          s.Region,
-		Language:        s.Language,
-		Category:        worldCategoryToProto(s.Category),
-		Status:          worldStatusToProto(s.Status),
-		MaxCapacity:     s.MaxCapacity,
+	return &chatv1.WorldServer{
 		ActiveOccupancy: s.ActiveOccupancy,
-		PopulationBand:  populationBandToProto(s.PopulationBand),
+		Category:        worldCategoryToProto(s.Category),
 		CreatedAt:       timestamppb.New(s.CreatedAt.UTC()),
+		DisplayName:     s.DisplayName,
+		GlobalChannelId: optionalTypedUUIDProto(s.GlobalChannelID),
+		Language:        s.Language,
+		MaxCapacity:     s.MaxCapacity,
+		PopulationBand:  populationBandToProto(s.PopulationBand),
+		Region:          s.Region,
+		Slug:            s.Slug,
+		Status:          worldStatusToProto(s.Status),
 		UpdatedAt:       timestamppb.New(s.UpdatedAt.UTC()),
+		WorldServerId:   &commonv1.Uuid{Value: s.ID.String()},
 	}
-	if s.GlobalChannelID != nil && !s.GlobalChannelID.IsNil() {
-		pb.GlobalChannelId = &commonv1.Uuid{Value: s.GlobalChannelID.String()}
-	}
-	return pb
 }
 
 func worldCategoryToProto(c domain.WorldServerCategory) chatv1.WorldServerCategory {
@@ -354,53 +361,38 @@ func populationBandToProto(b domain.PopulationBand) chatv1.PopulationBand {
 
 func channelToProto(ch domain.ChatChannel) *chatv1.ChatChannel {
 	pb := &chatv1.ChatChannel{
-		ChannelId:   &commonv1.Uuid{Value: ch.ID.String()},
-		ChannelType: channelTypeToProto(ch.ChannelType),
-		UnreadCount: ch.UnreadCount,
-		CreatedAt:   timestamppb.New(ch.CreatedAt.UTC()),
-	}
-	if ch.WorldServerID != nil && !ch.WorldServerID.IsNil() {
-		pb.WorldServerId = &commonv1.Uuid{Value: ch.WorldServerID.String()}
-	}
-	if ch.GroupID != nil && !ch.GroupID.IsNil() {
-		pb.GroupId = &commonv1.Uuid{Value: ch.GroupID.String()}
-	}
-	if ch.DMUserLowID != nil && !ch.DMUserLowID.IsNil() {
-		pb.DmUserLowId = &commonv1.Uuid{Value: ch.DMUserLowID.String()}
-	}
-	if ch.DMUserHighID != nil && !ch.DMUserHighID.IsNil() {
-		pb.DmUserHighId = &commonv1.Uuid{Value: ch.DMUserHighID.String()}
+		ChannelId:         &commonv1.Uuid{Value: ch.ID.String()},
+		ChannelType:       channelTypeToProto(ch.ChannelType),
+		WorldServerId:     optionalTypedUUIDProto(ch.WorldServerID),
+		GroupId:           optionalTypedUUIDProto(ch.GroupID),
+		DmUserLowId:       optionalTypedUUIDProto(ch.DMUserLowID),
+		DmUserHighId:      optionalTypedUUIDProto(ch.DMUserHighID),
+		LastReadMessageId: optionalTypedUUIDProto(ch.LastReadMessageID),
+		UnreadCount:       ch.UnreadCount,
+		CreatedAt:         timestamppb.New(ch.CreatedAt.UTC()),
 	}
 	if ch.CustomName != nil {
 		n := *ch.CustomName
 		pb.CustomName = &n
 	}
-	if ch.LastReadMessageID != nil && !ch.LastReadMessageID.IsNil() {
-		pb.LastReadMessageId = &commonv1.Uuid{Value: ch.LastReadMessageID.String()}
-	}
 	return pb
 }
 
 func messageToProto(m domain.ChatMessage) *chatv1.ChatMessage {
-	pb := &chatv1.ChatMessage{
-		MessageId:    &commonv1.Uuid{Value: m.ID.String()},
-		ChannelId:    &commonv1.Uuid{Value: m.ChannelID.String()},
-		ChannelType:  channelTypeToProto(m.ChannelType),
-		SenderUserId: &commonv1.Uuid{Value: m.SenderUserID.String()},
-		MessageKind:  messageKindToProto(m.MessageKind),
-		Body:         m.Body,
-		TabletopCard: tabletopCardToProto(m.TabletopCard),
-		BodyCharLen:  m.BodyCharLen,
-		IsRedacted:   m.IsRedacted,
-		SentAt:       timestamppb.New(m.SentAt.UTC()),
+	return &chatv1.ChatMessage{
+		MessageId:     &commonv1.Uuid{Value: m.ID.String()},
+		ChannelId:     &commonv1.Uuid{Value: m.ChannelID.String()},
+		ChannelType:   channelTypeToProto(m.ChannelType),
+		WorldServerId: optionalTypedUUIDProto(m.WorldServerID),
+		GroupId:       optionalTypedUUIDProto(m.GroupID),
+		SenderUserId:  &commonv1.Uuid{Value: m.SenderUserID.String()},
+		MessageKind:   messageKindToProto(m.MessageKind),
+		Body:          m.Body,
+		TabletopCard:  tabletopCardToProto(m.TabletopCard),
+		BodyCharLen:   m.BodyCharLen,
+		IsRedacted:    m.IsRedacted,
+		SentAt:        timestamppb.New(m.SentAt.UTC()),
 	}
-	if m.WorldServerID != nil && !m.WorldServerID.IsNil() {
-		pb.WorldServerId = &commonv1.Uuid{Value: m.WorldServerID.String()}
-	}
-	if m.GroupID != nil && !m.GroupID.IsNil() {
-		pb.GroupId = &commonv1.Uuid{Value: m.GroupID.String()}
-	}
-	return pb
 }
 
 func userBlockToProto(b domain.UserBlockRecord) *chatv1.UserBlockRecord {

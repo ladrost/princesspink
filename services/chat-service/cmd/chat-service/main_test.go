@@ -190,17 +190,22 @@ func TestOpenUpstreamClientsFallback(t *testing.T) {
 		t.Fatalf("openUpstreamClients(targets) = (%+v, %v)", upClients, err)
 	}
 
-	// Verify setupObservability and registerReadinessChecks execute cleanly.
+	// Verify initTelemetry and registerReadinessChecks execute cleanly.
 	closers2 := &closerStack{}
 	rt, err := func() (any, error) {
-		_, rtInit, obsErr := setupObservability(t.Context(), svccfg.Config{
-			Service: sharedcfg.ServiceInfo{Name: "chat-service", Namespace: "chat", Environment: sharedcfg.EnvironmentLocal},
-			Server:  sharedcfg.ServerConfig{GRPCPort: 50051, AdminPort: 9090, ShutdownTimeout: time.Second},
-			Log:     sharedcfg.LogConfig{Level: "info", Format: "json"},
-		}, sharedcfg.NewBuildInfo("0.1.0", "test", "2026-12-18"), closers2)
-		if obsErr != nil {
+		assembler := &chatAppAssembler{
+			closers: closers2,
+			cfg: svccfg.Config{
+				Service: sharedcfg.ServiceInfo{Name: "chat-service", Namespace: "chat", Environment: sharedcfg.EnvironmentLocal},
+				Server:  sharedcfg.ServerConfig{GRPCPort: 50051, AdminPort: 9090, ShutdownTimeout: time.Second},
+				Log:     sharedcfg.LogConfig{Level: "info", Format: "json"},
+			},
+			buildInfo: sharedcfg.NewBuildInfo("0.1.0", "test", "2026-12-18"),
+		}
+		if obsErr := assembler.initTelemetry(t.Context()); obsErr != nil {
 			return nil, obsErr
 		}
+		rtInit := assembler.rt
 		dek := make([]byte, 32)
 		ring, ringErr := sharedcrypto.NewKeyRing(sharedcrypto.KeyEntry{Version: 1, Algorithm: sharedcrypto.AlgAES256GCM, Status: sharedcrypto.KeyStatusActive, DEK: dek})
 		if ringErr != nil {
@@ -234,7 +239,7 @@ func TestOpenUpstreamClientsFallback(t *testing.T) {
 		return rtInit, nil
 	}()
 	if err != nil || rt == nil {
-		t.Fatalf("setupObservability/registerReadinessChecks error: %v", err)
+		t.Fatalf("initTelemetry/registerReadinessChecks error: %v", err)
 	}
 	closers2.closeAll()
 

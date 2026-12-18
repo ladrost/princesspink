@@ -25,6 +25,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"net/url"
@@ -275,74 +276,118 @@ func (c *closerStack) closeAll() {
 	}
 }
 
-func setupObservability(
-	ctx context.Context,
-	cfg svccfg.Config,
-	buildInfo sharedcfg.BuildInfo,
-	closers *closerStack,
-) (*slog.Logger, *telemetry.Runtime, error) {
-	logger, err := newCommandLogger(cfg.Log, cfg.Service, buildInfo)
-	if err != nil {
-		return nil, nil, err
-	}
-
-	telCfg := telemetry.Config{
-		Service:   cfg.Service,
-		Telemetry: cfg.Telemetry,
-		Server:    cfg.Server,
-	}
-	rt, err := telemetry.Init(ctx, telCfg, buildInfo, telemetry.WithLogger(logger))
-	if err != nil {
-		return nil, nil, fmt.Errorf("initialize telemetry: %w", err)
-	}
-
-	closers.add(func() {
-		drainCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		if shutErr := rt.Shutdown(drainCtx); shutErr != nil {
-			logger.ErrorContext(drainCtx, "telemetry shutdown failed", slog.String("error", shutErr.Error()))
-		}
-	})
-	return logger, rt, nil
+type chatAppAssembler struct {
+	closers     *closerStack
+	logger      *slog.Logger
+	rt          *telemetry.Runtime
+	pool        *pgxpool.Pool
+	keyRing     *sharedcrypto.KeyRing
+	outboxStore *repository.OutboxStore
+	chatRepo    *repository.ChatRepository
+	nc          *nats.Conn
+	js          jetstream.JetStream
+	relay       *outbox.Relay
+	clients     upstreamClients
+	cfg         svccfg.Config
+	buildInfo   sharedcfg.BuildInfo
 }
 
-func openEncryptedDataPlane(
-	ctx context.Context,
-	pgCfg sharedcfg.PostgresConfig,
-	env sharedcfg.Environment,
-	encCfg sharedcfg.EncryptionConfig,
-	closers *closerStack,
-) (*pgxpool.Pool, *sharedcrypto.KeyRing, *repository.OutboxStore, *repository.ChatRepository, error) {
-	pool, err := repository.NewPool(ctx, pgCfg, env, encCfg)
+func (b *chatAppAssembler) initTelemetry(ctx context.Context) error {
+	logger, err := newCommandLogger(b.cfg.Log, b.cfg.Service, b.buildInfo)
 	if err != nil {
-		return nil, nil, nil, nil, fmt.Errorf("connect postgresql 19+: %w", err)
+		return err
 	}
-	closers.add(pool.Close)
+	b.logger = logger
 
-	if _, baseErr := repository.VerifyPostgresBaseline(ctx, pool); baseErr != nil {
-		return nil, nil, nil, nil, fmt.Errorf("verify postgresql 19+ baseline: %w", baseErr)
+	rt, err := telemetry.Init(
+		ctx,
+		telemetry.Config{
+			Server:    b.cfg.Server,
+			Service:   b.cfg.Service,
+			Telemetry: b.cfg.Telemetry,
+		},
+		b.buildInfo,
+		telemetry.WithLogger(logger),
+	)
+	if err != nil {
+		return fmt.Errorf("initialize telemetry: %w", err)
 	}
+	b.rt = rt
+	b.closers.add(func() { b.shutdownTelemetry(rt, logger) })
+	return nil
+}
 
-	kek, err := repository.DeriveKEK(encCfg)
-	if err != nil {
-		return nil, nil, nil, nil, fmt.Errorf("derive CHAT_KEK_FILE: %w", err)
+func (b *chatAppAssembler) shutdownTelemetry(rt *telemetry.Runtime, logger *slog.Logger) {
+	drainCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := rt.Shutdown(drainCtx); err != nil {
+		logger.ErrorContext(drainCtx, "telemetry shutdown failed", slog.String("error", err.Error()))
 	}
+}
 
-	keyRing, err := repository.LoadKeyRing(ctx, pool, kek)
+func (b *chatAppAssembler) initEncryptedRepos(ctx context.Context) error {
+	pool, err := repository.NewPool(ctx, b.cfg.Postgres, b.cfg.Service.Environment, b.cfg.Encryption)
 	if err != nil {
-		return nil, nil, nil, nil, fmt.Errorf("load chat encryption keyring: %w", err)
+		return fmt.Errorf("connect postgresql 19+: %w", err)
 	}
-	closers.add(keyRing.Zeroize)
+	b.pool = pool
+	b.closers.add(pool.Close)
 
-	outboxStore, err := repository.NewOutboxStore(pool, keyRing)
+	rep, err := repository.VerifyReadiness(ctx, pool, b.cfg.Encryption, b.logger)
 	if err != nil {
-		return nil, nil, nil, nil, fmt.Errorf("initialize outbox store: %w", err)
+		return fmt.Errorf("verify chat.* schema readiness: %w", err)
 	}
-	chatRepo, err := repository.NewChatRepository(pool, keyRing, outboxStore)
+	_ = rep
+
+	kek, err := repository.DeriveKEK(b.cfg.Encryption)
 	if err != nil {
-		return nil, nil, nil, nil, fmt.Errorf("initialize chat repository: %w", err)
+		return fmt.Errorf("derive CHAT_KEK_FILE: %w", err)
 	}
-	return pool, keyRing, outboxStore, chatRepo, nil
+	ring, err := repository.LoadKeyRing(ctx, pool, kek)
+	if err != nil {
+		return fmt.Errorf("load chat encryption keyring: %w", err)
+	}
+	b.keyRing = ring
+	b.closers.add(ring.Zeroize)
+
+	outboxStore, err := repository.NewOutboxStore(pool, ring)
+	if err != nil {
+		return fmt.Errorf("initialize outbox store: %w", err)
+	}
+	chatRepo, err := repository.NewChatRepository(pool, ring, outboxStore)
+	if err != nil {
+		return fmt.Errorf("initialize chat repository: %w", err)
+	}
+	b.outboxStore = outboxStore
+	b.chatRepo = chatRepo
+	return nil
+}
+
+func (b *chatAppAssembler) initOutbox(ctx context.Context) error {
+	nc, js, relay, err := startOutboxInfrastructure(ctx, b.cfg, b.outboxStore, b.logger, b.rt, b.closers)
+	if err != nil {
+		return err
+	}
+	b.nc = nc
+	b.js = js
+	b.relay = relay
+	return nil
+}
+
+func (b *chatAppAssembler) initProbes(_ context.Context) error {
+	if err := registerReadinessChecks(b.rt, b.pool, b.nc, b.keyRing); err != nil {
+		return fmt.Errorf("register readiness checks: %w", err)
+	}
+	return nil
+}
+
+func (b *chatAppAssembler) initUpstreams(ctx context.Context) error {
+	clients, err := openUpstreamClients(ctx, b.cfg, b.chatRepo, b.buildInfo.Version, b.rt, b.logger, b.closers)
+	if err != nil {
+		return err
+	}
+	b.clients = clients
+	return nil
 }
 
 func startOutboxInfrastructure(
@@ -462,82 +507,83 @@ func openUpstreamClients(
 }
 
 func assembleChatApp(ctx context.Context, cfg svccfg.Config, buildInfo sharedcfg.BuildInfo) (*chatApp, *closerStack, error) {
-	closers := &closerStack{}
-	success := false
+	b := &chatAppAssembler{
+		closers:   &closerStack{},
+		cfg:       cfg,
+		buildInfo: buildInfo,
+	}
+	ready := false
 	defer func() {
-		if !success {
-			closers.closeAll()
+		if !ready {
+			b.closers.closeAll()
 		}
 	}()
 
-	logger, rt, err := setupObservability(ctx, cfg, buildInfo, closers)
+	pipeline := []func(context.Context) error{
+		b.initTelemetry,
+		b.initEncryptedRepos,
+		b.initOutbox,
+		b.initProbes,
+		b.initUpstreams,
+	}
+	for _, initStep := range pipeline {
+		if err := initStep(ctx); err != nil {
+			return nil, nil, err
+		}
+	}
+
+	app, err := b.buildApp()
 	if err != nil {
 		return nil, nil, err
 	}
+	ready = true
+	return app, b.closers, nil
+}
 
-	pool, keyRing, outboxStore, chatRepo, err := openEncryptedDataPlane(ctx, cfg.Postgres, cfg.Service.Environment, cfg.Encryption, closers)
-	if err != nil {
-		return nil, nil, err
-	}
-
-	nc, js, relay, err := startOutboxInfrastructure(ctx, cfg, outboxStore, logger, rt, closers)
-	if err != nil {
-		return nil, nil, err
-	}
-
-	if probeErr := registerReadinessChecks(rt, pool, nc, keyRing); probeErr != nil {
-		return nil, nil, fmt.Errorf("register readiness checks: %w", probeErr)
-	}
-
-	clients, err := openUpstreamClients(ctx, cfg, chatRepo, buildInfo.Version, rt, logger, closers)
-	if err != nil {
-		return nil, nil, err
-	}
-
+func (b *chatAppAssembler) buildApp() (*chatApp, error) {
 	chatSvc, err := service.NewChatService(service.ChatServiceDeps{
-		Config:         cfg,
-		Store:          chatRepo,
-		Authorizer:     clients.authz,
-		GroupReader:    clients.groupReader,
-		WorldDir:       clients.worldDir,
-		Outbox:         relay,
-		Logger:         logger,
-		Telemetry:      rt,
-		ServiceVersion: buildInfo.Version,
+		Config:         b.cfg,
+		Store:          b.chatRepo,
+		Authorizer:     b.clients.authz,
+		GroupReader:    b.clients.groupReader,
+		WorldDir:       b.clients.worldDir,
+		Outbox:         b.relay,
+		Logger:         b.logger,
+		Telemetry:      b.rt,
+		ServiceVersion: b.buildInfo.Version,
 	})
 	if err != nil {
-		return nil, nil, fmt.Errorf("initialize chat service: %w", err)
+		return nil, fmt.Errorf("initialize chat service: %w", err)
 	}
 
 	var gdprConsumer lifecycleWorker
-	if cfg.GDPRConsumer.IsEnabled() {
-		cons, consErr := service.NewGDPRErasureConsumer(js, chatRepo, clients.gdprAck, relay, cfg.GDPRConsumer, buildInfo.Version, logger, rt)
+	if b.cfg.GDPRConsumer.IsEnabled() {
+		cons, consErr := service.NewGDPRErasureConsumer(b.js, b.chatRepo, b.clients.gdprAck, b.relay, b.cfg.GDPRConsumer, b.buildInfo.Version, b.logger, b.rt)
 		if consErr != nil {
-			return nil, nil, fmt.Errorf("initialize gdpr erasure consumer: %w", consErr)
+			return nil, fmt.Errorf("initialize gdpr erasure consumer: %w", consErr)
 		}
 		gdprConsumer = cons
 	}
 
-	adminSrv, err := rt.NewAdminServer(nil)
+	adminSrv, err := b.rt.NewAdminServer(nil)
 	if err != nil {
-		return nil, nil, fmt.Errorf("create internal admin server: %w", err)
+		return nil, fmt.Errorf("create internal admin server: %w", err)
 	}
-	grpcSrv, err := transport.NewGRPCServer(cfg, buildInfo, chatSvc, logger, rt)
+	grpcSrv, err := transport.NewGRPCServer(b.cfg, b.buildInfo, chatSvc, b.logger, b.rt)
 	if err != nil {
-		return nil, nil, fmt.Errorf("create grpc server: %w", err)
+		return nil, fmt.Errorf("create grpc server: %w", err)
 	}
 
-	success = true
 	return &chatApp{
-		runtime:         rt,
+		runtime:         b.rt,
 		adminServer:     adminSrv,
 		grpcServer:      grpcSrv,
-		outboxRelay:     relay,
+		outboxRelay:     b.relay,
 		gdprConsumer:    gdprConsumer,
-		drainNATS:       nc.Drain,
-		logger:          logger,
-		shutdownTimeout: cfg.Server.ShutdownTimeout,
-	}, closers, nil
+		drainNATS:       b.nc.Drain,
+		logger:          b.logger,
+		shutdownTimeout: b.cfg.Server.ShutdownTimeout,
+	}, nil
 }
 
 func registerReadinessChecks(
@@ -546,40 +592,28 @@ func registerReadinessChecks(
 	nc interface{ IsConnected() bool },
 	keyRing *sharedcrypto.KeyRing,
 ) error {
-	checks := []struct {
-		name string
-		fn   func(context.Context) error
-	}{
-		{
-			name: "postgres",
-			fn: func(checkCtx context.Context) error {
-				if pool == nil {
-					return errors.New("postgres pool is nil")
-				}
-				return pool.Ping(checkCtx)
-			},
+	probes := map[string]func(context.Context) error{
+		"encryption_keyring": func(_ context.Context) error {
+			if _, ok := keyRing.ActiveVersion(); !ok {
+				return errors.New("no active chat encryption key loaded")
+			}
+			return nil
 		},
-		{
-			name: "nats",
-			fn: func(_ context.Context) error {
-				if !nc.IsConnected() {
-					return errors.New("nats connection is not connected")
-				}
-				return nil
-			},
+		"nats": func(_ context.Context) error {
+			if !nc.IsConnected() {
+				return errors.New("nats connection is not connected")
+			}
+			return nil
 		},
-		{
-			name: "encryption_keyring",
-			fn: func(_ context.Context) error {
-				if _, ok := keyRing.ActiveVersion(); !ok {
-					return errors.New("no active chat encryption key loaded")
-				}
-				return nil
-			},
+		"postgres": func(checkCtx context.Context) error {
+			if pool == nil {
+				return errors.New("postgres pool is nil")
+			}
+			return pool.Ping(checkCtx)
 		},
 	}
-	for _, c := range checks {
-		if err := rt.Probes().RegisterReadinessCheck(c.name, c.fn); err != nil {
+	for _, name := range slices.Sorted(maps.Keys(probes)) {
+		if err := rt.Probes().RegisterReadinessCheck(name, probes[name]); err != nil {
 			return err
 		}
 	}

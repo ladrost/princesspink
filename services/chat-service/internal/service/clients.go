@@ -3,6 +3,7 @@
 package service
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"strings"
@@ -33,32 +34,25 @@ func BuildClientTLSConfig(
 	serverCfg sharedcfg.ServerConfig,
 	encCfg sharedcfg.EncryptionConfig,
 ) grpcutil.TLSConfig {
-	tlsCfg := grpcutil.TLSConfigFromServerConfig(serverCfg)
-	if cfg.ClientTLSEnabled != nil {
-		tlsCfg.Enabled = *cfg.ClientTLSEnabled
+	base := grpcutil.TLSConfigFromServerConfig(serverCfg)
+	base.Enabled = pickBoolOverride(cfg.ClientTLSEnabled, base.Enabled)
+	base.MTLSEnabled = pickBoolOverride(cfg.ClientMTLSEnabled, base.MTLSEnabled)
+	base.MinVersion = cmp.Or(strings.TrimSpace(cfg.ClientTLSMinVersion), base.MinVersion)
+	base.CertFile = cmp.Or(strings.TrimSpace(cfg.ClientTLSCertFile), base.CertFile)
+	base.KeyFile = cmp.Or(strings.TrimSpace(cfg.ClientTLSKeyFile), base.KeyFile)
+	base.CAFile = cmp.Or(strings.TrimSpace(cfg.ClientTLSCAFile), base.CAFile)
+	base.ServerName = cmp.Or(strings.TrimSpace(cfg.ClientTLSServerName), base.ServerName)
+	pqPolicy := encCfg.TLSRequirePQ
+	base.RequirePQ = &pqPolicy
+	base.AllowPureMLKEM1024 = encCfg.TLSAllowPureMLKEM1024
+	return base
+}
+
+func pickBoolOverride(override *bool, fallback bool) bool {
+	if override == nil {
+		return fallback
 	}
-	if cfg.ClientMTLSEnabled != nil {
-		tlsCfg.MTLSEnabled = *cfg.ClientMTLSEnabled
-	}
-	if strings.TrimSpace(cfg.ClientTLSMinVersion) != "" {
-		tlsCfg.MinVersion = cfg.ClientTLSMinVersion
-	}
-	if strings.TrimSpace(cfg.ClientTLSCertFile) != "" {
-		tlsCfg.CertFile = cfg.ClientTLSCertFile
-	}
-	if strings.TrimSpace(cfg.ClientTLSKeyFile) != "" {
-		tlsCfg.KeyFile = cfg.ClientTLSKeyFile
-	}
-	if strings.TrimSpace(cfg.ClientTLSCAFile) != "" {
-		tlsCfg.CAFile = cfg.ClientTLSCAFile
-	}
-	if strings.TrimSpace(cfg.ClientTLSServerName) != "" {
-		tlsCfg.ServerName = cfg.ClientTLSServerName
-	}
-	requirePQ := encCfg.TLSRequirePQ
-	tlsCfg.RequirePQ = &requirePQ
-	tlsCfg.AllowPureMLKEM1024 = encCfg.TLSAllowPureMLKEM1024
-	return tlsCfg
+	return *override
 }
 
 // DialGRPCClient dials an internal mTLS gRPC target via [grpcutil.NewClient].
@@ -245,18 +239,27 @@ func (c *UserAdminGdprAckClient) RecordErasureAck(
 	if c == nil || c.client == nil {
 		return fmt.Errorf("%w: gdpr ack client is not initialized", domain.ErrFailedPrecondition)
 	}
-	_, err := c.client.RecordRecipientErasureAck(ctx, &useradminv1.RecordRecipientErasureAckRequest{
-		RequestId:               toProtoUUID(requestID),
-		UserId:                  toProtoUUID(userID),
-		RecipientService:        eventProducerService,
-		Status:                  useradminv1.GdprRecipientAckStatus_GDPR_RECIPIENT_ACK_STATUS_ACKNOWLEDGED,
-		RecipientServiceVersion: serviceVersion,
-		CorrelationId:           toProtoUUID(correlationID.UUID()),
-	})
-	if err != nil {
+	req := buildRecipientAckRequest(requestID, userID, serviceVersion, correlationID)
+	if _, err := c.client.RecordRecipientErasureAck(ctx, req); err != nil {
 		return fmt.Errorf("record gdpr recipient erasure ack: %w", err)
 	}
 	return nil
+}
+
+func buildRecipientAckRequest(
+	requestID uuid.UUID,
+	userID uuid.UUID,
+	serviceVersion string,
+	correlationID uuid.CorrelationID,
+) *useradminv1.RecordRecipientErasureAckRequest {
+	return &useradminv1.RecordRecipientErasureAckRequest{
+		CorrelationId:           toProtoUUID(correlationID.UUID()),
+		RecipientService:        eventProducerService,
+		RecipientServiceVersion: serviceVersion,
+		RequestId:               toProtoUUID(requestID),
+		Status:                  useradminv1.GdprRecipientAckStatus_GDPR_RECIPIENT_ACK_STATUS_ACKNOWLEDGED,
+		UserId:                  toProtoUUID(userID),
+	}
 }
 
 // ChatWorldRegistryClient adapts [chatv1.ChatWorldRegistryServiceClient] to

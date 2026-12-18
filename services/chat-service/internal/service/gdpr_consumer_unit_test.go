@@ -9,12 +9,16 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nats-io/nats.go"
+	"github.com/nats-io/nats.go/jetstream"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/anypb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	sharedcfg "github.com/ladrost/princesspink/libs/config"
 	commonv1 "github.com/ladrost/princesspink/libs/proto/gen/go/princesspink/common/v1"
 	useradminv1 "github.com/ladrost/princesspink/libs/proto/gen/go/princesspink/useradmin/v1"
+	"github.com/ladrost/princesspink/libs/telemetry"
 	"github.com/ladrost/princesspink/libs/uuid"
 	svccfg "github.com/ladrost/princesspink/services/chat-service/internal/config"
 	"github.com/ladrost/princesspink/services/chat-service/internal/domain"
@@ -173,4 +177,88 @@ func TestGDPRErasureConsumerProcessEnvelopeBytes(t *testing.T) {
 		t.Fatalf("unstarted Shutdown: %v", shutErr)
 	}
 	_ = repository.SendMessageParams{}
+}
+
+type fakeJetStreamMsg struct {
+	jetstream.Msg
+	subject string
+	headers nats.Header
+	data    []byte
+	ackErr  error
+	nakErr  error
+	termErr error
+	acked   int
+	naked   int
+	termed  int
+}
+
+func (m *fakeJetStreamMsg) Data() []byte         { return m.data }
+func (m *fakeJetStreamMsg) Headers() nats.Header { return m.headers }
+func (m *fakeJetStreamMsg) Subject() string      { return m.subject }
+func (m *fakeJetStreamMsg) Ack() error           { m.acked++; return m.ackErr }
+func (m *fakeJetStreamMsg) Nak() error           { m.naked++; return m.nakErr }
+func (m *fakeJetStreamMsg) Term() error          { m.termed++; return m.termErr }
+
+type stubJS struct{ jetstream.JetStream }
+
+func TestGDPRErasureConsumerMessageSettlementAndValidation(t *testing.T) {
+	t.Parallel()
+
+	rt, err := telemetry.Init(t.Context(), telemetry.Config{
+		Service: sharedcfg.ServiceInfo{Name: "chat-service", Namespace: "chat", Environment: sharedcfg.EnvironmentLocal},
+		Server:  sharedcfg.ServerConfig{GRPCPort: 50053, AdminPort: 9092, ShutdownTimeout: time.Second},
+	}, sharedcfg.NewBuildInfo("0.1.0", "test", "2026-12-18"))
+	if err != nil {
+		t.Fatalf("telemetry.Init: %v", err)
+	}
+	t.Cleanup(func() {
+		if shutErr := rt.Shutdown(context.Background()); shutErr != nil {
+			t.Errorf("telemetry shutdown: %v", shutErr)
+		}
+	})
+
+	validCfg := svccfg.GDPRConsumerConfig{
+		StreamName:   "USERS_GOVERNANCE",
+		ConsumerName: "chat-service-gdpr-erasure",
+		BatchSize:    10,
+		PollTimeout:  time.Second,
+	}
+	if _, consErr := NewGDPRErasureConsumer(nil, &stubErasureStore{}, &stubAckRecorder{}, nil, validCfg, "", nil, nil); !errors.Is(consErr, domain.ErrInvalidArgument) {
+		t.Fatalf("expected nil JetStream error, got %v", consErr)
+	}
+	if _, consErr := NewGDPRErasureConsumer(stubJS{}, nil, &stubAckRecorder{}, nil, validCfg, "", nil, nil); !errors.Is(consErr, domain.ErrInvalidArgument) {
+		t.Fatalf("expected nil store error, got %v", consErr)
+	}
+	if _, consErr := NewGDPRErasureConsumer(stubJS{}, &stubErasureStore{}, nil, nil, validCfg, "", nil, nil); !errors.Is(consErr, domain.ErrInvalidArgument) {
+		t.Fatalf("expected nil ackClient error, got %v", consErr)
+	}
+
+	cons, err := NewGDPRErasureConsumer(stubJS{}, &stubErasureStore{}, &stubAckRecorder{}, nil, validCfg, "", nil, rt)
+	if err != nil {
+		t.Fatalf("NewGDPRErasureConsumer: %v", err)
+	}
+
+	okMsg := &fakeJetStreamMsg{subject: SubjectUserGDPRErasureCompleted}
+	cons.processJetStreamMessage(t.Context(), func(context.Context, *nats.Msg) error { return nil }, okMsg)
+	if okMsg.acked != 1 || okMsg.naked != 0 || okMsg.termed != 0 {
+		t.Fatalf("expected Ack on success, got ack=%d nak=%d term=%d", okMsg.acked, okMsg.naked, okMsg.termed)
+	}
+
+	badMsg := &fakeJetStreamMsg{subject: SubjectUserGDPRErasureCompleted, termErr: errors.New("term fail")}
+	cons.processJetStreamMessage(t.Context(), func(context.Context, *nats.Msg) error { return domain.ErrInvalidArgument }, badMsg)
+	if badMsg.termed != 1 || badMsg.acked != 0 || badMsg.naked != 0 {
+		t.Fatalf("expected Term on ErrInvalidArgument, got ack=%d nak=%d term=%d", badMsg.acked, badMsg.naked, badMsg.termed)
+	}
+
+	transientMsg := &fakeJetStreamMsg{subject: SubjectUserGDPRErasureCompleted, nakErr: errors.New("nak fail")}
+	cons.processJetStreamMessage(t.Context(), func(context.Context, *nats.Msg) error { return errors.New("transient") }, transientMsg)
+	if transientMsg.naked != 1 || transientMsg.acked != 0 || transientMsg.termed != 0 {
+		t.Fatalf("expected Nak on transient error, got ack=%d nak=%d term=%d", transientMsg.acked, transientMsg.naked, transientMsg.termed)
+	}
+
+	ackFailMsg := &fakeJetStreamMsg{subject: SubjectUserGDPRErasureCompleted, ackErr: errors.New("ack fail")}
+	cons.settleJetStreamMessage(t.Context(), ackFailMsg, nil)
+	if ackFailMsg.acked != 1 {
+		t.Fatalf("expected Ack attempt even when Ack fails")
+	}
 }

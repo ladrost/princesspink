@@ -54,23 +54,31 @@ func NewPool(
 	env sharedcfg.Environment,
 	encCfg sharedcfg.EncryptionConfig,
 ) (*pgxpool.Pool, error) {
-	if ctx == nil {
-		return nil, fmt.Errorf("%w: context must not be nil", domain.ErrInvalidArgument)
+	if err := checkPoolPreconditions(ctx, pgCfg, env); err != nil {
+		return nil, err
 	}
-	if err := errors.Join(pgCfg.Validate(), pgCfg.ValidateForEnvironment(env)); err != nil {
-		return nil, fmt.Errorf("validate postgres configuration: %w", err)
-	}
-
 	poolCfg, err := assemblePoolConfig(pgCfg, env, encCfg)
 	if err != nil {
 		return nil, err
 	}
+	return openVerifiedPool(ctx, poolCfg, pgCfg)
+}
 
+func checkPoolPreconditions(ctx context.Context, pgCfg sharedcfg.PostgresConfig, env sharedcfg.Environment) error {
+	if ctx == nil {
+		return fmt.Errorf("%w: context must not be nil", domain.ErrInvalidArgument)
+	}
+	if err := errors.Join(pgCfg.Validate(), pgCfg.ValidateForEnvironment(env)); err != nil {
+		return fmt.Errorf("validate postgres configuration: %w", err)
+	}
+	return nil
+}
+
+func openVerifiedPool(ctx context.Context, poolCfg *pgxpool.Config, pgCfg sharedcfg.PostgresConfig) (*pgxpool.Pool, error) {
 	pool, err := pgxpool.NewWithConfig(ctx, poolCfg)
 	if err != nil {
 		return nil, fmt.Errorf("create postgres pool: %w", err)
 	}
-
 	pingCtx, cancel := context.WithTimeout(ctx, pgCfg.ConnectTimeout)
 	defer cancel()
 	if pingErr := pool.Ping(pingCtx); pingErr != nil {
@@ -89,12 +97,21 @@ func assemblePoolConfig(
 	if err != nil {
 		return nil, err
 	}
-
 	poolCfg, err := pgxpool.ParseConfig(connInput)
 	if err != nil {
 		return nil, fmt.Errorf("parse postgres connection configuration: %w", domain.ErrInvalidArgument)
 	}
+	applyPoolSettings(poolCfg, pgCfg)
 
+	tlsCfg, tlsErr := postgresTLSConfig(pgCfg, env, encCfg, poolCfg.ConnConfig.Host)
+	if tlsErr != nil {
+		return nil, tlsErr
+	}
+	poolCfg.ConnConfig.TLSConfig = tlsCfg
+	return poolCfg, nil
+}
+
+func applyPoolSettings(poolCfg *pgxpool.Config, pgCfg sharedcfg.PostgresConfig) {
 	poolCfg.MinConns = pgCfg.MinConns
 	poolCfg.MaxConns = pgCfg.MaxConns
 	poolCfg.MaxConnLifetime = pgCfg.MaxConnLifetime
@@ -102,15 +119,6 @@ func assemblePoolConfig(
 	poolCfg.HealthCheckPeriod = pgCfg.HealthCheckPeriod
 	poolCfg.ConnConfig.ConnectTimeout = pgCfg.ConnectTimeout
 	applyRuntimeParams(poolCfg.ConnConfig, pgCfg.ApplicationName)
-
-	tlsCfg, tlsErr := postgresTLSConfig(pgCfg, env, encCfg, poolCfg.ConnConfig.Host)
-	if tlsErr != nil {
-		return nil, tlsErr
-	}
-	if tlsCfg != nil {
-		poolCfg.ConnConfig.TLSConfig = tlsCfg
-	}
-	return poolCfg, nil
 }
 
 func formatPoolConnInput(pgCfg sharedcfg.PostgresConfig) (string, error) {
@@ -121,26 +129,23 @@ func formatPoolConnInput(pgCfg sharedcfg.PostgresConfig) (string, error) {
 		return "", fmt.Errorf("%w: invalid postgres port %d", domain.ErrInvalidArgument, pgCfg.Port)
 	}
 
-	var sb strings.Builder
-	writeKV := func(k, v string) {
-		if sb.Len() > 0 {
-			sb.WriteByte(' ')
-		}
-		esc := strings.NewReplacer(`\`, `\\`, `'`, `\'`).Replace(v)
-		sb.WriteString(k)
-		sb.WriteString("='")
-		sb.WriteString(esc)
-		sb.WriteByte('\'')
+	tokens := []string{
+		formatConnKV("host", strings.TrimSpace(pgCfg.Host)),
+		formatConnKV("port", strconv.Itoa(pgCfg.Port)),
+		formatConnKV("dbname", strings.TrimSpace(pgCfg.Database)),
+		formatConnKV("user", strings.TrimSpace(pgCfg.User)),
 	}
-	writeKV("host", strings.TrimSpace(pgCfg.Host))
-	writeKV("port", strconv.Itoa(pgCfg.Port))
-	writeKV("dbname", strings.TrimSpace(pgCfg.Database))
-	writeKV("user", strings.TrimSpace(pgCfg.User))
 	if !pgCfg.Password.IsEmpty() {
-		writeKV("password", pgCfg.Password.Expose())
+		tokens = append(tokens, formatConnKV("password", pgCfg.Password.Expose()))
 	}
-	writeKV("sslmode", "disable")
-	return sb.String(), nil
+	tokens = append(tokens, formatConnKV("sslmode", "disable"))
+	return strings.Join(tokens, " "), nil
+}
+
+var connValueEscaper = strings.NewReplacer(`\`, `\\`, `'`, `\'`)
+
+func formatConnKV(key, val string) string {
+	return key + "='" + connValueEscaper.Replace(val) + "'"
 }
 
 func applyRuntimeParams(connCfg *pgx.ConnConfig, appName string) {
@@ -164,22 +169,30 @@ func postgresTLSConfig(
 	encCfg sharedcfg.EncryptionConfig,
 	host string,
 ) (*tls.Config, error) {
-	mode := strings.ToLower(strings.TrimSpace(pgCfg.SSLMode))
-	if !env.IsCloud() && (mode == "" || mode == "disable" || mode == "allow" || mode == "prefer") {
+	needTLS, skipVerify := resolvePostgresTLSPolicy(env, pgCfg.SSLMode, pgCfg.SSLRootCertFile)
+	if !needTLS {
 		return nil, nil
 	}
-
-	caPath := strings.TrimSpace(pgCfg.SSLRootCertFile)
-	cfg, err := sharedcfg.BuildClientTLSConfig(env, encCfg.ApplyTLSPolicy(sharedcfg.TLSFileOptions{
-		CAFile:             caPath,
-		InsecureSkipVerify: !env.IsCloud() && mode == "require" && caPath == "",
+	tlsOpts := encCfg.ApplyTLSPolicy(sharedcfg.TLSFileOptions{
+		CAFile:             strings.TrimSpace(pgCfg.SSLRootCertFile),
+		InsecureSkipVerify: skipVerify,
 		MinVersion:         pgCfg.TLSMinVersion,
 		ServerName:         strings.TrimSpace(host),
-	}))
+	})
+	cfg, err := sharedcfg.BuildClientTLSConfig(env, tlsOpts)
 	if err != nil {
 		return nil, fmt.Errorf("build postgres PQ TLS 1.3 config: %w", err)
 	}
 	return cfg, nil
+}
+
+func resolvePostgresTLSPolicy(env sharedcfg.Environment, sslMode, rootCertFile string) (bool, bool) {
+	mode := strings.ToLower(strings.TrimSpace(sslMode))
+	if !env.IsCloud() && (mode == "" || mode == "disable" || mode == "allow" || mode == "prefer") {
+		return false, false
+	}
+	skipVerify := !env.IsCloud() && mode == "require" && strings.TrimSpace(rootCertFile) == ""
+	return true, skipVerify
 }
 
 func withTx(ctx context.Context, pool txBeginner, isoLevel pgx.TxIsoLevel, fn func(ctx context.Context, tx pgx.Tx) error) error {
@@ -204,19 +217,25 @@ func mapPGError(err error) error {
 	if errors.Is(err, pgx.ErrNoRows) {
 		return fmt.Errorf("%w: %w", domain.ErrNotFound, err)
 	}
-	var pgErr *pgconn.PgError
-	if !errors.As(err, &pgErr) {
+	pgErr, ok := errors.AsType[*pgconn.PgError](err)
+	if !ok {
 		return err
 	}
+	return translatePGErrorCode(pgErr, err)
+}
 
-	switch pgErr.Code {
-	case "23505":
-		return fmt.Errorf("%w: %s", domain.ErrConflict, pgErr.ConstraintName)
-	case "23514", "23503":
-		return fmt.Errorf("%w: %s", domain.ErrFailedPrecondition, pgErr.ConstraintName)
-	case "42501":
+func translatePGErrorCode(pgErr *pgconn.PgError, fallback error) error {
+	if pgErr.Code == "42501" {
 		return fmt.Errorf("%w: insufficient database privilege", domain.ErrPermissionDenied)
-	default:
-		return err
 	}
+	if sentinel, mapped := pgCodeSentinels[pgErr.Code]; mapped {
+		return fmt.Errorf("%w: %s", sentinel, pgErr.ConstraintName)
+	}
+	return fallback
+}
+
+var pgCodeSentinels = map[string]error{
+	"23505": domain.ErrConflict,
+	"23514": domain.ErrFailedPrecondition,
+	"23503": domain.ErrFailedPrecondition,
 }
