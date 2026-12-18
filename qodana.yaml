@@ -139,6 +139,17 @@ profile:
         - "services/website-service/internal/service/clients.go"
         - "services/website-service/internal/service/website_service.go"
         - "services/website-service/internal/transport/website_handler.go"
+        # Main binary build-metadata vars injected via Makefile `-ldflags -X`
+        # and exported internal API/DI types in services/chat-world-registry
+        # required by golangci-lint (`revive` unexported-return) and integration tests.
+        - "services/chat-world-registry/cmd/chat-world-registry/main.go"
+        - "services/chat-world-registry/internal/config/config.go"
+        - "services/chat-world-registry/internal/repository/keys.go"
+        - "services/chat-world-registry/internal/repository/migrate.go"
+        - "services/chat-world-registry/internal/service/bootstrap.go"
+        - "services/chat-world-registry/internal/service/clients.go"
+        - "services/chat-world-registry/internal/service/registry_service.go"
+        - "services/chat-world-registry/internal/transport/registry_handler.go"
     # Idiomatic Go value types (like stdlib time.Time / netip.Addr) must define
     # value receivers for String/LogValue/Value/Marshal* and pointer receivers
     # for Scan/Unmarshal*.
