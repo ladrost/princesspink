@@ -71,8 +71,7 @@ github.com/kylelemons/godebug v1.1.0 h1:RPNrshWIDI6G2gRW9EHilWtl7Z6Sb1BR0xunSBf0
 github.com/kylelemons/godebug v1.1.0/go.mod h1:9/0rRGxNHcop5bhtWyNeEfOS8JIWk580+fNqagV/RAw=
 github.com/ladrost/princesspink/libs/config v0.1.2 h1:AuIbGiEFbBrw3anBlDXVyQykWHl1L6JF4SkADmffgSI=
 github.com/ladrost/princesspink/libs/config v0.1.2/go.mod h1:1J5R2bCyDQuQfcp6noh/mzNLRLxrYdgMiJZinAiURIY=
-github.com/ladrost/princesspink/libs/crypto v0.1.3 h1:qPoKYwORwbZpYKiLB3vkmx0qsSJ8G4Akqtjp3f2s9bo=
-github.com/ladrost/princesspink/libs/crypto v0.1.3/go.mod h1:Hr5VyrNRBCE+QcHyka9VdH+MxZ6WADejI31rP5LB4h0=
+github.com/ladrost/princesspink/libs/crypto v0.1.4 h1:gOjO+qQW37ToK7RLKHV3CxLv+ADLvtJ//0zC1D7daow=
 github.com/ladrost/princesspink/libs/crypto v0.1.4/go.mod h1:Hr5VyrNRBCE+QcHyka9VdH+MxZ6WADejI31rP5LB4h0=
 github.com/ladrost/princesspink/libs/logging v0.1.5 h1:FVTX6uLd7VGA0BP37PMZABFgWuUXbU6LquYCO5b6HoI=
 github.com/ladrost/princesspink/libs/logging v0.1.5/go.mod h1:QY22iXICMJf9GBeKq9UO1IF3lpzQkpjS9krBGOrygN8=
