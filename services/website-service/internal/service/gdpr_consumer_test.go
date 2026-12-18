@@ -6,15 +6,16 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nats-io/nats.go/jetstream"
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/anypb"
+
 	commonv1 "github.com/ladrost/princesspink/libs/proto/gen/go/princesspink/common/v1"
 	useradminv1 "github.com/ladrost/princesspink/libs/proto/gen/go/princesspink/useradmin/v1"
 	"github.com/ladrost/princesspink/libs/uuid"
 	svccfg "github.com/ladrost/princesspink/services/website-service/internal/config"
 	"github.com/ladrost/princesspink/services/website-service/internal/domain"
 	"github.com/ladrost/princesspink/services/website-service/internal/service"
-	"github.com/nats-io/nats.go/jetstream"
-	"google.golang.org/protobuf/proto"
-	"google.golang.org/protobuf/types/known/anypb"
 )
 
 type stubJetStream struct {

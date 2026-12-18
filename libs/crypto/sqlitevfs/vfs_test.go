@@ -14,9 +14,10 @@ import (
 	"sync"
 	"testing"
 
+	"modernc.org/sqlite/vfs"
+
 	ppcrypto "github.com/ladrost/princesspink/libs/crypto"
 	"github.com/ladrost/princesspink/libs/crypto/sqlitevfs"
-	"modernc.org/sqlite/vfs"
 )
 
 func mustDEK(t *testing.T) []byte {

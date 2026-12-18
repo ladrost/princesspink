@@ -129,13 +129,13 @@ PrincessPink's security posture is documented in [`docs/Concept.md`](docs/Concep
 Contributors and operators can run our local Go and container vulnerability checks anytime using the root [`Makefile`](Makefile):
 
 ```bash
-# Install Go security and lint tools (govulncheck, golangci-lint, buf)
+# Install Go security and lint tools (goimports, govulncheck, golangci-lint, buf)
 make tools
 
 # Scan Go modules for reachable known vulnerabilities (Go Vulnerability Database)
 make vuln
 
-# Run the full quality & security gate (fmt-check, vet, lint, test-race, vuln)
+# Run the full quality & security gate (fmt-check, goimports-check, vet, lint, test-gate, vuln)
 make check
 
 # Run JetBrains Qodana static analysis (requires Qodana CLI)

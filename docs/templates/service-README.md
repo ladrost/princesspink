@@ -109,7 +109,7 @@ All operational settings load via typed `libs/config` (`config.Load`) with paire
 Run all Linux-only quality gates from the repository root (`GOOS=linux` enforced by root [`Makefile`](../../Makefile)):
 
 ```bash
-# Full CI quality gate (fmt-check, vet, lint, test-cover [70%–90% coverage + -race], vuln)
+# Full CI quality gate (fmt-check, goimports-check, vet, lint, test-cover [70%–90% coverage + -race], vuln)
 GOWORK=off make check SERVICE=<service-name>
 
 # Run Linux race-enabled tests and enforce 70%–90% statement coverage

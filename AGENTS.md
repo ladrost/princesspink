@@ -254,19 +254,20 @@ Always use the root `Makefile` (ADR-0008) to build, lint, scan, and test so loca
 ### 6.1 Required Linters & Analyzers
 
 1. **`gofmt -s`** (`make fmt`, `make fmt-check`) — Enforces canonical Go formatting, simplification, and Go 1.19+ doc comment formatting.
-2. **`go vet`** (`make vet`) — Catches suspicious constructs, `printf` mismatches, and lock copying.
-3. **`golangci-lint` v2** (`make lint`) — Primary Go meta-linter suite configured in root [`.golangci.yml`](.golangci.yml), enforcing compulsory source code documentation ([ADR-0014](docs/architecture/ADR-0014-compulsory-go-and-open-source-source-code-documentation.md): `godoclint`, `revive` `exported`/`package-comments`/`comment-spacings`, `staticcheck` including `ST1000`/`ST1020`–`ST1022`, `godot`, `testableexamples`, `goheader` SPDX BSD-3-Clause check, `misspell`, `dupword`, and `nolintlint` requiring specific linter + justification) alongside `errcheck`, `govet`, `gosec`, `sloglint`, `spancheck`, `promlinter`, `protogetter`, and `containedctx`.
-4. **JetBrains Qodana (`qodana-go`, native mode)** (`make qodana`) — **Additional static analysis linter & License Audit gate** configured in root [`qodana.yaml`](qodana.yaml) (`withinDocker: false`, `qodana.recommended`, `failThreshold: 0`, `raiseLicenseProblems: true`, `failureConditions.dependencyLicenses: {failOnProhibited: true, failOnUnknown: true}`) with explicit third-party license audit (`CheckDependencyLicenses`) and compulsory Go doc inspections (`GoExportedElementShouldHaveComment`, `GoCommentStart`, `GoCommentLeadingSpace`):
+2. **`goimports`** (`make goimports`, `make goimports-check`) — Organizes imports into three clean blocks (`stdlib`, third-party, `github.com/ladrost/princesspink/...` via `-local github.com/ladrost/princesspink`), removes unused imports, and verifies import formatting on non-generated Go files.
+3. **`go vet`** (`make vet`) — Catches suspicious constructs, `printf` mismatches, and lock copying.
+4. **`golangci-lint` v2** (`make lint`) — Primary Go meta-linter suite configured in root [`.golangci.yml`](.golangci.yml), enforcing compulsory source code documentation ([ADR-0014](docs/architecture/ADR-0014-compulsory-go-and-open-source-source-code-documentation.md): `godoclint`, `revive` `exported`/`package-comments`/`comment-spacings`, `staticcheck` including `ST1000`/`ST1020`–`ST1022`, `godot`, `testableexamples`, `goheader` SPDX BSD-3-Clause check, `misspell`, `dupword`, and `nolintlint` requiring specific linter + justification) alongside `errcheck`, `govet`, `gosec`, `sloglint`, `spancheck`, `promlinter`, `protogetter`, and `containedctx`.
+5. **JetBrains Qodana (`qodana-go`, native mode)** (`make qodana`) — **Additional static analysis linter & License Audit gate** configured in root [`qodana.yaml`](qodana.yaml) (`withinDocker: false`, `qodana.recommended`, `failThreshold: 0`, `raiseLicenseProblems: true`, `failureConditions.dependencyLicenses: {failOnProhibited: true, failOnUnknown: true}`) with explicit third-party license audit (`CheckDependencyLicenses`) and compulsory Go doc inspections (`GoExportedElementShouldHaveComment`, `GoCommentStart`, `GoCommentLeadingSpace`):
    - Runs automatically on Linux GitHub Actions CI (`.github/workflows/ci.yml` `qodana` job, `failThreshold: 0`, SARIF upload to GitHub Code Scanning), and locally via **`make qodana`** (always invoke via `make qodana`, not bare `qodana`, so `Makefile` resolves `$(go env GOBIN)` / `$(go env GOPATH)/bin` and `~/.local/bin` on `PATH` and loads `QODANA_TOKEN` from gitignored `.local/secrets/qodana-token` via `QODANA_TOKEN_FILE`), or via JetBrains GoLand (`Tools | Qodana`).
    - Install/update the pinned Linux CLI (`v2026.3.2`) via **`make tools-qodana`** (SHA-256 verified)—**never** use `go install github.com/JetBrains/qodana-cli@latest`, which installs obsolete May 2022 `v1.1.1` as `qodana-cli` lacking native mode (`--within-docker`) and `--only-directory`. Never read, print, log, or commit `.local/secrets/qodana-token`.
    - Complements `golangci-lint` with deep cross-file GoLand/IDE dataflow, nil-dereference, unused-symbol, concurrency, error-handling, documentation, and dependency-license compliance inspections (enforcing `BSD-3-Clause` compatibility; never weaken `licenseRules` to allow copyleft licenses globally).
    - Generated Protobuf bindings (`libs/proto/gen`), build binaries (`bin`), coverage output (`.coverage`), and local secrets (`.local`) are excluded in `qodana.yaml`.
    - Fix reported Qodana warnings at the root cause; do not suppress inspections with `//noinspection` unless there is a documented, unavoidable false positive.
-5. **`go doc`** (`make doc`) — Renders package documentation and verified executable examples (`go doc -all -ex`) across workspace modules (or `MODULE=<path>` / `SERVICE=<name>`).
-6. **`govulncheck`** (`make vuln`) — Scans Go dependencies for reachable known vulnerabilities.
-7. **`buf`** (`make proto-lint`, `make proto-breaking`, `make proto-gen-check`) — Enforces Protobuf `STANDARD` + `COMMENTS` lint rules ([ADR-0005](docs/architecture/ADR-0005-shared-grpc-protobuf-contracts.md), [ADR-0014](docs/architecture/ADR-0014-compulsory-go-and-open-source-source-code-documentation.md)), backward compatibility against `.git#branch=main,subdir=libs/proto`, and clean generated diffs under `libs/proto/gen/go/`.
-8. **`trivy`** (`make docker-scan`) — Scans built container images for `HIGH` and `CRITICAL` vulnerabilities.
-9. **Service Statement Coverage Gate (`make test-cover`, `make test-gate`)** — Enforces an automated **`70.0%–90.0%` statement test coverage band** (`SERVICE_COVER_MIN=70.0`, `SERVICE_COVER_MAX=90.0`, atomic coverage under `-race -count=1`) across **every existing and future microservice under `services/*`** (automatically invoked inside `make test-gate`, `make check`, and `.github/workflows/ci.yml` when `matrix.kind == 'service'`, while `libs/*` and `tools/*` run `make test-race`):
+6. **`go doc`** (`make doc`) — Renders package documentation and verified executable examples (`go doc -all -ex`) across workspace modules (or `MODULE=<path>` / `SERVICE=<name>`).
+7. **`govulncheck`** (`make vuln`) — Scans Go dependencies for reachable known vulnerabilities.
+8. **`buf`** (`make proto-lint`, `make proto-breaking`, `make proto-gen-check`) — Enforces Protobuf `STANDARD` + `COMMENTS` lint rules ([ADR-0005](docs/architecture/ADR-0005-shared-grpc-protobuf-contracts.md), [ADR-0014](docs/architecture/ADR-0014-compulsory-go-and-open-source-source-code-documentation.md)), backward compatibility against `.git#branch=main,subdir=libs/proto`, and clean generated diffs under `libs/proto/gen/go/`.
+9. **`trivy`** (`make docker-scan`) — Scans built container images for `HIGH` and `CRITICAL` vulnerabilities.
+10. **Service Statement Coverage Gate (`make test-cover`, `make test-gate`)** — Enforces an automated **`70.0%–90.0%` statement test coverage band** (`SERVICE_COVER_MIN=70.0`, `SERVICE_COVER_MAX=90.0`, atomic coverage under `-race -count=1`) across **every existing and future microservice under `services/*`** (automatically invoked inside `make test-gate`, `make check`, and `.github/workflows/ci.yml` when `matrix.kind == 'service'`, while `libs/*` and `tools/*` run `make test-race`):
    - Every human developer and AI coding agent creating or modifying any microservice under `services/*` **must** pass `make test-cover SERVICE=<name>` and `GOWORK=off make check SERVICE=<name>` strictly within **`[70.0%, 90.0%]`** before merge.
    - **Why both lower and upper bounds apply:** Coverage below `70.0%` leaves domain invariants, RBAC/security guards, and error paths under-tested, while coverage above `90.0%` is rejected to prevent test bloat, brittle trivial-getter/mock overfitting, and inflated CI runtimes across dozens of services.
    - Write fast, high-signal, deterministic tests using thin consumer-side interfaces at repository/client boundaries and avoid repeating heavy cryptographic loops (such as repeated 64 MiB Argon2id runs) across high-level service/transport suites while preserving full real-primitive tests in crypto packages. Never game or bypass the range by overriding `SERVICE_COVER_MIN`/`SERVICE_COVER_MAX`, deleting valid tests solely to drop below `90.0%`, weakening assertions, or adding fake stubs.
@@ -277,14 +278,18 @@ Always use the root `Makefile` (ADR-0008) to build, lint, scan, and test so loca
 # List all targets
 make help
 
-# Install pinned core Go tools (golangci-lint v2, govulncheck, buf)
+# Install pinned core Go tools (goimports, golangci-lint v2, govulncheck, buf)
 make tools
 
 # Optional: install pinned Linux Qodana CLI (SHA-256 verified; do not use `go install ...qodana-cli@latest`)
 make tools-qodana
 
-# Full standard CI quality gate (fmt-check, vet, lint, test-gate [services/*: test-cover 70%–90% + -race; libs/* & tools/*: test-race], vuln)
+# Full standard CI quality gate (fmt-check, goimports-check, vet, lint, test-gate [services/*: test-cover 70%–90% + -race; libs/* & tools/*: test-race], vuln)
 make check
+
+# Organize & verify Go imports separately (uses -local github.com/ladrost/princesspink)
+make goimports
+make goimports-check
 
 # Scoped quality gate for one shared library or microservice
 make check MODULE=libs/uuid

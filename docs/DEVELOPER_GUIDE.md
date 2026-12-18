@@ -137,7 +137,7 @@ Root [`Makefile`](../Makefile) enforces this mechanically:
 | **Go** | **1.27.5+** (`go 1.27.5`, `GO_VERSION: '1.27.5'`, `GOWORK=off` in CI) | Compiler, native PQ stdlib (`crypto/mlkem`, `crypto/mldsa`, `crypto/hpke`, `crypto/hkdf`), `gofmt`, `go vet`, `go test`, `go doc`, `pprof` |
 | **Git** | 2.38+ | Version control, branch workflow, scoped release tags |
 | **GNU `make` & Bash** | GNU Make 4+, Bash 5+ | Canonical multi-module automation ([`Makefile`](../Makefile)) |
-| **Go CLI tools (`make tools`)** | `golangci-lint` v2, `govulncheck`, `buf` | Linting (`.golangci.yml`), CVE reachability, Protobuf lint/breaking/codegen |
+| **Go CLI tools (`make tools`)** | `goimports`, `golangci-lint` v2, `govulncheck`, `buf` | Three-group import formatting (`-local github.com/ladrost/princesspink`), linting (`.golangci.yml`), CVE reachability, Protobuf lint/breaking/codegen |
 | **Docker Engine + Compose** | Current stable *(Phase 1+)* | Local `postgres:19-alpine`, disk-encrypted NATS JetStream, Testcontainers, Linux OCI builds |
 | **JetBrains Qodana CLI** | Optional *(recommended; pinned `v2026.3.2` via `make tools-qodana`)* | Cross-file GoLand static analysis & doc checks ([`qodana.yaml`](../qodana.yaml)) — **do not** use `go install github.com/JetBrains/qodana-cli@latest` (see [§9.3](#93-static-analysis-linting--security-gates-golangciyml-qodanayaml)) |
 | **Trivy** | Optional *(Phase 1+)* | Container image vulnerability scanning (`HIGH`, `CRITICAL`) |
@@ -154,7 +154,7 @@ git remote add upstream https://github.com/ladrost/princesspink.git
 # 2. Discover all self-documented Makefile targets
 make help
 
-# 3. Install pinned Go developer tools (govulncheck, golangci-lint v2, buf)
+# 3. Install pinned Go developer tools (goimports, govulncheck, golangci-lint v2, buf)
 make tools
 export PATH="$(go env GOPATH)/bin:$PATH"
 
@@ -186,7 +186,7 @@ make deps           # Downloads and verifies standalone module checksums (`go mo
 
 - **JetBrains GoLand (Primary Recommended IDE):**
   - Run `make work-use` once after cloning if you want GoLand to index all `libs/` and `services/` together via a local gitignored `go.work`, or open individual module directories.
-  - Enable **Actions on Save**: `Reformat code` + `gofmt -s` (`Tools | Actions on Save`).
+  - Enable **Actions on Save**: `Reformat code` + `Optimize imports` / `goimports -local github.com/ladrost/princesspink` + `gofmt -s` (`Tools | Actions on Save`).
   - Point **Qodana** (`Tools | Qodana`) to root [`qodana.yaml`](../qodana.yaml) (which runs `bootstrap: make deps` without needing `go.work`) to catch cross-file dataflow, nil-dereference, concurrency, and `ADR-0014` Go doc issues before pushing. For CLI and JetBrains Junie runs, install the pinned Linux binary via `make tools-qodana` and store your Qodana Cloud project token in gitignored `.local/secrets/qodana-token` (see [§9.3](#93-static-analysis-linting--security-gates-golangciyml-qodanayaml)).
   - On Windows/macOS hosts, use GoLand's **WSL2** or **Dev Containers / Docker** Go SDK & Run Target so builds and tests execute strictly inside Linux (`ADR-0023`).
 - **VS Code (`gopls`):**
@@ -207,7 +207,7 @@ make setup-verify                          # Run Stage 8 health, PG 19+, encrypt
 make build SERVICE=user-admin              # Static Linux binary -> bin/user-admin (with VERSION -ldflags)
 make test-cover SERVICE=user-admin         # Linux -race -count=1 tests + 70%–90% service coverage gate
 make test-race SERVICE=user-admin          # Linux race-detector unit & Example* tests (without coverage report)
-GOWORK=off make check SERVICE=user-admin   # CI-parity standalone fmt-check, vet, lint, test-cover (70%–90%), vuln
+GOWORK=off make check SERVICE=user-admin   # CI-parity standalone fmt-check, goimports-check, vet, lint, test-cover (70%–90%), vuln
 
 # Reset local state cleanly (ENVIRONMENT=local only) or stop containers:
 make setup-reset-local                     # Wipe volumes to verify clean greenfield bootstrap
@@ -474,7 +474,7 @@ Pair every container with Kubernetes security hardening: `runAsNonRoot: true`, `
 
 Follow [Effective Go](https://go.dev/doc/effective_go) and [Go Code Review Comments](https://go.dev/wiki/CodeReviewComments):
 
-- **Formatting (`gofmt -s`):** Run `make fmt` before every commit. Group imports cleanly into three blocks separated by blank lines: (1) standard library, (2) third-party packages, (3) `github.com/ladrost/princesspink/...` workspace packages.
+- **Formatting (`gofmt -s` & `goimports`):** Run `make fmt` and `make goimports` before every commit. `make goimports` runs `goimports -local github.com/ladrost/princesspink` to group imports cleanly into three blocks separated by blank lines: (1) standard library, (2) third-party packages, (3) `github.com/ladrost/princesspink/...` workspace packages.
 - **Cohesive, Clear Packages:** Name packages after what they *provide*, never generic junk drawers (`util`, `helpers`, `common`, `models`, `misc`). Keep package names short, singular, lowercase nouns (`fertility`, `lineage`, `transfer`, `clock`). Avoid stutter: write `lineage.Tree`, not `lineage.LineageTree`.
 - **Flat, Readable Control Flow:** Return early on errors and guard clauses; keep the happy path aligned to the left margin. Prefer clarity over cleverness or unnecessary generics/reflection.
 - **Zero Mutable Package Globals:** Never rely on package-level mutable state (`var globalDB`, `slog.Default()`). Inject every dependency explicitly through constructors (`NewService(...)`) so tests run cleanly with `t.Parallel()`.
@@ -1154,7 +1154,9 @@ func TestMendelianABOCohortDistribution(t *testing.T) {
 Run the complete local CI gate before every pull request:
 
 ```bash
-make check                 # fmt-check -> vet -> lint -> test-gate (services: test-cover 70%–90%; libs/tools: test-race) -> vuln
+make check                 # fmt-check -> goimports-check -> vet -> lint -> test-gate (services: test-cover 70%–90%; libs/tools: test-race) -> vuln
+make goimports             # Organize imports (-local github.com/ladrost/princesspink) & format non-generated Go files
+make goimports-check       # Verify import organization & formatting without modifying files
 make check MODULE=libs/uuid # Fast scoped gate for a single shared library
 make check SERVICE=<name>  # Fast scoped gate for a single microservice (enforces 70%–90% coverage)
 make test-cover SERVICE=<name> # Standalone -race -count=1 + HTML report & 70%–90% service coverage check
