@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-12-19
+
+### Fixed
+
+- bumped `libs/crypto` to [`v0.1.5`](https://github.com/ladrost/princesspink/compare/libs/crypto/v0.1.4...libs/crypto/v0.1.5)
+
 ## [0.1.1] - 2026-12-18
 
 - Bumped libs/crypto to `v0.1.4`
