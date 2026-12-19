@@ -4,7 +4,7 @@
 # Triggers strictly on service-scoped Git tags `<service>/v<MAJOR.MINOR.PATCH>`
 # (explicitly excluding `libs/*/v*` and `tools/*/v*` Go submodule tags so
 # library/tool releases never initiate container builds) or via `workflow_dispatch`
-# (single service, comma-separated list, `tagged` on HEAD, or `all`).
+# (single service, comma-separated list, `tagged` on HEAD history, or `all`).
 #
 # Note: GitHub silently drops `push`/`create` tag events if >3 tags are pushed
 # in a single `git push`. Always push tags via `make tag-push` (1 tag per push),
@@ -23,12 +23,12 @@ on:
   workflow_dispatch:
     inputs:
       service:
-        description: "Service name (e.g. 'user-admin'), comma-separated list, 'tagged' (all services whose <svc>/v<VERSION> tag points to HEAD), or 'all'"
+        description: "Service name (e.g. 'user-admin'), comma-separated list, 'tagged' (services whose <svc>/v<VERSION> tag is reachable from HEAD with unchanged service tree), or 'all'"
         required: true
         type: string
         default: 'user-admin'
       publish_tagged:
-        description: 'When true on the default branch, allow ACR push and registry attestation for services whose <svc>/v<VERSION> tag already points to HEAD (recovers >3-tag push misses)'
+        description: 'When true on the default branch, allow ACR push and registry attestation for services whose <svc>/v<VERSION> tag is reachable from HEAD with an unchanged service tree (recovers >3-tag push misses)'
         required: false
         type: boolean
         default: false
@@ -75,10 +75,50 @@ jobs:
           set -euo pipefail
 
           head_sha="$(git rev-parse HEAD)"
-          git_commit="$(git rev-parse --short HEAD)"
+          head_short="$(git rev-parse --short HEAD)"
           build_date="$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
           services=()
           tag_version=""
+          raw_input=""
+
+          # Verify whether `<svc>/v<ver>` is reachable from HEAD and has zero
+          # post-tag edits in `services/<svc>` (plus `data/` when copied by Dockerfile).
+          evaluate_release_tag() {
+            local svc="$1"
+            local svc_ver="$2"
+            local head_oid="$3"
+            local svc_dir="services/${svc}"
+            local tag_ref="refs/tags/${svc}/v${svc_ver}"
+
+            TAG_EVAL_COMMIT=""
+            TAG_EVAL_RELEASABLE="false"
+            TAG_EVAL_REASON=""
+
+            local resolved_sha
+            resolved_sha="$(git rev-parse --verify --quiet "${tag_ref}^{commit}" || true)"
+            if [[ -z "${resolved_sha}" ]]; then
+              TAG_EVAL_REASON="tag '${svc}/v${svc_ver}' does not exist"
+              return 0
+            fi
+
+            if ! git merge-base --is-ancestor "${resolved_sha}" "${head_oid}"; then
+              TAG_EVAL_REASON="tag '${svc}/v${svc_ver}' (${resolved_sha}) is not an ancestor of HEAD (${head_oid})"
+              return 0
+            fi
+
+            local diff_paths=("${svc_dir}")
+            if [[ -f "${svc_dir}/Dockerfile" ]] && grep -Eq '(^|[[:space:]])data/' "${svc_dir}/Dockerfile"; then
+              diff_paths+=("data")
+            fi
+
+            if ! git diff --quiet "${resolved_sha}" "${head_oid}" -- "${diff_paths[@]}"; then
+              TAG_EVAL_REASON="'${diff_paths[*]}' changed between tag '${svc}/v${svc_ver}' (${resolved_sha}) and HEAD (${head_oid}); bump ${svc_dir}/VERSION and create a new release tag"
+              return 0
+            fi
+
+            TAG_EVAL_COMMIT="${resolved_sha}"
+            TAG_EVAL_RELEASABLE="true"
+          }
 
           if [[ "${EVENT_NAME}" == "push" ]]; then
             if [[ "${REF_NAME}" == libs/* || "${REF_NAME}" == tools/* ]]; then
@@ -127,13 +167,15 @@ jobs:
                     echo "::error::Invalid SemVer '${svc_ver}' in ${ver_file}." >&2
                     exit 1
                   fi
-                  tag_sha="$(git rev-parse --verify --quiet "refs/tags/${svc}/v${svc_ver}^{commit}" || true)"
-                  if [[ -n "${tag_sha}" && "${tag_sha}" == "${head_sha}" ]]; then
+                  evaluate_release_tag "${svc}" "${svc_ver}" "${head_sha}"
+                  if [[ "${TAG_EVAL_RELEASABLE}" == "true" ]]; then
                     services+=("${svc}")
+                  elif [[ "${TAG_EVAL_REASON}" != *"does not exist" ]]; then
+                    echo "::warning::Skipping '${svc}' for service=tagged: ${TAG_EVAL_REASON}."
                   fi
                 done
                 if [[ "${#services[@]}" -eq 0 ]]; then
-                  echo "::error::No services have a release tag '<service>/v<VERSION>' pointing to HEAD (${head_sha})." >&2
+                  echo "::error::No services have a release tag '<service>/v<VERSION>' reachable from HEAD (${head_sha}) with an unchanged service tree." >&2
                   exit 1
                 fi
               fi
@@ -204,18 +246,23 @@ jobs:
               exit 1
             fi
 
-            tag_sha="$(git rev-parse --verify --quiet "refs/tags/${service}/v${file_version}^{commit}" || true)"
-            tag_matches_head="false"
-            if [[ -n "${tag_sha}" && "${tag_sha}" == "${head_sha}" ]]; then
-              tag_matches_head="true"
-            fi
+            evaluate_release_tag "${service}" "${file_version}" "${head_sha}"
 
-            if [[ "${EVENT_NAME}" != "push" && "${INPUT_PUBLISH_TAGGED}" == "true" && "${tag_matches_head}" != "true" ]]; then
-              echo "::error::Cannot enable publish_tagged=true for '${service}': tag '${service}/v${file_version}' does not point to HEAD (${head_sha})." >&2
+            if [[ "${EVENT_NAME}" != "push" && "${INPUT_PUBLISH_TAGGED}" == "true" && "${TAG_EVAL_RELEASABLE}" != "true" ]]; then
+              hint=""
+              if [[ "${raw_input}" == "all" && "${TAG_EVAL_REASON}" == *"does not exist" ]]; then
+                hint=" (use service='tagged' to release only already-tagged services)"
+              fi
+              echo "::error::Cannot enable publish_tagged=true for '${service}': ${TAG_EVAL_REASON}${hint}." >&2
               exit 1
             fi
 
-            records+=("${service}|${file_version}|${git_commit}|${build_date}|${service}/v${file_version}|${tag_matches_head}")
+            target_git_commit="${head_short}"
+            if [[ "${TAG_EVAL_RELEASABLE}" == "true" && -n "${TAG_EVAL_COMMIT}" ]]; then
+              target_git_commit="$(git rev-parse --short "${TAG_EVAL_COMMIT}")"
+            fi
+
+            records+=("${service}|${file_version}|${target_git_commit}|${build_date}|${service}/v${file_version}|${TAG_EVAL_RELEASABLE}")
           done
 
           targets_json="$(
@@ -229,14 +276,14 @@ jobs:
               line = raw.strip()
               if not line:
                   continue
-              svc, ver, sha, dt, tag, matches = line.split("|", 5)
+              svc, ver, sha, dt, tag, releasable = line.split("|", 5)
               items.append({
                   "service": svc,
                   "version": ver,
                   "git_commit": sha,
                   "build_date": dt,
                   "release_tag": tag,
-                  "tag_matches_head": matches,
+                  "tag_is_releasable": releasable,
               })
           if not items:
               sys.exit("No release targets resolved.")
@@ -562,7 +609,7 @@ jobs:
         env:
           SERVICE_NAME: ${{ matrix.target.service }}
           SERVICE_VERSION: ${{ matrix.target.version }}
-          TAG_MATCHES_HEAD: ${{ matrix.target.tag_matches_head }}
+          TAG_IS_RELEASABLE: ${{ matrix.target.tag_is_releasable }}
           EVENT_NAME: ${{ github.event_name }}
           IS_DEFAULT_BRANCH: ${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
           PUBLISH_TAGGED: ${{ inputs.publish_tagged == true }}
@@ -589,7 +636,7 @@ jobs:
           elif [[ "${EVENT_NAME}" == "workflow_dispatch" \
              && "${PUBLISH_TAGGED}" == "true" \
              && "${IS_DEFAULT_BRANCH}" == "true" \
-             && "${TAG_MATCHES_HEAD}" == "true" ]]; then
+             && "${TAG_IS_RELEASABLE}" == "true" ]]; then
             allow_publish="true"
           fi
 
