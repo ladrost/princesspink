@@ -195,7 +195,8 @@ help: ## Display this help message
 	@printf "  make versions                             # List all libs/*, services/* & tools/* modules and semantic versions\n"
 	@printf "  make tag MODULE=libs/uuid                 # Create Go submodule tag (libs/<name>/v<VERSION>)\n"
 	@printf "  make tag MODULE=tools/refdata             # Create tool Go submodule tag (tools/<name>/v<VERSION>)\n"
-	@printf "  make tag SERVICE=user-admin               # Create service release tag (<service>/v<VERSION>)\n\n"
+	@printf "  make tag SERVICE=user-admin               # Create service release tag (<service>/v<VERSION>)\n"
+	@printf "  make tag-push [SERVICE=user-admin]        # Push release tag(s) 1-by-1 to avoid GitHub's 3-tag push limit\n\n"
 
 # ------------------------------------------------------------------------------
 # Go Workspace & Dependencies
@@ -765,6 +766,9 @@ versions: ## List all discovered libs/*, services/*, and tools/* modules with th
 		exit 1; \
 	fi
 
+REMOTE  ?= origin
+DRY_RUN ?= 0
+
 .PHONY: tag
 tag: ## Create annotated tag ('libs/<name>/v<VERSION>', 'tools/<name>/v<VERSION>', or '<service>/v<VERSION>')
 	@if [ -z "$(SCOPE_MODULE)" ]; then \
@@ -804,12 +808,99 @@ tag: ## Create annotated tag ('libs/<name>/v<VERSION>', 'tools/<name>/v<VERSION>
 	fi; \
 	echo "==> Creating Git tag $$tag"; \
 	git tag -a "$$tag" -m "Release $$label v$$ver"; \
-	echo "Next step: push the tag once verified on main (for example: git push origin $$tag)."; \
+	echo "Next step: push individually once verified on $(REMOTE)/main via 'make tag-push $(if $(SERVICE_NAME),SERVICE=$(SERVICE_NAME),MODULE=$(SCOPE_MODULE))' (or 'git push $(REMOTE) $$tag')."; \
+	echo "WARNING: Never push more than 3 tags in a single 'git push' (for example 'git push --tags'); GitHub silently skips tag workflow triggers when >3 tags are pushed at once."; \
 	if [ "$$is_lib" -eq 1 ]; then \
 		echo "WARNING: Published Go module tags recorded in sum.golang.org are permanently immutable — never delete or force-move '$$tag' after pushing; bump $$ver_file for any follow-up change."; \
 	else \
 		echo "WARNING: Published release tags are immutable — never delete or force-move '$$tag' after pushing; bump $$ver_file for any follow-up release."; \
 	fi
+
+.PHONY: tag-push
+tag-push: ## Push local SemVer tag(s) one-by-one to REMOTE (prevents GitHub's >3-tag event drop; supports MODULE=, SERVICE=, DRY_RUN=1)
+	@remote="$(strip $(REMOTE))"; \
+	if [ -z "$$remote" ] || [ "$$(printf '%s\n' "$$remote" | wc -w)" -ne 1 ]; then \
+		echo "Error: invalid REMOTE='$(REMOTE)'." >&2; \
+		exit 1; \
+	fi; \
+	if ! git remote get-url "$$remote" >/dev/null 2>&1; then \
+		echo "Error: Git remote '$$remote' is not configured." >&2; \
+		exit 1; \
+	fi; \
+	semver_re='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$$'; \
+	candidate_tags=(); \
+	untagged_count=0; \
+	if [ -n "$(SCOPE_MODULE)" ]; then \
+		ordered_mods=("$(SCOPE_MODULE)"); \
+	else \
+		ordered_mods=($(LIBS_MODULES) $(TOOLS_MODULES) $(SERVICE_MODULES)); \
+	fi; \
+	if [ "$${#ordered_mods[@]}" -eq 0 ]; then \
+		echo "No Go modules found under libs/, services/, or tools/."; \
+		exit 0; \
+	fi; \
+	for mod in "$${ordered_mods[@]}"; do \
+		if [ ! -f "$$mod/go.mod" ]; then \
+			echo "Error: Go module not found at $$mod/go.mod." >&2; \
+			exit 1; \
+		fi; \
+		ver_file="$$mod/VERSION"; \
+		if [ ! -f "$$ver_file" ]; then \
+			echo "Error: $$ver_file not found." >&2; \
+			exit 1; \
+		fi; \
+		line_count="$$(awk 'END { print NR }' "$$ver_file")"; \
+		ver="$$(tr -d '\r\n' < "$$ver_file")"; \
+		if [ "$$line_count" -ne 1 ] || [[ ! "$$ver" =~ $$semver_re ]]; then \
+			echo "Error: invalid semantic version in $$ver_file (expected single-line MAJOR.MINOR.PATCH)." >&2; \
+			exit 1; \
+		fi; \
+		if [[ "$$mod" == libs/* || "$$mod" == tools/* ]]; then \
+			tag="$$mod/v$$ver"; \
+		else \
+			tag="$${mod#services/}/v$$ver"; \
+		fi; \
+		if git rev-parse --verify --quiet "refs/tags/$$tag" >/dev/null; then \
+			candidate_tags+=("$$tag"); \
+		elif [ -n "$(SCOPE_MODULE)" ]; then \
+			echo "Error: local tag '$$tag' does not exist (run 'make tag $(if $(SERVICE_NAME),SERVICE=$(SERVICE_NAME),MODULE=$(SCOPE_MODULE))' first)." >&2; \
+			exit 1; \
+		else \
+			untagged_count=$$((untagged_count + 1)); \
+			echo "==> [tag-push] skipping $$tag (not tagged locally yet)"; \
+		fi; \
+	done; \
+	if [ "$${#candidate_tags[@]}" -eq 0 ]; then \
+		echo "No local release tags found to push."; \
+		exit 0; \
+	fi; \
+	remote_refs="$$(git ls-remote --tags "$$remote")"; \
+	pushed_count=0; \
+	already_count=0; \
+	for tag in "$${candidate_tags[@]}"; do \
+		local_oid="$$(git rev-parse "refs/tags/$$tag^{}")"; \
+		remote_oid="$$(printf '%s\n' "$$remote_refs" | awk -v t="$$tag" ' \
+			$$2 == ("refs/tags/" t "^{}") { peeled = $$1 } \
+			$$2 == ("refs/tags/" t) { direct = $$1 } \
+			END { print (peeled != "" ? peeled : direct) }')"; \
+		if [ -n "$$remote_oid" ]; then \
+			if [ "$$remote_oid" != "$$local_oid" ]; then \
+				echo "Error: remote tag '$$tag' on $$remote points to $$remote_oid while local tag points to $$local_oid. Never delete or force-move published tags!" >&2; \
+				exit 1; \
+			fi; \
+			already_count=$$((already_count + 1)); \
+			echo "==> [tag-push] already on $$remote: $$tag"; \
+			continue; \
+		fi; \
+		if [ "$(DRY_RUN)" = "1" ]; then \
+			echo "==> [tag-push] [dry-run] git push $$remote refs/tags/$$tag"; \
+		else \
+			echo "==> [tag-push] pushing $$tag to $$remote (1 tag per push)"; \
+			git push "$$remote" "refs/tags/$$tag"; \
+		fi; \
+		pushed_count=$$((pushed_count + 1)); \
+	done; \
+	echo "==> [tag-push] summary: pushed=$$pushed_count, already_on_remote=$$already_count, untagged_locally=$$untagged_count"
 
 # ------------------------------------------------------------------------------
 # Containers (ACR / AKS) & Local Development

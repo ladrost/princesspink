@@ -1301,7 +1301,7 @@ GitHub Actions workflows under `.github/workflows/` ([`ADR-0009`](architecture/A
        ```bash
        make versions                           # Verify all libs/* & services/* SemVer files and tags
        make tag MODULE=libs/config             # Creates annotated tag `libs/config/v0.1.1`
-       git push origin libs/config/v0.1.1      # Publishes immutable Go submodule tag
+       make tag-push MODULE=libs/config        # Pushes immutable Go submodule tag (or `git push origin libs/config/v0.1.1`)
        ```
     3. *PR 2 — Consumer Adoption:* In each consuming `libs/*` or `services/*` module, update to the tagged release with zero `replace` directives and zero `v0.0.0-` internal pseudo-versions:
        ```bash
@@ -1319,9 +1319,12 @@ GitHub Actions workflows under `.github/workflows/` ([`ADR-0009`](architecture/A
     ```bash
     make versions                        # Inspect all libs/* & services/* versions and tags
     make tag SERVICE=user-admin          # Creates annotated tag `user-admin/v0.1.0`
-    git push origin user-admin/v0.1.0    # Triggers release-service.yml
+    make tag-push SERVICE=user-admin     # Pushes 1 tag per `git push` (triggers release-service.yml)
+    # Or push all unpushed local release tags safely 1-by-1:
+    make tag-push
     ```
-  - `release-service.yml` triggers strictly on service-scoped tags `<service>/v*.*.*` (explicitly excluding `libs/*/v*` Go submodule tags) or manual `workflow_dispatch` dry runs: verifies tag == `VERSION` and dated `CHANGELOG.md` section, rejects internal `libs/*` pseudo-versions, enforces Linux-only `distroless/static` packaging (`ADR-0023`), runs `make doc SERVICE=<svc>`, `make check SERVICE=<svc>`, and `make build SERVICE=<svc>`, builds a multi-arch (`linux/amd64,linux/arm64`) OCI image archive, gates both architectures on **Trivy** (`--severity HIGH,CRITICAL --exit-code 1` + SARIF uploads), generates SPDX JSON SBOMs, creates Sigstore SLSA build provenance & SBOM attestations (`actions/attest`), and pushes to private ACR via **keyless Azure OIDC** (`id-token: write` scoped strictly to the `publish` job; gracefully skipped in dry-run mode until Phase 5 provisions ACR and Azure OIDC secrets/vars). Zero Windows or macOS binaries are ever published.
+  - **GitHub 3-Tag-Per-Push Limit & Recovery:** GitHub silently drops `push`/`create` workflow trigger events whenever **more than 3 tags are pushed in a single `git push`** (such as `git push --tags` across 4+ services). Always use `make tag-push` (never `git push --tags`). If 4+ tags were already pushed together, **never** delete or force-move the published tags—instead run `.github/workflows/release-service.yml` via `workflow_dispatch` with `service=tagged` (or `service=all` / comma-separated services, plus `publish_tagged=true` on `main` once Phase 5 ACR is active).
+  - `release-service.yml` triggers strictly on service-scoped tags `<service>/v*.*.*` (explicitly excluding `libs/**`, `libs/*/v*`, `tools/**`, and `tools/*/v*` Go submodule tags) or manual `workflow_dispatch` (`user-admin`, comma-separated list, `tagged`, or `all`; dry-run by default unless `publish_tagged=true` on `main` with `<service>/v<VERSION>` pointing to `HEAD`): runs `prepare` → `verify` → `build-and-scan` → `publish`, verifies tag/`VERSION` and dated `CHANGELOG.md` section, rejects internal `libs/*` pseudo-versions, enforces Linux-only `distroless/static` packaging (`ADR-0023`), runs `make doc SERVICE=<svc>`, `make check SERVICE=<svc>`, and `make build SERVICE=<svc>`, builds a multi-arch (`linux/amd64,linux/arm64`) OCI image archive, gates both architectures on **Trivy** (`--severity HIGH,CRITICAL --exit-code 1` + SARIF uploads), generates SPDX JSON SBOMs, creates Sigstore SLSA build provenance & SBOM attestations (`actions/attest`), and pushes to private ACR via **keyless Azure OIDC** (`id-token: write` scoped strictly to the `publish` job; gracefully skipped in dry-run mode until Phase 5 provisions ACR and Azure OIDC secrets/vars). Zero Windows or macOS binaries are ever published.
 
 ### 10.4 Pre-PR Developer Definition of Done Checklist
 

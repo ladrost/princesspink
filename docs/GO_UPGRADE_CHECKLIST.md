@@ -145,13 +145,13 @@ Layer 3 (Microservices):               services/user-admin (all 6 libs/*)
        *(Or `-toolchain=go1.XX.Y` if keeping a lower `go` floor.)*
      - Update `libs/<name>/VERSION` (bump minor or patch SemVer, e.g. `0.1.2` → `0.1.3`), add a dated `## [<NEW_VER>] - YYYY-MM-DD` section + comparison links in `libs/<name>/CHANGELOG.md`, and update `Go Baseline` in `libs/<name>/README.md`.
      - Verify standalone: `GOWORK=off make check MODULE=libs/<name>` and `GOWORK=off make doc MODULE=libs/<name>`.
-     - Merge Layer 0 PR(s) to `main`, then create and push immutable Go submodule tags:
+     - Merge Layer 0 PR(s) to `main`, then create and push immutable Go submodule tags (using `make tag-push` so tags push 1-by-1 and never hit GitHub's >3-tag push limit):
        ```bash
        make versions
        make tag MODULE=libs/uuid
        make tag MODULE=libs/config
        make tag MODULE=libs/crypto
-       git push origin libs/uuid/v<VER> libs/config/v<VER> libs/crypto/v<VER>
+       make tag-push
        ```
      - Confirm Go proxy / VCS visibility before upgrading Layer 1 (`GOPROXY=https://proxy.golang.org GOWORK=off go list -m github.com/ladrost/princesspink/libs/config@v<VER>`).
 
@@ -172,7 +172,7 @@ Layer 3 (Microservices):               services/user-admin (all 6 libs/*)
        ```bash
        make tag MODULE=libs/logging
        make tag MODULE=libs/telemetry
-       git push origin libs/logging/v<VER> libs/telemetry/v<VER>
+       make tag-push
        ```
 
   3. **Layer 2 (`libs/proto`):**
@@ -190,7 +190,7 @@ Layer 3 (Microservices):               services/user-admin (all 6 libs/*)
      - Bump `libs/proto/{VERSION,CHANGELOG.md,README.md}`, verify `GOWORK=off make check MODULE=libs/proto`, merge to `main`, then tag and push:
        ```bash
        make tag MODULE=libs/proto
-       git push origin libs/proto/v<VER>
+       make tag-push MODULE=libs/proto
        ```
 
   4. **Layer 3 — All Microservices (`services/*/go.mod`, starting with `services/user-admin`):**
@@ -206,7 +206,7 @@ Layer 3 (Microservices):               services/user-admin (all 6 libs/*)
                            github.com/ladrost/princesspink/libs/uuid@v<NEW> && \
          GOWORK=off go mod tidy)
        ```
-     - Update `services/<svc>/CHANGELOG.md` (`[Unreleased]` or new release heading) and `services/<svc>/README.md` (`Go Baseline`). Remember: **never create `<service>/v<VERSION>` release Git tags inside feature PRs**—maintainers tag after merge via `make tag SERVICE=<svc>`.
+     - Update `services/<svc>/CHANGELOG.md` (`[Unreleased]` or new release heading) and `services/<svc>/README.md` (`Go Baseline`). Remember: **never create `<service>/v<VERSION>` release Git tags inside feature PRs**—maintainers tag after merge via `make tag SERVICE=<svc>` and push safely 1-by-1 via `make tag-push` (never `git push --tags` across 4+ services, as GitHub drops tag workflow triggers when >3 tags are pushed at once).
 
 - **Path B — Atomic Patch Toolchain Bump *(Allowed ONLY for same-minor security point releases with zero `libs/*` code/API edits, e.g., `1.27.4` → `1.27.5` in `#129`)*:**
   When only raising the patch baseline uniformly with no `libs/*` API changes, update `go` (and `toolchain` if staged) in every `libs/*/go.mod` and `services/*/go.mod` atomically and tidy standalone:
@@ -270,7 +270,7 @@ Audit and update all three Linux-only workflows (`ubuntu-latest`, `GOWORK: off`,
 | Workflow File | Keys / Steps to Update & Verify |
 | :--- | :--- |
 | **[`.github/workflows/ci.yml`](../.github/workflows/ci.yml)** | 1. Update header comment (`explicit Go 1.XX.Y`) and top-level `env.GO_VERSION: '1.XX.Y'` (keeping `env.GOWORK: off` and `env.GOOS: linux`).<br>2. Confirm `changes` job extracts `GOLANGCI_LINT_VERSION`, `GOVULNCHECK_VERSION`, and `BUF_VERSION` cleanly from [`Makefile`](../Makefile).<br>3. Verify `actions/setup-go` SHA pin in `go-check`, `proto`, `test-sim`, `test-integration`, and `qodana` jobs.<br>4. Verify `JetBrains/qodana-action` version (`args: --linter qodana-go --within-docker=false --fail-threshold 0 --print-problems`, `GOROOT: ${{ steps.go.outputs.GOROOT }}`) and update `primary-cache-key` / `additional-cache-key` prefix if bumping Qodana major (`qodana-2026.3-...`). |
-| **[`.github/workflows/release-service.yml`](../.github/workflows/release-service.yml)** | 1. Update top-level `env.GO_VERSION: '1.XX.Y'` (keeping `env.GOWORK: off`, `CGO_ENABLED: '0'`, `GOOS: linux`).<br>2. Verify `actions/setup-go`, `make tools` (`Makefile` tool pins), and `aquasecurity/trivy-action` (`v0.36.0` / Trivy `v0.77.0`) against `linux/amd64` + `linux/arm64` OCI archives.<br>3. Dry-run verify via GitHub Actions `workflow_dispatch` on `user-admin` after merge. |
+| **[`.github/workflows/release-service.yml`](../.github/workflows/release-service.yml)** | 1. Update top-level `env.GO_VERSION: '1.XX.Y'` (keeping `env.GOWORK: off`, `CGO_ENABLED: '0'`, `GOOS: linux`).<br>2. Verify `actions/setup-go`, `make tools` (`Makefile` tool pins), and `aquasecurity/trivy-action` (`v0.36.0` / Trivy `v0.77.0`) against `linux/amd64` + `linux/arm64` OCI archives.<br>3. Dry-run verify via GitHub Actions `workflow_dispatch` (`service=user-admin` or `service=all`) after merge. |
 | **[`.github/workflows/security.yml`](../.github/workflows/security.yml)** | 1. Update top-level `env.GO_VERSION: '1.XX.Y'` (keeping `env.GOWORK: off`, `CGO_ENABLED: '0'`, `GOOS: linux`).<br>2. Verify `govulncheck` job, `codeql` job (`github/codeql-action/init` & `analyze` with `languages: go`, `build-mode: manual`, executing `make deps` + `(cd "${mod}" && go build ./...)`), and `trivy-services` multi-arch build/scan.<br>3. Trigger `workflow_dispatch` on `main` after merge to confirm `govulncheck`, `codeql`, and `trivy-services` pass end-to-end. |
 | **[`.github/dependabot.yml`](../.github/dependabot.yml)** | Confirm weekly `gomod` (`/libs/*`, `/services/*`), `docker` (`/services/*`), and `github-actions` (`/`) update groups remain healthy and unblocked. |
 
@@ -406,7 +406,7 @@ After merging to `main`:
 
 - [ ] Confirm `.github/workflows/ci.yml` passes full-workspace fan-out (`changes`, `go-check`, `qodana`, `proto`, `test-sim`, `test-integration`, `ci`).
 - [ ] Run `.github/workflows/security.yml` via `workflow_dispatch` to validate `govulncheck`, `codeql`, and multi-arch `trivy-services`.
-- [ ] Run `.github/workflows/release-service.yml` via `workflow_dispatch` (e.g., `service=user-admin`) to validate Linux `amd64`/`arm64` multi-arch Buildx, Trivy gates, SPDX SBOMs, and Sigstore dry-run attestations.
+- [ ] Run `.github/workflows/release-service.yml` via `workflow_dispatch` (e.g., `service=user-admin` or `service=all`) to validate Linux `amd64`/`arm64` multi-arch Buildx, Trivy gates, SPDX SBOMs, and Sigstore dry-run attestations.
 
 ---
 
@@ -426,9 +426,9 @@ Choose the rollback path strictly based on whether immutable Git tags have been 
 
 1. **Revert Code & Tooling on `main` via PR:** Open a revert PR restoring the previous `go` / `toolchain` directives, `services/*/Dockerfile` `golang:<PREV_VER>-trixie` builder images, [`Makefile`](../Makefile) tool versions, [`.github/workflows/`](../.github/workflows/ci.yml) `GO_VERSION`, and documentation.
 2. **Forward-Tag Affected `libs/*` (Topological Order, Only If New `libs/*` Tags Were Already Pushed at the Regressing Go Version):**
-   - If the already-pushed `libs/<name>/v<TAG>` pins a higher `go` directive incompatible with the rolled-back toolchain, bump `libs/<name>/VERSION` to the next patch version (e.g., `0.1.3` → `0.1.4`), document the forward rollback in `libs/<name>/CHANGELOG.md`, update dependent `libs/*` pins layer by layer (`Layer 0 → Layer 1 → Layer 2`), merge, and push fresh tags via `make tag MODULE=libs/<name> && git push origin libs/<name>/v<NEW_VER>`.
+   - If the already-pushed `libs/<name>/v<TAG>` pins a higher `go` directive incompatible with the rolled-back toolchain, bump `libs/<name>/VERSION` to the next patch version (e.g., `0.1.3` → `0.1.4`), document the forward rollback in `libs/<name>/CHANGELOG.md`, update dependent `libs/*` pins layer by layer (`Layer 0 → Layer 1 → Layer 2`), merge, and push fresh tags 1-by-1 via `make tag MODULE=libs/<name> && make tag-push MODULE=libs/<name>`.
 3. **Forward-Release Affected Microservices:**
-   - Update `services/<svc>/go.mod` to the clean `libs/*` pins and prior `go` directive, bump `services/<svc>/VERSION` + `CHANGELOG.md`, verify `GOWORK=off make check SERVICE=<svc>`, `make docker-build`, and `make docker-scan`, merge, and tag `make tag SERVICE=<svc> && git push origin <svc>/v<NEW_VER>`.
+   - Update `services/<svc>/go.mod` to the clean `libs/*` pins and prior `go` directive, bump `services/<svc>/VERSION` + `CHANGELOG.md`, verify `GOWORK=off make check SERVICE=<svc>`, `make docker-build`, and `make docker-scan`, merge, and tag `make tag SERVICE=<svc> && make tag-push SERVICE=<svc>`.
 4. **Incident / Advisory Follow-Up:** Document root cause in the tracking GitHub Issue (or publish a GitHub Security Advisory per [`SECURITY.md`](../SECURITY.md) if rollback was security-driven) before re-attempting the upgrade.
 
 ---
