@@ -2,8 +2,13 @@
 # Scoped Per-Service Release Pipeline (ADR-0008, ADR-0009, ADR-0023, ADR-0024).
 #
 # Triggers strictly on service-scoped Git tags `<service>/v<MAJOR.MINOR.PATCH>`
-# (explicitly excluding `libs/*/v*` Go submodule tags so shared-library releases
-# never initiate container builds) or via manual `workflow_dispatch` dry runs.
+# (explicitly excluding `libs/*/v*` and `tools/*/v*` Go submodule tags so
+# library/tool releases never initiate container builds) or via `workflow_dispatch`
+# (single service, comma-separated list, `tagged` on HEAD, or `all`).
+#
+# Note: GitHub silently drops `push`/`create` tag events if >3 tags are pushed
+# in a single `git push`. Always push tags via `make tag-push` (1 tag per push),
+# or recover already-pushed tags on `main` via `workflow_dispatch` (`service=tagged`).
 
 name: Release Service
 
@@ -13,19 +18,26 @@ on:
       - '*/v*.*.*'
       - '!libs/**'
       - '!libs/*/v*'
+      - '!tools/**'
+      - '!tools/*/v*'
   workflow_dispatch:
     inputs:
       service:
-        description: 'Microservice directory name under services/ to dry-run verify, build, scan, and attest (never pushes to ACR)'
+        description: "Service name (e.g. 'user-admin'), comma-separated list, 'tagged' (all services whose <svc>/v<VERSION> tag points to HEAD), or 'all'"
         required: true
         type: string
         default: 'user-admin'
+      publish_tagged:
+        description: 'When true on the default branch, allow ACR push and registry attestation for services whose <svc>/v<VERSION> tag already points to HEAD (recovers >3-tag push misses)'
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: release-service-${{ inputs.service || github.ref_name }}
+  group: release-service-${{ github.event_name == 'push' && github.ref_name || ((inputs.service == 'all' || inputs.service == 'tagged' || contains(inputs.service, ',')) && 'dispatch-batch' || inputs.service) }}
   cancel-in-progress: false
 
 env:
@@ -36,17 +48,14 @@ env:
   DEFAULT_REGISTRY: 'princesspink.azurecr.io'
 
 jobs:
-  verify:
-    name: Verify Tag, Docs & Quality Gate
+  prepare:
+    name: Resolve Release Target(s) & Validate Metadata
     runs-on: ubuntu-latest
     permissions:
       contents: read
     outputs:
-      service: ${{ steps.meta.outputs.service }}
-      version: ${{ steps.meta.outputs.version }}
-      git_commit: ${{ steps.meta.outputs.git_commit }}
-      build_date: ${{ steps.meta.outputs.build_date }}
-      release_tag: ${{ steps.meta.outputs.release_tag }}
+      targets: ${{ steps.meta.outputs.targets }}
+      has_targets: ${{ steps.meta.outputs.has_targets }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -54,81 +63,207 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Validate service tag, VERSION, CHANGELOG & Linux-only Dockerfile
+      - name: Validate service tag(s), VERSION, CHANGELOG & Linux-only Dockerfile
         id: meta
         env:
           EVENT_NAME: ${{ github.event_name }}
           REF_NAME: ${{ github.ref_name }}
+          IS_DEFAULT_BRANCH: ${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
           INPUT_SERVICE: ${{ inputs.service }}
+          INPUT_PUBLISH_TAGGED: ${{ inputs.publish_tagged }}
         run: |
           set -euo pipefail
 
+          head_sha="$(git rev-parse HEAD)"
+          git_commit="$(git rev-parse --short HEAD)"
+          build_date="$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
+          services=()
+          tag_version=""
+
           if [[ "${EVENT_NAME}" == "push" ]]; then
-            if [[ "${REF_NAME}" == libs/* ]]; then
-              echo "::error::Library Go module tag '${REF_NAME}' must not trigger container release builds." >&2
+            if [[ "${REF_NAME}" == libs/* || "${REF_NAME}" == tools/* ]]; then
+              echo "::error::Library/tool Go module tag '${REF_NAME}' must not trigger container release builds." >&2
               exit 1
             fi
             if [[ ! "${REF_NAME}" =~ ^([a-z0-9][a-z0-9-]*)/v((0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*))$ ]]; then
               echo "::error::Invalid service release tag '${REF_NAME}'. Expected '<service>/vMAJOR.MINOR.PATCH'." >&2
               exit 1
             fi
-            service="${BASH_REMATCH[1]}"
+            services=("${BASH_REMATCH[1]}")
             tag_version="${BASH_REMATCH[2]}"
           else
-            service="${INPUT_SERVICE}"
-            if [[ -z "${service}" || "${service}" == "libs" || ! "${service}" =~ ^[a-z0-9][a-z0-9-]*$ ]]; then
-              echo "::error::Invalid service name '${service}'." >&2
+            if [[ "${INPUT_PUBLISH_TAGGED}" == "true" && "${IS_DEFAULT_BRANCH}" != "true" ]]; then
+              echo "::error::publish_tagged=true is only permitted when running workflow_dispatch from the repository default branch." >&2
               exit 1
             fi
-            tag_version=""
+
+            raw_input="$(printf '%s' "${INPUT_SERVICE}" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+            if [[ -z "${raw_input}" ]]; then
+              echo "::error::Input 'service' must not be empty." >&2
+              exit 1
+            fi
+
+            if [[ "${raw_input}" == "all" || "${raw_input}" == "tagged" ]]; then
+              mapfile -t all_services < <(
+                find services -mindepth 2 -maxdepth 2 -name go.mod 2>/dev/null \
+                  | sed -e 's|^services/||' -e 's|/go\.mod$||' \
+                  | sort -u
+              )
+              if [[ "${#all_services[@]}" -eq 0 ]]; then
+                echo "::error::No microservice modules found under services/." >&2
+                exit 1
+              fi
+              if [[ "${raw_input}" == "all" ]]; then
+                services=("${all_services[@]}")
+              else
+                for svc in "${all_services[@]}"; do
+                  ver_file="services/${svc}/VERSION"
+                  if [[ ! -s "${ver_file}" ]]; then
+                    echo "::error::Missing or empty '${ver_file}'." >&2
+                    exit 1
+                  fi
+                  svc_ver="$(tr -d '[:space:]' < "${ver_file}")"
+                  if [[ ! "${svc_ver}" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+                    echo "::error::Invalid SemVer '${svc_ver}' in ${ver_file}." >&2
+                    exit 1
+                  fi
+                  tag_sha="$(git rev-parse --verify --quiet "refs/tags/${svc}/v${svc_ver}^{commit}" || true)"
+                  if [[ -n "${tag_sha}" && "${tag_sha}" == "${head_sha}" ]]; then
+                    services+=("${svc}")
+                  fi
+                done
+                if [[ "${#services[@]}" -eq 0 ]]; then
+                  echo "::error::No services have a release tag '<service>/v<VERSION>' pointing to HEAD (${head_sha})." >&2
+                  exit 1
+                fi
+              fi
+            else
+              if [[ "${raw_input}" == *, ]]; then
+                echo "::error::Invalid trailing comma in service input '${INPUT_SERVICE}'." >&2
+                exit 1
+              fi
+              declare -A seen_services=()
+              IFS=',' read -ra raw_tokens <<< "${raw_input}"
+              for token in "${raw_tokens[@]}"; do
+                svc="$(printf '%s' "${token}" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+                if [[ -z "${svc}" || "${svc}" == "libs" || "${svc}" == "tools" || ! "${svc}" =~ ^[a-z0-9][a-z0-9-]*$ ]]; then
+                  echo "::error::Invalid service name '${svc}' in input '${INPUT_SERVICE}'." >&2
+                  exit 1
+                fi
+                if [[ -z "${seen_services[${svc}]+x}" ]]; then
+                  seen_services["${svc}"]=1
+                  services+=("${svc}")
+                fi
+              done
+              if [[ "${#services[@]}" -eq 0 ]]; then
+                echo "::error::No valid service names provided in '${INPUT_SERVICE}'." >&2
+                exit 1
+              fi
+            fi
           fi
 
-          service_dir="services/${service}"
-          for required in go.mod VERSION CHANGELOG.md README.md LICENSE Dockerfile; do
-            if [[ ! -s "${service_dir}/${required}" ]]; then
-              echo "::error::Missing or empty required release artifact '${service_dir}/${required}'." >&2
+          records=()
+          for service in "${services[@]}"; do
+            service_dir="services/${service}"
+            for required in go.mod VERSION CHANGELOG.md README.md LICENSE Dockerfile; do
+              if [[ ! -s "${service_dir}/${required}" ]]; then
+                echo "::error::Missing or empty required release artifact '${service_dir}/${required}'." >&2
+                exit 1
+              fi
+            done
+
+            line_count="$(awk 'END { print NR }' "${service_dir}/VERSION")"
+            file_version="$(tr -d '\r\n' < "${service_dir}/VERSION")"
+            if [[ "${line_count}" -ne 1 || ! "${file_version}" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+              echo "::error::Invalid single-line SemVer '${file_version}' in ${service_dir}/VERSION." >&2
               exit 1
             fi
+
+            if [[ -n "${tag_version}" && "${tag_version}" != "${file_version}" ]]; then
+              echo "::error::Release tag version '${tag_version}' does not match ${service_dir}/VERSION '${file_version}'." >&2
+              exit 1
+            fi
+
+            if ! grep -Eq "^## \[(${file_version})\] - [0-9]{4}-[0-9]{2}-[0-9]{2}$" "${service_dir}/CHANGELOG.md"; then
+              echo "::error::${service_dir}/CHANGELOG.md is missing a dated release section '## [${file_version}] - YYYY-MM-DD'." >&2
+              exit 1
+            fi
+
+            if grep -Eq 'github\.com/ladrost/princesspink/libs/[a-z0-9-]+[[:space:]]+v0\.0\.0-[0-9]{14}-[0-9a-f]+' "${service_dir}/go.mod"; then
+              echo "::error::${service_dir}/go.mod must pin tagged SemVer libs/* versions, not commit pseudo-versions (P1-25)." >&2
+              exit 1
+            fi
+
+            # Enforce ADR-0023 Linux-only distroless/static container packaging.
+            if grep -Eqi '(GOOS=windows|GOOS=darwin|mcr\.microsoft\.com/windows|nanoserver|\.exe([[:space:]"'\'']|$))' "${service_dir}/Dockerfile"; then
+              echo "::error::${service_dir}/Dockerfile violates ADR-0023 Linux-only binary policy." >&2
+              exit 1
+            fi
+            if ! grep -Fq 'distroless/static' "${service_dir}/Dockerfile"; then
+              echo "::error::${service_dir}/Dockerfile must target gcr.io/distroless/static runtime." >&2
+              exit 1
+            fi
+
+            tag_sha="$(git rev-parse --verify --quiet "refs/tags/${service}/v${file_version}^{commit}" || true)"
+            tag_matches_head="false"
+            if [[ -n "${tag_sha}" && "${tag_sha}" == "${head_sha}" ]]; then
+              tag_matches_head="true"
+            fi
+
+            if [[ "${EVENT_NAME}" != "push" && "${INPUT_PUBLISH_TAGGED}" == "true" && "${tag_matches_head}" != "true" ]]; then
+              echo "::error::Cannot enable publish_tagged=true for '${service}': tag '${service}/v${file_version}' does not point to HEAD (${head_sha})." >&2
+              exit 1
+            fi
+
+            records+=("${service}|${file_version}|${git_commit}|${build_date}|${service}/v${file_version}|${tag_matches_head}")
           done
 
-          file_version="$(tr -d '[:space:]' < "${service_dir}/VERSION")"
-          if [[ ! "${file_version}" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
-            echo "::error::Invalid SemVer '${file_version}' in ${service_dir}/VERSION." >&2
-            exit 1
-          fi
+          targets_json="$(
+            RECORDS="$(printf '%s\n' "${records[@]}")" python3 - <<'PY'
+          import json
+          import os
+          import sys
 
-          if [[ -n "${tag_version}" && "${tag_version}" != "${file_version}" ]]; then
-            echo "::error::Release tag version '${tag_version}' does not match ${service_dir}/VERSION '${file_version}'." >&2
-            exit 1
-          fi
+          items = []
+          for raw in os.environ["RECORDS"].splitlines():
+              line = raw.strip()
+              if not line:
+                  continue
+              svc, ver, sha, dt, tag, matches = line.split("|", 5)
+              items.append({
+                  "service": svc,
+                  "version": ver,
+                  "git_commit": sha,
+                  "build_date": dt,
+                  "release_tag": tag,
+                  "tag_matches_head": matches,
+              })
+          if not items:
+              sys.exit("No release targets resolved.")
+          print(json.dumps(items, separators=(",", ":")))
+          PY
+          )"
 
-          if ! grep -Eq "^## \[(${file_version})\] - [0-9]{4}-[0-9]{2}-[0-9]{2}$" "${service_dir}/CHANGELOG.md"; then
-            echo "::error::${service_dir}/CHANGELOG.md is missing a dated release section '## [${file_version}] - YYYY-MM-DD'." >&2
-            exit 1
-          fi
+          echo "Resolved release target(s): ${targets_json}"
+          echo "targets=${targets_json}" >> "${GITHUB_OUTPUT}"
+          echo "has_targets=true" >> "${GITHUB_OUTPUT}"
 
-          if grep -Eq 'github\.com/ladrost/princesspink/libs/[a-z0-9-]+[[:space:]]+v0\.0\.0-[0-9]{14}-[0-9a-f]+' "${service_dir}/go.mod"; then
-            echo "::error::${service_dir}/go.mod must pin tagged SemVer libs/* versions, not commit pseudo-versions (P1-25)." >&2
-            exit 1
-          fi
-
-          # Enforce ADR-0023 Linux-only distroless/static container packaging.
-          if grep -Eqi '(GOOS=windows|GOOS=darwin|mcr\.microsoft\.com/windows|nanoserver|\.exe([[:space:]"'\'']|$))' "${service_dir}/Dockerfile"; then
-            echo "::error::${service_dir}/Dockerfile violates ADR-0023 Linux-only binary policy." >&2
-            exit 1
-          fi
-          if ! grep -Fq 'distroless/static' "${service_dir}/Dockerfile"; then
-            echo "::error::${service_dir}/Dockerfile must target gcr.io/distroless/static runtime." >&2
-            exit 1
-          fi
-
-          git_commit="$(git rev-parse --short HEAD)"
-          build_date="$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
-          echo "service=${service}" >> "${GITHUB_OUTPUT}"
-          echo "version=${file_version}" >> "${GITHUB_OUTPUT}"
-          echo "git_commit=${git_commit}" >> "${GITHUB_OUTPUT}"
-          echo "build_date=${build_date}" >> "${GITHUB_OUTPUT}"
-          echo "release_tag=${service}/v${file_version}" >> "${GITHUB_OUTPUT}"
+  verify:
+    name: Verify Tag, Docs & Quality Gate (${{ matrix.target.service }})
+    needs: prepare
+    if: needs.prepare.outputs.has_targets == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        target: ${{ fromJSON(needs.prepare.outputs.targets) }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Set up Go ${{ env.GO_VERSION }}
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -153,32 +288,39 @@ jobs:
         run: make tools
 
       - name: Validate independent SemVer alignment
-        run: make versions SERVICE="${{ steps.meta.outputs.service }}"
+        run: make versions SERVICE="${{ matrix.target.service }}"
 
       - name: Render module documentation and examples
-        run: make doc SERVICE="${{ steps.meta.outputs.service }}"
+        run: make doc SERVICE="${{ matrix.target.service }}"
 
       - name: Run full scoped CI quality gate
-        run: make check SERVICE="${{ steps.meta.outputs.service }}"
+        run: make check SERVICE="${{ matrix.target.service }}"
 
       - name: Build static Linux binary and verify ELF linkage
         run: |
           set -euo pipefail
-          make build SERVICE="${{ steps.meta.outputs.service }}"
-          bin_info="$(file "bin/${{ steps.meta.outputs.service }}")"
+          make build SERVICE="${{ matrix.target.service }}"
+          bin_info="$(file "bin/${{ matrix.target.service }}")"
           echo "${bin_info}"
           if [[ "${bin_info}" != *"ELF"* || "${bin_info}" != *"statically linked"* ]]; then
-            echo "::error::Expected statically linked Linux ELF binary for bin/${{ steps.meta.outputs.service }}." >&2
+            echo "::error::Expected statically linked Linux ELF binary for bin/${{ matrix.target.service }}." >&2
             exit 1
           fi
 
   build-and-scan:
-    name: Build Multi-Arch Linux Image, Trivy Gate & SBOM
-    needs: verify
+    name: Build Multi-Arch Linux Image, Trivy Gate & SBOM (${{ matrix.target.service }})
+    needs:
+      - prepare
+      - verify
+    if: needs.prepare.outputs.has_targets == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read
       security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        target: ${{ fromJSON(needs.prepare.outputs.targets) }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -197,31 +339,31 @@ jobs:
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
-          file: services/${{ needs.verify.outputs.service }}/Dockerfile
+          file: services/${{ matrix.target.service }}/Dockerfile
           platforms: linux/amd64,linux/arm64
           pull: true
           sbom: true
           provenance: mode=max
-          cache-from: type=gha,scope=buildx-${{ needs.verify.outputs.service }}
-          cache-to: type=gha,mode=max,scope=buildx-${{ needs.verify.outputs.service }}
+          cache-from: type=gha,scope=buildx-${{ matrix.target.service }}
+          cache-to: type=gha,mode=max,scope=buildx-${{ matrix.target.service }}
           build-args: |
-            SERVICE_NAME=${{ needs.verify.outputs.service }}
-            SERVICE_VERSION=${{ needs.verify.outputs.version }}
-            GIT_COMMIT=${{ needs.verify.outputs.git_commit }}
-            BUILD_DATE=${{ needs.verify.outputs.build_date }}
+            SERVICE_NAME=${{ matrix.target.service }}
+            SERVICE_VERSION=${{ matrix.target.version }}
+            GIT_COMMIT=${{ matrix.target.git_commit }}
+            BUILD_DATE=${{ matrix.target.build_date }}
           labels: |
-            org.opencontainers.image.title=${{ needs.verify.outputs.service }}
-            org.opencontainers.image.version=${{ needs.verify.outputs.version }}
-            org.opencontainers.image.revision=${{ needs.verify.outputs.git_commit }}
-            org.opencontainers.image.created=${{ needs.verify.outputs.build_date }}
+            org.opencontainers.image.title=${{ matrix.target.service }}
+            org.opencontainers.image.version=${{ matrix.target.version }}
+            org.opencontainers.image.revision=${{ matrix.target.git_commit }}
+            org.opencontainers.image.created=${{ matrix.target.build_date }}
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.licenses=BSD-3-Clause
-          outputs: type=oci,dest=${{ runner.temp }}/oci-archive/${{ needs.verify.outputs.service }}-${{ needs.verify.outputs.version }}.oci.tar
+          outputs: type=oci,dest=${{ runner.temp }}/oci-archive/${{ matrix.target.service }}-${{ matrix.target.version }}.oci.tar
 
       - name: Extract OCI archive and verify strictly Linux multi-arch manifests
         run: |
           set -euo pipefail
-          oci_tar="${{ runner.temp }}/oci-archive/${{ needs.verify.outputs.service }}-${{ needs.verify.outputs.version }}.oci.tar"
+          oci_tar="${{ runner.temp }}/oci-archive/${{ matrix.target.service }}-${{ matrix.target.version }}.oci.tar"
           oci_dir="${{ runner.temp }}/oci-layout"
           mkdir -p "${oci_dir}"
           tar -xf "${oci_tar}" -C "${oci_dir}"
@@ -284,7 +426,7 @@ jobs:
         uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           sarif_file: ${{ runner.temp }}/trivy-linux-amd64.sarif
-          category: trivy-release-${{ needs.verify.outputs.service }}-linux-amd64
+          category: trivy-release-${{ matrix.target.service }}-linux-amd64
 
       - name: Gate on Trivy HIGH and CRITICAL CVEs (linux/amd64)
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
@@ -323,7 +465,7 @@ jobs:
         uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           sarif_file: ${{ runner.temp }}/trivy-linux-arm64.sarif
-          category: trivy-release-${{ needs.verify.outputs.service }}-linux-arm64
+          category: trivy-release-${{ matrix.target.service }}-linux-arm64
 
       - name: Gate on Trivy HIGH and CRITICAL CVEs (linux/arm64)
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
@@ -351,7 +493,7 @@ jobs:
           scan-type: image
           input: ${{ runner.temp }}/oci-layout
           format: spdx-json
-          output: ${{ runner.temp }}/sbom/${{ needs.verify.outputs.service }}-v${{ needs.verify.outputs.version }}-linux-amd64.spdx.json
+          output: ${{ runner.temp }}/sbom/${{ matrix.target.service }}-v${{ matrix.target.version }}-linux-amd64.spdx.json
           version: v0.77.0
           cache: 'true'
           cache-dir: ${{ runner.temp }}/trivy-cache
@@ -364,7 +506,7 @@ jobs:
           scan-type: image
           input: ${{ runner.temp }}/oci-layout
           format: spdx-json
-          output: ${{ runner.temp }}/sbom/${{ needs.verify.outputs.service }}-v${{ needs.verify.outputs.version }}-linux-arm64.spdx.json
+          output: ${{ runner.temp }}/sbom/${{ matrix.target.service }}-v${{ matrix.target.version }}-linux-arm64.spdx.json
           version: v0.77.0
           cache: 'true'
           cache-dir: ${{ runner.temp }}/trivy-cache
@@ -372,30 +514,36 @@ jobs:
       - name: Upload verified multi-arch OCI archive
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ${{ needs.verify.outputs.service }}-v${{ needs.verify.outputs.version }}-oci
-          path: ${{ runner.temp }}/oci-archive/${{ needs.verify.outputs.service }}-${{ needs.verify.outputs.version }}.oci.tar
+          name: ${{ matrix.target.service }}-v${{ matrix.target.version }}-oci
+          path: ${{ runner.temp }}/oci-archive/${{ matrix.target.service }}-${{ matrix.target.version }}.oci.tar
           retention-days: 14
           if-no-files-found: error
 
       - name: Upload SPDX JSON SBOMs
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ${{ needs.verify.outputs.service }}-v${{ needs.verify.outputs.version }}-sbom
+          name: ${{ matrix.target.service }}-v${{ matrix.target.version }}-sbom
           path: ${{ runner.temp }}/sbom/*.spdx.json
           retention-days: 14
           if-no-files-found: error
 
   publish:
-    name: Attest Provenance/SBOM & Keyless ACR Push
+    name: Attest Provenance/SBOM & Keyless ACR Push (${{ matrix.target.service }})
     needs:
+      - prepare
       - verify
       - build-and-scan
+    if: needs.prepare.outputs.has_targets == 'true'
     runs-on: ubuntu-latest
     # Keyless OIDC token permission is scoped strictly to this publish job (ADR-0009).
     permissions:
       contents: read
       id-token: write
       attestations: write
+    strategy:
+      fail-fast: false
+      matrix:
+        target: ${{ fromJSON(needs.prepare.outputs.targets) }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -405,15 +553,19 @@ jobs:
       - name: Download verified OCI archive and SPDX SBOMs
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
+          pattern: ${{ matrix.target.service }}-v${{ matrix.target.version }}-*
           path: ${{ runner.temp }}/artifacts
           merge-multiple: true
 
       - name: Verify downloaded artifacts and evaluate Azure OIDC ACR readiness
         id: oidc
         env:
-          SERVICE_NAME: ${{ needs.verify.outputs.service }}
-          SERVICE_VERSION: ${{ needs.verify.outputs.version }}
+          SERVICE_NAME: ${{ matrix.target.service }}
+          SERVICE_VERSION: ${{ matrix.target.version }}
+          TAG_MATCHES_HEAD: ${{ matrix.target.tag_matches_head }}
           EVENT_NAME: ${{ github.event_name }}
+          IS_DEFAULT_BRANCH: ${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
+          PUBLISH_TAGGED: ${{ inputs.publish_tagged == true }}
           HAS_AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID != '' }}
           HAS_AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID != '' }}
           HAS_AZURE_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID != '' }}
@@ -431,7 +583,17 @@ jobs:
             fi
           done
 
-          if [[ "${EVENT_NAME}" == "push" \
+          allow_publish="false"
+          if [[ "${EVENT_NAME}" == "push" ]]; then
+            allow_publish="true"
+          elif [[ "${EVENT_NAME}" == "workflow_dispatch" \
+             && "${PUBLISH_TAGGED}" == "true" \
+             && "${IS_DEFAULT_BRANCH}" == "true" \
+             && "${TAG_MATCHES_HEAD}" == "true" ]]; then
+            allow_publish="true"
+          fi
+
+          if [[ "${allow_publish}" == "true" \
              && "${HAS_AZURE_CLIENT_ID}" == "true" \
              && "${HAS_AZURE_TENANT_ID}" == "true" \
              && "${HAS_AZURE_SUBSCRIPTION_ID}" == "true" \
@@ -449,7 +611,7 @@ jobs:
             echo "push_enabled=false" >> "${GITHUB_OUTPUT}"
             echo "login_server=${ACR_LOGIN_SERVER:-${DEFAULT_REGISTRY}}" >> "${GITHUB_OUTPUT}"
             echo "acr_name=dryrun" >> "${GITHUB_OUTPUT}"
-            if [[ "${EVENT_NAME}" == "workflow_dispatch" ]]; then
+            if [[ "${EVENT_NAME}" == "workflow_dispatch" && "${PUBLISH_TAGGED}" != "true" ]]; then
               echo "::notice::Dry-run workflow_dispatch execution; skipping Azure ACR push and running Sigstore artifact attestations."
             else
               echo "::notice::Azure ACR/OIDC not provisioned yet (Phase 5); skipping ACR push and running Sigstore dry-run attestations."
@@ -499,34 +661,34 @@ jobs:
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
-          file: services/${{ needs.verify.outputs.service }}/Dockerfile
+          file: services/${{ matrix.target.service }}/Dockerfile
           platforms: linux/amd64,linux/arm64
           push: true
           sbom: true
           provenance: mode=max
-          cache-from: type=gha,scope=buildx-${{ needs.verify.outputs.service }}
+          cache-from: type=gha,scope=buildx-${{ matrix.target.service }}
           build-args: |
-            SERVICE_NAME=${{ needs.verify.outputs.service }}
-            SERVICE_VERSION=${{ needs.verify.outputs.version }}
-            GIT_COMMIT=${{ needs.verify.outputs.git_commit }}
-            BUILD_DATE=${{ needs.verify.outputs.build_date }}
+            SERVICE_NAME=${{ matrix.target.service }}
+            SERVICE_VERSION=${{ matrix.target.version }}
+            GIT_COMMIT=${{ matrix.target.git_commit }}
+            BUILD_DATE=${{ matrix.target.build_date }}
           labels: |
-            org.opencontainers.image.title=${{ needs.verify.outputs.service }}
-            org.opencontainers.image.version=${{ needs.verify.outputs.version }}
-            org.opencontainers.image.revision=${{ needs.verify.outputs.git_commit }}
-            org.opencontainers.image.created=${{ needs.verify.outputs.build_date }}
+            org.opencontainers.image.title=${{ matrix.target.service }}
+            org.opencontainers.image.version=${{ matrix.target.version }}
+            org.opencontainers.image.revision=${{ matrix.target.git_commit }}
+            org.opencontainers.image.created=${{ matrix.target.build_date }}
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.licenses=BSD-3-Clause
-          tags: ${{ steps.oidc.outputs.login_server }}/${{ needs.verify.outputs.service }}:${{ needs.verify.outputs.version }}
+          tags: ${{ steps.oidc.outputs.login_server }}/${{ matrix.target.service }}:${{ matrix.target.version }}
 
       - name: Attest ACR image SLSA build provenance
         if: steps.oidc.outputs.push_enabled == 'true'
         id: attest-provenance-acr
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
-          subject-name: ${{ steps.oidc.outputs.login_server }}/${{ needs.verify.outputs.service }}
+          subject-name: ${{ steps.oidc.outputs.login_server }}/${{ matrix.target.service }}
           subject-digest: ${{ steps.push-acr.outputs.digest }}
-          subject-version: ${{ needs.verify.outputs.version }}
+          subject-version: ${{ matrix.target.version }}
           push-to-registry: true
 
       - name: Attest ACR image SPDX SBOM
@@ -534,10 +696,10 @@ jobs:
         id: attest-sbom-acr
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
-          subject-name: ${{ steps.oidc.outputs.login_server }}/${{ needs.verify.outputs.service }}
+          subject-name: ${{ steps.oidc.outputs.login_server }}/${{ matrix.target.service }}
           subject-digest: ${{ steps.push-acr.outputs.digest }}
-          subject-version: ${{ needs.verify.outputs.version }}
-          sbom-path: ${{ runner.temp }}/artifacts/${{ needs.verify.outputs.service }}-v${{ needs.verify.outputs.version }}-linux-amd64.spdx.json
+          subject-version: ${{ matrix.target.version }}
+          sbom-path: ${{ runner.temp }}/artifacts/${{ matrix.target.service }}-v${{ matrix.target.version }}-linux-amd64.spdx.json
           push-to-registry: true
 
       - name: Attest OCI archive SLSA build provenance (dry-run)
@@ -545,21 +707,21 @@ jobs:
         id: attest-provenance-dryrun
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
-          subject-path: ${{ runner.temp }}/artifacts/${{ needs.verify.outputs.service }}-${{ needs.verify.outputs.version }}.oci.tar
+          subject-path: ${{ runner.temp }}/artifacts/${{ matrix.target.service }}-${{ matrix.target.version }}.oci.tar
 
       - name: Attest OCI archive SPDX SBOM (dry-run)
         if: steps.oidc.outputs.push_enabled != 'true'
         id: attest-sbom-dryrun
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
-          subject-path: ${{ runner.temp }}/artifacts/${{ needs.verify.outputs.service }}-${{ needs.verify.outputs.version }}.oci.tar
-          sbom-path: ${{ runner.temp }}/artifacts/${{ needs.verify.outputs.service }}-v${{ needs.verify.outputs.version }}-linux-amd64.spdx.json
+          subject-path: ${{ runner.temp }}/artifacts/${{ matrix.target.service }}-${{ matrix.target.version }}.oci.tar
+          sbom-path: ${{ runner.temp }}/artifacts/${{ matrix.target.service }}-v${{ matrix.target.version }}-linux-amd64.spdx.json
 
       - name: Write release summary
         env:
-          SERVICE_NAME: ${{ needs.verify.outputs.service }}
-          SERVICE_VERSION: ${{ needs.verify.outputs.version }}
-          RELEASE_TAG: ${{ needs.verify.outputs.release_tag }}
+          SERVICE_NAME: ${{ matrix.target.service }}
+          SERVICE_VERSION: ${{ matrix.target.version }}
+          RELEASE_TAG: ${{ matrix.target.release_tag }}
           PUSH_ENABLED: ${{ steps.oidc.outputs.push_enabled }}
           LOGIN_SERVER: ${{ steps.oidc.outputs.login_server }}
           IMAGE_DIGEST: ${{ steps.push-acr.outputs.digest }}
