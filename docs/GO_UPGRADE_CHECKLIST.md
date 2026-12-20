@@ -109,6 +109,8 @@ Go 1.21+ separates two directives inside `go.mod`:
 
 Discover every standalone module dynamically (matching root [`Makefile`](../Makefile) and [`.github/workflows/ci.yml`](../.github/workflows/ci.yml)):
 
+> **Automation Shortcut:** Most mechanical edits in Sections 3.1–3.4 (`go.mod`, `VERSION`, `README.md`, `CHANGELOG.md`, `services/*/Dockerfile`, workflows, templates, `.golangci.yml`, and `qodana.yaml`) can be executed automatically via `make release-prep MODE=go-upgrade TARGET_GO=1.XX.Y` or GitHub Actions [`.github/workflows/prepare-release.yml`](../.github/workflows/prepare-release.yml) (see [`docs/RELEASE_AUTOMATION.md`](RELEASE_AUTOMATION.md)). Use the steps below to verify each wave and review flagged prose documentation (§3.7).
+
 ```bash
 find libs -name go.mod | sort
 find services -mindepth 2 -maxdepth 2 -name go.mod | sort

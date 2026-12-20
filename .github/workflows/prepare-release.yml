@@ -1,0 +1,284 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# Automated Multi-Module Release Preparation Workflow (ADR-0008, ADR-0009, ADR-0011, ADR-0023).
+#
+# Prepares VERSION, README.md, CHANGELOG.md, go.mod/go.sum, and Dockerfile
+# updates across all microservices (and optionally tools/* or libs/*) affected by
+# a shared library release, Go toolchain upgrade, or Dependabot dependency bump,
+# validates affected modules under GOWORK=off, and opens a ready-to-merge PR.
+#
+# After merging the generated PR, maintainers simply pull main and run:
+#   make tag-missing && make tag-push
+#
+# Optional repository secret:
+#   - RELEASE_PREP_TOKEN: fine-grained PAT used to open PRs that trigger downstream
+#     CI workflows automatically (falls back to GITHUB_TOKEN when unset).
+
+name: Prepare Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'Release preparation mode'
+        required: true
+        type: choice
+        default: 'lib-bump'
+        options:
+          - lib-bump
+          - go-upgrade
+          - sync-changed
+      libs:
+        description: "Library path(s) e.g. 'libs/crypto' or 'libs/crypto@0.1.5,libs/proto@0.2.3' or 'all' (mode=lib-bump)"
+        required: false
+        type: string
+        default: 'all'
+      go_version:
+        description: "Target Go version e.g. '1.28.0' or '1.27.6' (required when mode=go-upgrade)"
+        required: false
+        type: string
+        default: ''
+      bump:
+        description: 'Semantic version increment level'
+        required: true
+        type: choice
+        default: 'patch'
+        options:
+          - patch
+          - minor
+          - major
+      scope:
+        description: 'Target module scope to receive new versions'
+        required: true
+        type: choice
+        default: 'services'
+        options:
+          - services
+          - services,tools
+          - libs
+          - all
+      changelog_note:
+        description: 'Optional extra Keep a Changelog bullet line'
+        required: false
+        type: string
+        default: ''
+      issue_ref:
+        description: 'Optional issue/PR reference (e.g. #255)'
+        required: false
+        type: string
+        default: ''
+      run_checks:
+        description: 'Run GOWORK=off make check on every modified module before creating the PR'
+        required: false
+        type: boolean
+        default: true
+      dry_run:
+        description: 'Preview affected modules and diffs in Job Summary without creating a branch or PR'
+        required: false
+        type: boolean
+        default: true
+      output_mode:
+        description: 'Where to publish prepared commits when dry_run=false'
+        required: false
+        type: choice
+        default: 'pull-request'
+        options:
+          - pull-request
+          - branch-push
+
+permissions:
+  contents: read
+
+concurrency:
+  group: prepare-release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  GOOS: linux
+  GO_VERSION: '1.27.5'
+  GOWORK: off
+  CGO_ENABLED: '0'
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  prepare:
+    name: Prepare Multi-Module Versions
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Validate workflow inputs
+        env:
+          INPUT_MODE: ${{ inputs.mode }}
+          INPUT_LIBS: ${{ inputs.libs }}
+          INPUT_GO_VERSION: ${{ inputs.go_version }}
+        run: |
+          set -euo pipefail
+          if [[ "${INPUT_MODE}" == "go-upgrade" ]] && [[ -z "${INPUT_GO_VERSION// }" ]]; then
+            echo "::error::go_version is required when mode=go-upgrade (for example, '1.28.0')." >&2
+            exit 1
+          fi
+          if [[ "${INPUT_MODE}" == "lib-bump" ]] && [[ -z "${INPUT_LIBS// }" ]]; then
+            echo "::error::libs is required when mode=lib-bump (for example, 'libs/crypto' or 'all')." >&2
+            exit 1
+          fi
+
+      - name: Checkout repository with full tag history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          token: ${{ secrets.RELEASE_PREP_TOKEN || github.token }}
+
+      - name: Resolve effective Go toolchain version
+        id: go_meta
+        env:
+          INPUT_MODE: ${{ inputs.mode }}
+          INPUT_GO_VERSION: ${{ inputs.go_version }}
+          DEFAULT_GO_VERSION: ${{ env.GO_VERSION }}
+        run: |
+          set -euo pipefail
+          effective="${DEFAULT_GO_VERSION}"
+          if [[ "${INPUT_MODE}" == "go-upgrade" ]] && [[ -n "${INPUT_GO_VERSION// }" ]]; then
+            effective="${INPUT_GO_VERSION// /}"
+          fi
+          echo "version=${effective}" >> "${GITHUB_OUTPUT}"
+
+      - name: Set up Go ${{ steps.go_meta.outputs.version }}
+        id: go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ steps.go_meta.outputs.version }}
+          cache: true
+          cache-dependency-path: |
+            **/go.mod
+            **/go.sum
+
+      - name: Run tools/releaseprep
+        id: prep
+        env:
+          INPUT_MODE: ${{ inputs.mode }}
+          INPUT_LIBS: ${{ inputs.libs }}
+          INPUT_GO_VERSION: ${{ inputs.go_version }}
+          INPUT_BUMP: ${{ inputs.bump }}
+          INPUT_SCOPE: ${{ inputs.scope }}
+          INPUT_NOTE: ${{ inputs.changelog_note }}
+          INPUT_ISSUE: ${{ inputs.issue_ref }}
+          INPUT_DRY_RUN: ${{ inputs.dry_run }}
+          REPO_URL: ${{ github.server_url }}/${{ github.repository }}
+        run: |
+          set -euo pipefail
+          args=(
+            "${INPUT_MODE}"
+            --root "${GITHUB_WORKSPACE}"
+            --repo-url "${REPO_URL}"
+            --bump "${INPUT_BUMP}"
+            --scope "${INPUT_SCOPE}"
+          )
+          case "${INPUT_MODE}" in
+            lib-bump)
+              if [[ "${INPUT_LIBS}" == "all" ]]; then
+                args+=(--all-libs)
+              else
+                args+=(--lib "${INPUT_LIBS}")
+              fi
+              ;;
+            go-upgrade)
+              args+=(--go-version "${INPUT_GO_VERSION}")
+              ;;
+            sync-changed)
+              ;;
+          esac
+          if [[ -n "${INPUT_NOTE// }" ]]; then
+            args+=(--note "${INPUT_NOTE}")
+          fi
+          if [[ -n "${INPUT_ISSUE// }" ]]; then
+            args+=(--issue "${INPUT_ISSUE}")
+          fi
+          if [[ "${INPUT_DRY_RUN}" == "true" ]]; then
+            args+=(--dry-run)
+          fi
+
+          report_json="${RUNNER_TEMP}/releaseprep-report.json"
+          report_md="${RUNNER_TEMP}/releaseprep-report.md"
+
+          (
+            cd tools/releaseprep
+            GOWORK=off go run ./cmd/releaseprep "${args[@]}" \
+              --format json \
+              --report-file "${report_json}" \
+              --summary-file "${report_md}" >/dev/null
+          )
+
+          cat "${report_md}" >> "${GITHUB_STEP_SUMMARY}"
+
+          mapfile -t modified_mods < <(jq -r '.changes[].path' "${report_json}")
+          has_changes="false"
+          if [[ -n "$(git status --porcelain)" ]]; then
+            has_changes="true"
+          fi
+          echo "has_changes=${has_changes}" >> "${GITHUB_OUTPUT}"
+          echo "report_json=${report_json}" >> "${GITHUB_OUTPUT}"
+          echo "report_md=${report_md}" >> "${GITHUB_OUTPUT}"
+          echo "changed_count=${#modified_mods[@]}" >> "${GITHUB_OUTPUT}"
+
+      - name: Verify release metadata consistency
+        if: inputs.dry_run != true && steps.prep.outputs.has_changes == 'true'
+        run: |
+          set -euo pipefail
+          make versions
+          make release-verify
+
+      - name: Install Go verification tools for affected modules
+        if: inputs.dry_run != true && inputs.run_checks == true && steps.prep.outputs.has_changes == 'true'
+        run: |
+          set -euo pipefail
+          make tools
+
+      - name: Run GOWORK=off make check & make doc on every modified module
+        if: inputs.dry_run != true && inputs.run_checks == true && steps.prep.outputs.has_changes == 'true'
+        run: |
+          set -euo pipefail
+          mapfile -t modified_mods < <(jq -r '.changes[].path' "${{ steps.prep.outputs.report_json }}")
+          for mod in "${modified_mods[@]}"; do
+            echo "::group::Checking ${mod}"
+            make check "MODULE=${mod}"
+            make doc "MODULE=${mod}"
+            echo "::endgroup::"
+          done
+
+      - name: Commit, push branch, and optionally open Pull Request
+        if: inputs.dry_run != true && steps.prep.outputs.has_changes == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_PREP_TOKEN || github.token }}
+          HAS_CUSTOM_TOKEN: ${{ secrets.RELEASE_PREP_TOKEN != '' }}
+          INPUT_MODE: ${{ inputs.mode }}
+          INPUT_OUTPUT_MODE: ${{ inputs.output_mode }}
+          REPORT_MD: ${{ steps.prep.outputs.report_md }}
+          BASE_BRANCH: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          branch="chore/prepare-release-${INPUT_MODE}-${{ github.run_id }}-${{ github.run_attempt }}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -b "${branch}"
+          git add -A
+          git commit -m "chore(release): prepare ${INPUT_MODE} module versions"
+          git push -u origin "${branch}"
+
+          if [[ "${INPUT_OUTPUT_MODE}" == "pull-request" ]]; then
+            pr_url="$(gh pr create \
+              --base "${BASE_BRANCH}" \
+              --head "${branch}" \
+              --title "chore(release): prepare ${INPUT_MODE} module versions" \
+              --body-file "${REPORT_MD}")"
+            echo "Created Pull Request: ${pr_url}" >> "${GITHUB_STEP_SUMMARY}"
+            if [[ "${HAS_CUSTOM_TOKEN}" != "true" ]]; then
+              echo "::notice::PR created using default GITHUB_TOKEN. If branch protection requires CI checks to start automatically on bot-created PRs, push an empty commit or configure secrets.RELEASE_PREP_TOKEN."
+            fi
+          else
+            echo "Pushed preparation branch: \`${branch}\`" >> "${GITHUB_STEP_SUMMARY}"
+          fi
