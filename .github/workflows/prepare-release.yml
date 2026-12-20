@@ -12,6 +12,9 @@
 # Optional repository secret:
 #   - RELEASE_PREP_TOKEN: fine-grained PAT used to open PRs that trigger downstream
 #     CI workflows automatically (falls back to GITHUB_TOKEN when unset).
+#     Required permissions: Contents (Read & Write), Pull requests (Read & Write),
+#     plus Workflows (Read & Write) when running mode=go-upgrade (which edits
+#     .github/workflows/*.yml; GitHub's default GITHUB_TOKEN cannot push workflow edits).
 
 name: Prepare Release
 
@@ -116,15 +119,27 @@ jobs:
           INPUT_MODE: ${{ inputs.mode }}
           INPUT_LIBS: ${{ inputs.libs }}
           INPUT_GO_VERSION: ${{ inputs.go_version }}
+          INPUT_SCOPE: ${{ inputs.scope }}
+          INPUT_DRY_RUN: ${{ inputs.dry_run }}
+          HAS_CUSTOM_TOKEN: ${{ secrets.RELEASE_PREP_TOKEN != '' }}
         run: |
           set -euo pipefail
+          trimmed_libs="${INPUT_LIBS#"${INPUT_LIBS%%[![:space:]]*}"}"
+          trimmed_libs="${trimmed_libs%"${trimmed_libs##*[![:space:]]}"}"
           if [[ "${INPUT_MODE}" == "go-upgrade" ]] && [[ -z "${INPUT_GO_VERSION// }" ]]; then
             echo "::error::go_version is required when mode=go-upgrade (for example, '1.28.0')." >&2
             exit 1
           fi
-          if [[ "${INPUT_MODE}" == "lib-bump" ]] && [[ -z "${INPUT_LIBS// }" ]]; then
+          if [[ "${INPUT_MODE}" == "lib-bump" ]] && [[ -z "${trimmed_libs}" ]]; then
             echo "::error::libs is required when mode=lib-bump (for example, 'libs/crypto' or 'all')." >&2
             exit 1
+          fi
+          if [[ "${INPUT_MODE}" == "lib-bump" ]] && [[ "${trimmed_libs}" == "all" ]] && [[ "${INPUT_SCOPE}" == "libs" ]]; then
+            echo "::error::libs='all' with scope='libs' updates zero modules because all libs/* modules are treated as upstream targets; pass explicit upstream library path(s) (for example, 'libs/config') when scope='libs'." >&2
+            exit 1
+          fi
+          if [[ "${INPUT_MODE}" == "go-upgrade" ]] && [[ "${INPUT_DRY_RUN}" != "true" ]] && [[ "${HAS_CUSTOM_TOKEN}" != "true" ]]; then
+            echo "::warning::mode=go-upgrade modifies .github/workflows/*.yml files. Pushing workflow edits requires secrets.RELEASE_PREP_TOKEN with Workflows: Read & Write (GitHub's default GITHUB_TOKEN will reject workflow file pushes)."
           fi
 
       - name: Checkout repository with full tag history
@@ -178,16 +193,20 @@ jobs:
             --bump "${INPUT_BUMP}"
             --scope "${INPUT_SCOPE}"
           )
+          trimmed_libs="${INPUT_LIBS#"${INPUT_LIBS%%[![:space:]]*}"}"
+          trimmed_libs="${trimmed_libs%"${trimmed_libs##*[![:space:]]}"}"
+          trimmed_go_ver="${INPUT_GO_VERSION#"${INPUT_GO_VERSION%%[![:space:]]*}"}"
+          trimmed_go_ver="${trimmed_go_ver%"${trimmed_go_ver##*[![:space:]]}"}"
           case "${INPUT_MODE}" in
             lib-bump)
-              if [[ "${INPUT_LIBS}" == "all" ]]; then
+              if [[ "${trimmed_libs}" == "all" ]]; then
                 args+=(--all-libs)
               else
-                args+=(--lib "${INPUT_LIBS}")
+                args+=(--lib "${trimmed_libs}")
               fi
               ;;
             go-upgrade)
-              args+=(--go-version "${INPUT_GO_VERSION}")
+              args+=(--go-version "${trimmed_go_ver}")
               ;;
             sync-changed)
               ;;
@@ -215,7 +234,7 @@ jobs:
 
           cat "${report_md}" >> "${GITHUB_STEP_SUMMARY}"
 
-          mapfile -t modified_mods < <(jq -r '.changes[].path' "${report_json}")
+          mapfile -t modified_mods < <(jq -r '(.changes // [])[].path' "${report_json}")
           has_changes="false"
           if [[ -n "$(git status --porcelain)" ]]; then
             has_changes="true"
@@ -242,13 +261,15 @@ jobs:
         if: inputs.dry_run != true && inputs.run_checks == true && steps.prep.outputs.has_changes == 'true'
         run: |
           set -euo pipefail
-          mapfile -t modified_mods < <(jq -r '.changes[].path' "${{ steps.prep.outputs.report_json }}")
-          for mod in "${modified_mods[@]}"; do
-            echo "::group::Checking ${mod}"
-            make check "MODULE=${mod}"
-            make doc "MODULE=${mod}"
-            echo "::endgroup::"
-          done
+          mapfile -t modified_mods < <(jq -r '(.changes // [])[].path' "${{ steps.prep.outputs.report_json }}")
+          if [[ "${#modified_mods[@]}" -gt 0 ]]; then
+            for mod in "${modified_mods[@]}"; do
+              echo "::group::Checking ${mod}"
+              make check "MODULE=${mod}"
+              make doc "MODULE=${mod}"
+              echo "::endgroup::"
+            done
+          fi
 
       - name: Commit, push branch, and optionally open Pull Request
         if: inputs.dry_run != true && steps.prep.outputs.has_changes == 'true'
@@ -267,6 +288,10 @@ jobs:
           git checkout -b "${branch}"
           git add -A
           git commit -m "chore(release): prepare ${INPUT_MODE} module versions"
+          if [[ "${HAS_CUSTOM_TOKEN}" != "true" ]] && git diff --name-only HEAD^1 HEAD | grep -q '^\.github/workflows/'; then
+            echo "::error::Cannot push edits to .github/workflows/*.yml using the default GITHUB_TOKEN. Configure secrets.RELEASE_PREP_TOKEN (fine-grained PAT with Contents, Pull requests, and Workflows: Read & Write) or run 'make release-prep MODE=go-upgrade TARGET_GO=...' locally." >&2
+            exit 1
+          fi
           git push -u origin "${branch}"
 
           if [[ "${INPUT_OUTPUT_MODE}" == "pull-request" ]]; then

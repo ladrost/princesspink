@@ -792,7 +792,7 @@ release-plan: ## Inspect workspace dependency DAG, tag status & outdated libs/* 
 	@(cd tools/releaseprep && GOWORK=off GOTOOLCHAIN=local CGO_ENABLED=$(CGO_ENABLED) GOOS=$(GOOS) GOARCH=$(GOARCH) $(GO) run ./cmd/releaseprep plan --root "$(CURDIR)" $(ARGS))
 
 .PHONY: release-prep
-release-prep: ## Prepare VERSION/README.md/CHANGELOG.md/go.mod/Dockerfile updates (MODE=lib-bump|go-upgrade|sync-changed|bump or ARGS=)
+release-prep: ## Prepare VERSION/README.md/CHANGELOG.md/go.mod/Dockerfile updates (MODE=lib-bump|go-upgrade|sync-changed|bump|tag-plan or ARGS=)
 	@mode="$(strip $(MODE))"; \
 	extra_args="$(strip $(ARGS))"; \
 	if [ -z "$$mode" ] && [ -z "$$extra_args" ]; then \
@@ -801,6 +801,7 @@ release-prep: ## Prepare VERSION/README.md/CHANGELOG.md/go.mod/Dockerfile update
 		echo "  make release-prep MODE=lib-bump LIB=libs/crypto [DRY_RUN=1]" >&2; \
 		echo "  make release-prep MODE=go-upgrade TARGET_GO=1.28.0 [DRY_RUN=1]" >&2; \
 		echo "  make release-prep MODE=sync-changed [SCOPE=services]" >&2; \
+		echo "  make release-prep MODE=bump SERVICE=user-admin [DRY_RUN=1]" >&2; \
 		echo "  make release-prep ARGS=\"lib-bump --all-libs --scope services,tools --dry-run\"" >&2; \
 		exit 1; \
 	fi; \

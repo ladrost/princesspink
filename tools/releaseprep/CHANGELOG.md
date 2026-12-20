@@ -8,6 +8,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 <!-- Move entries into a dated release section when bumping tools/releaseprep/VERSION. -->
 
+### Changed
+
+- Emit non-nil empty `changes`/`entries` JSON slices (`[]`) and add an explicit `RunLibBump` advisory warning when `--all-libs` is combined with `--scope` including `libs`.
+
 ## [0.1.0] - 2026-12-20
 
 ### Added

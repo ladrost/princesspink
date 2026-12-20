@@ -580,6 +580,28 @@ func TestLibBumpFiftyServicesDryRunAndApply(t *testing.T) {
 		t.Fatalf("expected merged libs/crypto and libs/config bullets in svc-01 CHANGELOG:\n%s", cl)
 	}
 
+	// Advisory warning & empty non-nil Changes slice when --all-libs is paired with --scope libs.
+	allLibsLibsRep, err := RunLibBump(ctx, LibBumpOptions{
+		CommonOptions: CommonOptions{
+			RootDir: root,
+			Date:    "2026-12-20",
+			DryRun:  true,
+			Runner:  runner,
+		},
+		AllLibs: true,
+		Scope:   "libs",
+		Layer:   -1,
+	})
+	if err != nil {
+		t.Fatalf("RunLibBump(all-libs + scope=libs) error: %v", err)
+	}
+	if allLibsLibsRep.Changes == nil || len(allLibsLibsRep.Changes) != 0 {
+		t.Fatalf("expected non-nil empty Changes slice, got %#v", allLibsLibsRep.Changes)
+	}
+	if len(allLibsLibsRep.Warnings) == 0 || !strings.Contains(allLibsLibsRep.Warnings[0], "--all-libs") {
+		t.Fatalf("expected --all-libs advisory warning, got %+v", allLibsLibsRep.Warnings)
+	}
+
 	// Verify consistency across the entire 56-module workspace passes cleanly!
 	verifyRep, err := RunVerify(ctx, VerifyOptions{RootDir: root, Runner: runner})
 	if err != nil {

@@ -470,9 +470,15 @@ func RunLibBump(ctx context.Context, opts LibBumpOptions) (Report, error) {
 	}
 
 	report := Report{
-		Mode:   "lib-bump",
-		DryRun: opts.DryRun,
-		Date:   opts.Date,
+		Mode:    "lib-bump",
+		DryRun:  opts.DryRun,
+		Date:    opts.Date,
+		Changes: []ModuleChange{},
+	}
+
+	if opts.AllLibs && scopeKinds[KindLib] {
+		report.Warnings = append(report.Warnings,
+			"--all-libs targets every libs/* module, so downstream libs/* modules are skipped under --scope; pass explicit upstream --lib <path> values when bumping downstream libs/* layers")
 	}
 
 	// Detect intermediate libs/* layers that depend on any target lib at an older
@@ -621,6 +627,7 @@ func RunGoUpgrade(ctx context.Context, opts GoUpgradeOptions) (report Report, er
 		DryRun:          opts.DryRun,
 		Date:            opts.Date,
 		TargetGoVersion: newGoStr,
+		Changes:         []ModuleChange{},
 	}
 
 	root, err := os.OpenRoot(ws.RootDir)
@@ -770,9 +777,10 @@ func RunSyncChanged(ctx context.Context, opts SyncChangedOptions) (Report, error
 	}
 
 	report := Report{
-		Mode:   "sync-changed",
-		DryRun: opts.DryRun,
-		Date:   opts.Date,
+		Mode:    "sync-changed",
+		DryRun:  opts.DryRun,
+		Date:    opts.Date,
+		Changes: []ModuleChange{},
 	}
 
 	var specs []moduleUpdateSpec
@@ -839,9 +847,10 @@ func RunBump(ctx context.Context, opts BumpOptions) (Report, error) {
 	}
 
 	report := Report{
-		Mode:   "bump",
-		DryRun: opts.DryRun,
-		Date:   opts.Date,
+		Mode:    "bump",
+		DryRun:  opts.DryRun,
+		Date:    opts.Date,
+		Changes: []ModuleChange{},
 	}
 
 	seen := make(map[string]bool)
@@ -1028,7 +1037,7 @@ func RunTagPlan(ctx context.Context, opts TagPlanOptions) (TagPlanReport, error)
 		return TagPlanReport{}, err
 	}
 
-	var entries []TagEntry
+	entries := make([]TagEntry, 0)
 	for _, m := range ws.Modules {
 		if !scopeKinds[m.Kind] {
 			continue
@@ -1464,7 +1473,7 @@ func executeModuleUpdates(
 	extraGoEnv []string,
 ) (results []ModuleChange, err error) {
 	if len(specs) == 0 {
-		return nil, nil
+		return []ModuleChange{}, nil
 	}
 
 	results = make([]ModuleChange, len(specs))

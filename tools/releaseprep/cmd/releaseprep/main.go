@@ -208,7 +208,7 @@ func runGoUpgradeCmd(ctx context.Context, args []string, stdout io.Writer) error
 	bindCommonFlags(fs, &opts.CommonOptions, &format, &reportFile, &summaryFile)
 	fs.StringVar(&opts.GoVersion, "go-version", "", "Target Go toolchain version (for example, 1.28.0)")
 	fs.StringVar(&opts.Toolchain, "toolchain", "none", "Target go.mod toolchain directive (none or go1.XX.Y)")
-	fs.StringVar(&opts.Scope, "scope", "services", "Module kinds receiving VERSION/README/CHANGELOG bumps (services, libs, tools, all, none)")
+	fs.StringVar(&opts.Scope, "scope", "services", "Module kinds receiving VERSION/README/CHANGELOG bumps (services, tools, libs, services,tools, all, or none)")
 	fs.StringVar(&opts.GoModScope, "go-mod-scope", "all", "Module kinds receiving go.mod Go directive updates")
 	fs.IntVar(&opts.Layer, "layer", -1, "Restrict module bumps to a single topological layer when >= 0")
 	fs.StringVar(&opts.DockerDistro, "docker-distro", "", "Optional Debian builder image suffix override (for example, trixie)")
@@ -240,7 +240,7 @@ func runSyncChangedCmd(ctx context.Context, args []string, stdout io.Writer) err
 	var summaryFile string
 
 	bindCommonFlags(fs, &opts.CommonOptions, &format, &reportFile, &summaryFile)
-	fs.StringVar(&opts.Scope, "scope", "services", "Module kinds to inspect: services, tools, libs, or all")
+	fs.StringVar(&opts.Scope, "scope", "services", "Module kinds to inspect: services, tools, libs, services,tools, or all")
 	fs.BoolVar(&opts.IncludeUntagged, "include-untagged", false, "Also normalize metadata for modules without an existing Git tag")
 	if err := fs.Parse(args); err != nil {
 		return fmt.Errorf("parse sync-changed flags: %w", err)
