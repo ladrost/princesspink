@@ -1,6 +1,6 @@
 # PrincessPink — Phase 5 Preparation Checklist (Azure & GitHub, Beginner-Friendly)
 
-- **Target Milestone:** Before starting **Phase 5 — Production Hardening on Azure AKS** *(assuming Phases 1–4 are complete and passing locally)*
+- **Target Milestone:** [`Phase4.5 - Azure & GitHub Pre-Flight Preparation`](ROADMAP.md#phase-45-extraordinary-phase--azure--github-pre-flight-preparation) *(Extraordinary Phase executed strictly after Phase 4 and before **Phase 5 — Production Hardening on Azure AKS**)*
 - **Audience:** Maintainers and operators who know Git/GitHub basics and local Linux development, **assuming zero prior familiarity with Microsoft Azure or OIDC**
 - **Last Updated:** 2026-12-20
 - **Authoritative References:** [`docs/ROADMAP.md`](ROADMAP.md), [`docs/SETUP.md`](SETUP.md), [`docs/Concept.md`](Concept.md), [`docs/DEVELOPER_GUIDE.md`](DEVELOPER_GUIDE.md), [`ADR-0001`](architecture/ADR-0001-minimum-postgresql-version.md), [`ADR-0009`](architecture/ADR-0009-github-actions-ci-cd.md), [`ADR-0012`](architecture/ADR-0012-private-subnet-isolation-and-encrypted-cloud-communication.md), [`ADR-0013`](architecture/ADR-0013-static-website-service-and-public-results-presentation.md), [`ADR-0016`](architecture/ADR-0016-technical-system-administration.md), [`ADR-0017`](architecture/ADR-0017-system-setup-and-bootstrap-process.md), [`ADR-0018`](architecture/ADR-0018-eco-modus-on-demand-microservice-activation.md), [`ADR-0023`](architecture/ADR-0023-linux-binaries-only-for-dev-test-and-prod.md), [`ADR-0024`](architecture/ADR-0024-quantum-safe-cryptography-encryption-at-rest-and-column-field-encryption.md), [`ADR-0025`](architecture/ADR-0025-eu-gdpr-compliance-and-user-data-subject-rights.md)
@@ -42,7 +42,7 @@
   - [7.4 Verify GitHub Actions Permissions](#74-verify-github-actions-permissions)
   - [7.5 Enable GitHub Code Security & Vulnerability Features](#75-enable-github-code-security--vulnerability-features)
   - [7.6 Configure Branch & Tag Protection Rulesets (Mandatory for Go Modules)](#76-configure-branch--tag-protection-rulesets-mandatory-for-go-modules)
-  - [7.7 Milestone & Phase 5 Backlog Check](#77-milestone--phase-5-backlog-check)
+  - [7.7 Milestone & Phase 4.5 / Phase 5 Backlog Check](#77-milestone--phase-45--phase-5-backlog-check)
 - [8. Master Printable To-Do Checklist](#8-master-printable-to-do-checklist)
 - [9. Smoke-Test Dry-Run (Verify GitHub ↔ Azure OIDC + ACR Before AKS)](#9-smoke-test-dry-run-verify-github--azure-oidc--acr-before-aks)
 - [10. Common Pitfalls & Troubleshooting Cheat Sheet](#10-common-pitfalls--troubleshooting-cheat-sheet)
@@ -53,9 +53,13 @@
 
 Up through **Phase 4**, PrincessPink runs **100% locally on Linux** (Docker Compose, Testcontainers, and local quality gates) and on free `ubuntu-latest` GitHub Actions runners. Neither an Azure account nor Azure Container Registry (ACR) nor Azure Kubernetes Service (AKS) is required during Phases 0–4 ([`docs/ROADMAP.md` §2.1](ROADMAP.md#21-azure-acr--azure-aks-access-requirements-across-phases-05)).
 
-The moment **Phase 5 (Production Hardening on Azure AKS)** begins, you cross into real cloud infrastructure. This guide assumes Phase 4 is finished and gives you a complete, plain-English **shopping list and setup checklist** across **External Decisions**, **Microsoft Azure**, and **GitHub** so Phase 5 work can proceed smoothly without surprise bills, broken OIDC logins, or blocked deployments.
+The moment **Phase 4** finishes and you prepare to cross into **Phase 5 (Production Hardening on Azure AKS)**, you enter real cloud infrastructure. Per [`docs/ROADMAP.md` §5](ROADMAP.md#phase-45-extraordinary-phase--azure--github-pre-flight-preparation), all preparation items in this guide are handled inside an **extraordinary pre-flight phase (`Phase 4.5 — Azure & GitHub Pre-Flight Preparation`)** inserted strictly between Phase 4 and Phase 5:
 
-> **Order Matters:** Complete [§3 Cost Warnings](#3-cost--billing-warnings-read-before-clicking-create), [§5 Shopping List](#5-the-shopping-list--decisions-accounts--external-items), [§6.1–6.7 Azure Account, Region, Quotas & Network Planning](#6-microsoft-azure-preparation-step-by-step), and [§7 GitHub Preparation](#7-github-preparation-step-by-step) **before** writing or running Phase 5 Terraform/Bicep scripts.
+1. **First (at Phase 4 completion):** Review and update this checklist (`docs/PHASE5_AZURE_GITHUB_CHECKLIST.md`) to confirm every Azure, Entra ID/OIDC, Key Vault/Managed HSM secret & KEK inventory, Go version, NATS/PostgreSQL 19+, GitHub Actions, and cost detail is still up to date after Phases 2–4.
+2. **Second:** Produce concrete, dependency-ordered Kanban/Scrum tasks (`P4.5-01`–`P4.5-NN`, matching the exact [Phase 1](ROADMAP.md#6-phase-1--platform-foundation-kanban--scrum-task-board) and [Phase 2](ROADMAP.md#7-phase-2--character-sheet-chat-static-website--frontend-mvp-kanban--scrum-task-board) board format) inside `docs/ROADMAP.md` + synced GitHub Issues covering every todo here in strict accomplishment order.
+3. **Third (during Extraordinary Phase 4.5):** Accomplish every task (`Waves 4.5A`–`4.5E`) and pass the [§9 Smoke-Test Dry-Run](#9-smoke-test-dry-run-verify-github--azure-oidc--acr-before-aks) **before** Phase 5 IaC/AKS begins.
+
+> **Order Matters:** Complete [§3 Cost Warnings](#3-cost--billing-warnings-read-before-clicking-create), [§5 Shopping List](#5-the-shopping-list--decisions-accounts--external-items), [§6.1–6.7 Azure Account, Region, Quotas & Network Planning](#6-microsoft-azure-preparation-step-by-step), [§6.8–6.9 Shared Private ACR & OIDC](#68-provision-private-azure-container-registry-acr--early-phase-5-first-gate), and [§7 GitHub Preparation](#7-github-preparation-step-by-step) in the exact wave order (`4.5A` → `4.5E`) documented in [`docs/ROADMAP.md`](ROADMAP.md#phase-45-extraordinary-phase--azure--github-pre-flight-preparation) **before** writing or running Phase 5 Terraform/Bicep scripts.
 
 ---
 
@@ -130,7 +134,7 @@ Cloud bills can surprise beginners quickly—especially with enterprise security
 
 Assuming Phase 4 is finished, verify these local & CI items are green on `main` **before** investing time or money in Phase 5 cloud setup:
 
-- [ ] All Phase 1–4 milestones (`Phase1`, `Phase2`, `Phase3`, `Phase4`) are complete and signed off in [`docs/ROADMAP.md`](ROADMAP.md), and the **Phase 5 Kanban/Scrum Task Board (`P5-*`)** is authored.
+- [ ] All Phase 1–4 milestones (`Phase1`, `Phase2`, `Phase3`, `Phase4`) are complete and signed off in [`docs/ROADMAP.md`](ROADMAP.md), this checklist has been reviewed and updated for post-Phase-4 currency, and the ordered **Extraordinary Phase 4.5 Kanban/Scrum Task Board (`P4.5-*`)** is authored in [`docs/ROADMAP.md`](ROADMAP.md#phase-45-extraordinary-phase--azure--github-pre-flight-preparation).
 - [ ] All shared libraries (`libs/*`) and all Phase 1–4 microservices (`services/*` — `frontend-*`, `website-service`, `user-admin`, `chat-*`, `character-registry`, `sheet-aggregator`, `portrait-renderer`, 53 `attr-*`, `gamification-service`, 18 `sim-*`, 7 `stats-*`) carry valid `VERSION`, `README.md`, `CHANGELOG.md`, `LICENSE`, and static Linux `Dockerfile`s (`distroless/static`, `CGO_ENABLED=0`).
 - [ ] Full Linux quality gate passes cleanly on `main` with `GOWORK=off`:
   - `make versions` (zero internal `libs/*` commit pseudo-versions or `replace` directives)
@@ -435,7 +439,7 @@ You need OIDC trust for **both** scenarios:
 
 2. **Service tag pushes (`*/v*.*.*` in `release-service.yml`):**
    - **Option A (Recommended — GitHub Environment `acr-publish`):**
-     Create a GitHub Environment named `acr-publish` ([§7.3](#73-create-github-environments--approval-gates)), plan to add `environment: acr-publish` to the `publish` job in `.github/workflows/release-service.yml` at the start of Phase 5, and create this exact Federated Credential:
+     Create a GitHub Environment named `acr-publish` ([§7.3](#73-create-github-environments--approval-gates)), add `environment: acr-publish` to the `publish` job in `.github/workflows/release-service.yml` during Extraordinary Phase 4.5 (or early Phase 5 before tag publishing), and create this exact Federated Credential:
 
      ```bash
      az identity federated-credential create \
@@ -584,15 +588,15 @@ Navigate to **`Settings` → `Rules` → `Rulesets` → `New ruleset`**:
 
 > **GitHub Tag-Push Limit Reminder ([`docs/DEVELOPER_GUIDE.md` §10.3](DEVELOPER_GUIDE.md#103-github-actions-cicd-parity--independent-semver-releases)):** GitHub silently drops workflow triggers when you push **more than 3 tags in a single `git push`** (like `git push --tags`). Always push tags 1-by-1 using `make tag-push`!
 
-### 7.7 Milestone & Phase 5 Backlog Check
+### 7.7 Milestone & Phase 4.5 / Phase 5 Backlog Check
 
-- [ ] Confirm GitHub Milestone **`Phase5 - Production Hardening on Azure AKS`** exists and houses open Phase 5 tracking issues (`#82` Setup automation, `#83` Eco Modus scale-to-zero, `#13` Private Technical SysAdmin, `#38` SysAdmin Guide, plus the authored `P5-*` task board).
+- [ ] Confirm GitHub Milestone **`Phase4.5 - Azure & GitHub Pre-Flight Preparation`** holds all authored & synced **`P4.5-*`** checklist tasks ([`docs/ROADMAP.md`](ROADMAP.md#phase-45-extraordinary-phase--azure--github-pre-flight-preparation)), and confirm GitHub Milestone **`Phase5 - Production Hardening on Azure AKS`** exists and houses open Phase 5 tracking issues (`#82` Setup automation, `#83` Eco Modus scale-to-zero, `#13` Private Technical SysAdmin, `#38` SysAdmin Guide, plus the **`P5-*`** task board authored prior to closing Phase 4.5).
 
 ---
 
 ## 8. Master Printable To-Do Checklist
 
-Use this compact master list to check off everything before kicking off `P5-01`:
+Use this compact master list to track all **Extraordinary Phase 4.5 (`P4.5-*`)** deliverables and verify every prerequisite is closed before kicking off `P5-01`:
 
 **External & Operator**
 - [ ] Linux workstation/WSL2/VM ready with `az`, `terraform`/`bicep`, `kubectl`, `helm`, `docker buildx`, `go`
