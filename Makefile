@@ -193,9 +193,14 @@ help: ## Display this help message
 	@printf "  make proto-gen-check                      # Verify committed Go stubs under libs/proto/gen/go/\n"
 	@printf "  make docker-build SERVICE=sim-dna         # Build versioned Linux container image\n"
 	@printf "  make versions                             # List all libs/*, services/* & tools/* modules and semantic versions\n"
+	@printf "  make release-plan                         # Inspect dependency DAG, tag status & outdated libs/* pins\n"
+	@printf "  make release-prep MODE=lib-bump LIB=libs/crypto DRY_RUN=1 # Preview mass release prep for a lib update\n"
+	@printf "  make release-prep MODE=go-upgrade TARGET_GO=1.28.0 DRY_RUN=1 # Preview mass Go toolchain upgrade prep\n"
+	@printf "  make release-verify                       # Verify VERSION, README.md, CHANGELOG.md & Dockerfile consistency\n"
 	@printf "  make tag MODULE=libs/uuid                 # Create Go submodule tag (libs/<name>/v<VERSION>)\n"
 	@printf "  make tag MODULE=tools/refdata             # Create tool Go submodule tag (tools/<name>/v<VERSION>)\n"
 	@printf "  make tag SERVICE=user-admin               # Create service release tag (<service>/v<VERSION>)\n"
+	@printf "  make tag-missing [SCOPE=services]         # Batch-create missing annotated tags for prepared VERSION bumps\n"
 	@printf "  make tag-push [SERVICE=user-admin]        # Push release tag(s) 1-by-1 to avoid GitHub's 3-tag push limit\n\n"
 
 # ------------------------------------------------------------------------------
@@ -766,8 +771,173 @@ versions: ## List all discovered libs/*, services/*, and tools/* modules with th
 		exit 1; \
 	fi
 
-REMOTE  ?= origin
-DRY_RUN ?= 0
+REMOTE      ?= origin
+DRY_RUN     ?= 0
+ALLOW_DIRTY ?= 0
+MODE        ?=
+LIB         ?=
+BUMP        ?=
+SCOPE       ?=
+NOTE        ?=
+ISSUE       ?=
+ARGS        ?=
+ifeq ($(origin GO_VERSION),command line)
+TARGET_GO   ?= $(GO_VERSION)
+else
+TARGET_GO   ?=
+endif
+
+.PHONY: release-plan
+release-plan: ## Inspect workspace dependency DAG, tag status & outdated libs/* pins (supports ARGS=)
+	@(cd tools/releaseprep && GOWORK=off GOTOOLCHAIN=local CGO_ENABLED=$(CGO_ENABLED) GOOS=$(GOOS) GOARCH=$(GOARCH) $(GO) run ./cmd/releaseprep plan --root "$(CURDIR)" $(ARGS))
+
+.PHONY: release-prep
+release-prep: ## Prepare VERSION/README.md/CHANGELOG.md/go.mod/Dockerfile updates (MODE=lib-bump|go-upgrade|sync-changed|bump|tag-plan or ARGS=)
+	@mode="$(strip $(MODE))"; \
+	extra_args="$(strip $(ARGS))"; \
+	if [ -z "$$mode" ] && [ -z "$$extra_args" ]; then \
+		echo "Error: specify MODE=<lib-bump|go-upgrade|sync-changed|bump|tag-plan> or ARGS=\"<subcommand> ...\"." >&2; \
+		echo "Examples:" >&2; \
+		echo "  make release-prep MODE=lib-bump LIB=libs/crypto [DRY_RUN=1]" >&2; \
+		echo "  make release-prep MODE=go-upgrade TARGET_GO=1.28.0 [DRY_RUN=1]" >&2; \
+		echo "  make release-prep MODE=sync-changed [SCOPE=services]" >&2; \
+		echo "  make release-prep MODE=bump SERVICE=user-admin [DRY_RUN=1]" >&2; \
+		echo "  make release-prep ARGS=\"lib-bump --all-libs --scope services,tools --dry-run\"" >&2; \
+		exit 1; \
+	fi; \
+	if [ -n "$$mode" ]; then \
+		flags=(--root "$(CURDIR)"); \
+		case "$$mode" in \
+			lib-bump) \
+				lib_val="$(strip $(LIB))"; \
+				if [ "$$lib_val" = "all" ]; then \
+					flags+=(--all-libs); \
+				elif [ -n "$$lib_val" ]; then \
+					flags+=(--lib "$$lib_val"); \
+				fi; \
+				if [ -n "$(strip $(SCOPE))" ]; then flags+=(--scope "$(strip $(SCOPE))"); fi; \
+				if [ -n "$(strip $(BUMP))" ]; then flags+=(--bump "$(strip $(BUMP))"); fi; \
+				if [ -n "$(strip $(ISSUE))" ]; then flags+=(--issue "$(strip $(ISSUE))"); fi; \
+				if [ -n "$(NOTE)" ]; then flags+=(--note "$(NOTE)"); fi; \
+				if [ "$(DRY_RUN)" = "1" ]; then flags+=(--dry-run); fi; \
+				;; \
+			go-upgrade) \
+				if [ -n "$(strip $(TARGET_GO))" ]; then flags+=(--go-version "$(strip $(TARGET_GO))"); fi; \
+				if [ -n "$(strip $(SCOPE))" ]; then flags+=(--scope "$(strip $(SCOPE))"); fi; \
+				if [ -n "$(strip $(BUMP))" ]; then flags+=(--bump "$(strip $(BUMP))"); fi; \
+				if [ -n "$(strip $(ISSUE))" ]; then flags+=(--issue "$(strip $(ISSUE))"); fi; \
+				if [ -n "$(NOTE)" ]; then flags+=(--note "$(NOTE)"); fi; \
+				if [ "$(DRY_RUN)" = "1" ]; then flags+=(--dry-run); fi; \
+				;; \
+			sync-changed) \
+				if [ -n "$(strip $(SCOPE))" ]; then flags+=(--scope "$(strip $(SCOPE))"); fi; \
+				if [ -n "$(strip $(BUMP))" ]; then flags+=(--bump "$(strip $(BUMP))"); fi; \
+				if [ -n "$(strip $(ISSUE))" ]; then flags+=(--issue "$(strip $(ISSUE))"); fi; \
+				if [ -n "$(NOTE)" ]; then flags+=(--note "$(NOTE)"); fi; \
+				if [ "$(DRY_RUN)" = "1" ]; then flags+=(--dry-run); fi; \
+				;; \
+			bump) \
+				if [ -n "$(SCOPE_MODULE)" ]; then flags+=(--module "$(SCOPE_MODULE)"); fi; \
+				if [ -n "$(strip $(BUMP))" ]; then flags+=(--bump "$(strip $(BUMP))"); fi; \
+				if [ -n "$(strip $(ISSUE))" ]; then flags+=(--issue "$(strip $(ISSUE))"); fi; \
+				if [ -n "$(NOTE)" ]; then flags+=(--note "$(NOTE)"); fi; \
+				if [ "$(DRY_RUN)" = "1" ]; then flags+=(--dry-run); fi; \
+				;; \
+			tag-plan) \
+				if [ -n "$(strip $(SCOPE))" ]; then flags+=(--scope "$(strip $(SCOPE))"); fi; \
+				;; \
+			*) \
+				echo "Error: unknown MODE='$$mode' (expected lib-bump, go-upgrade, sync-changed, bump, or tag-plan)." >&2; \
+				exit 1; \
+				;; \
+		esac; \
+		(cd tools/releaseprep && GOWORK=off CGO_ENABLED=$(CGO_ENABLED) GOOS=$(GOOS) GOARCH=$(GOARCH) $(GO) run ./cmd/releaseprep "$$mode" "$${flags[@]}" $(ARGS)); \
+	else \
+		set -- $(ARGS); \
+		subcmd="$$1"; \
+		shift; \
+		if [ "$$subcmd" = "version" ] || [ "$$subcmd" = "help" ] || [ "$$subcmd" = "-h" ] || [ "$$subcmd" = "--help" ]; then \
+			(cd tools/releaseprep && GOWORK=off CGO_ENABLED=$(CGO_ENABLED) GOOS=$(GOOS) GOARCH=$(GOARCH) $(GO) run ./cmd/releaseprep "$$subcmd" "$$@"); \
+		else \
+			(cd tools/releaseprep && GOWORK=off CGO_ENABLED=$(CGO_ENABLED) GOOS=$(GOOS) GOARCH=$(GOARCH) $(GO) run ./cmd/releaseprep "$$subcmd" --root "$(CURDIR)" "$$@"); \
+		fi; \
+	fi
+
+.PHONY: release-verify
+release-verify: ## Verify VERSION, go.mod, README.md, CHANGELOG.md & Dockerfile consistency (supports ARGS=)
+	@(cd tools/releaseprep && GOWORK=off GOTOOLCHAIN=local CGO_ENABLED=$(CGO_ENABLED) GOOS=$(GOOS) GOARCH=$(GOARCH) $(GO) run ./cmd/releaseprep verify --root "$(CURDIR)" $(ARGS))
+
+.PHONY: tag-missing
+tag-missing: ## Batch-create missing annotated tags for prepared VERSION bumps (supports SCOPE=all|libs|tools|services, MODULE=, SERVICE=, DRY_RUN=1)
+	@if [ "$(DRY_RUN)" != "1" ] && [ "$(ALLOW_DIRTY)" != "1" ]; then \
+		dirty="$$(git status --porcelain --untracked-files=no)"; \
+		if [ -n "$$dirty" ]; then \
+			echo "Error: working tree has uncommitted changes. Commit and push to $(REMOTE) before tagging (or pass ALLOW_DIRTY=1 / DRY_RUN=1)." >&2; \
+			exit 1; \
+		fi; \
+	fi; \
+	scope_filter="$(strip $(SCOPE))"; \
+	if [ -z "$$scope_filter" ]; then scope_filter="all"; fi; \
+	ordered_mods=(); \
+	if [ -n "$(SCOPE_MODULE)" ]; then \
+		ordered_mods=("$(SCOPE_MODULE)"); \
+	else \
+		case "$$scope_filter" in \
+			all) ordered_mods=($(LIBS_MODULES) $(TOOLS_MODULES) $(SERVICE_MODULES)) ;; \
+			libs) ordered_mods=($(LIBS_MODULES)) ;; \
+			tools) ordered_mods=($(TOOLS_MODULES)) ;; \
+			services) ordered_mods=($(SERVICE_MODULES)) ;; \
+			*) echo "Error: invalid SCOPE='$$scope_filter' (expected all, libs, tools, or services)." >&2; exit 1 ;; \
+		esac; \
+	fi; \
+	if [ "$${#ordered_mods[@]}" -eq 0 ]; then \
+		echo "No matching Go modules found."; \
+		exit 0; \
+	fi; \
+	semver_re='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$$'; \
+	created=0; \
+	skipped=0; \
+	for mod in "$${ordered_mods[@]}"; do \
+		ver_file="$$mod/VERSION"; \
+		cl_file="$$mod/CHANGELOG.md"; \
+		if [ ! -f "$$mod/go.mod" ] || [ ! -f "$$ver_file" ]; then \
+			echo "Error: missing go.mod or VERSION in $$mod." >&2; \
+			exit 1; \
+		fi; \
+		line_count="$$(awk 'END { print NR }' "$$ver_file")"; \
+		ver="$$(tr -d '\r\n' < "$$ver_file")"; \
+		if [ "$$line_count" -ne 1 ] || [[ ! "$$ver" =~ $$semver_re ]]; then \
+			echo "Error: invalid semantic version in $$ver_file." >&2; \
+			exit 1; \
+		fi; \
+		if [[ "$$mod" == libs/* || "$$mod" == tools/* ]]; then \
+			tag="$$mod/v$$ver"; \
+			label="$$mod"; \
+		else \
+			svc="$${mod#services/}"; \
+			tag="$$svc/v$$ver"; \
+			label="$$svc"; \
+		fi; \
+		if git rev-parse --verify --quiet "refs/tags/$$tag" >/dev/null; then \
+			skipped=$$((skipped + 1)); \
+			continue; \
+		fi; \
+		if [ ! -f "$$cl_file" ] || ! grep -Eq "^## \[($$ver)\] - [0-9]{4}-[0-9]{2}-[0-9]{2}$$" "$$cl_file"; then \
+			echo "Error: $$cl_file is missing dated release heading '## [$$ver] - YYYY-MM-DD' (run 'make release-prep' first)." >&2; \
+			exit 1; \
+		fi; \
+		if [ "$(DRY_RUN)" = "1" ]; then \
+			echo "==> [tag-missing] [dry-run] git tag -a $$tag -m \"Release $$label v$$ver\""; \
+		else \
+			echo "==> [tag-missing] creating $$tag"; \
+			git tag -a "$$tag" -m "Release $$label v$$ver"; \
+		fi; \
+		created=$$((created + 1)); \
+	done; \
+	echo "==> [tag-missing] summary: created=$$created, already_tagged=$$skipped"; \
+	if [ "$$created" -gt 0 ] && [ "$(DRY_RUN)" != "1" ]; then \
+		echo "Next step: ensure commits are pushed ('git push $(REMOTE) main'), then push tags 1-by-1 via 'make tag-push'."; \
+	fi
 
 .PHONY: tag
 tag: ## Create annotated tag ('libs/<name>/v<VERSION>', 'tools/<name>/v<VERSION>', or '<service>/v<VERSION>')
