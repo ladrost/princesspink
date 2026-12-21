@@ -1,7 +1,7 @@
 # `libs/logging` — Shared Structured Logging Library (`log/slog`)
 
 - **Module Path:** `github.com/ladrost/princesspink/libs/logging`
-- **Module Version:** [`VERSION`](VERSION) (`0.1.5`, Go module tag format `libs/logging/v<VERSION>`)
+- **Module Version:** [`VERSION`](VERSION) (`0.1.6`, Go module tag format `libs/logging/v<VERSION>`)
 - **Changelog:** [`CHANGELOG.md`](CHANGELOG.md)
 - **Go Baseline:** Go 1.27.5+ (standalone Go module verified with `GOWORK=off` in CI; optional local gitignored `go.work`; Linux-only per [`ADR-0023`](../../docs/architecture/ADR-0023-linux-binaries-only-for-dev-test-and-prod.md))
 - **License:** [BSD-3-Clause](LICENSE)
@@ -73,7 +73,7 @@ All callers **must** use context-aware logging methods (`InfoContext`, `WarnCont
 Run all quality gates from the repository root (`GOOS=linux` enforced by root `Makefile`):
 
 ```bash
-# Full CI quality gate for libs/logging (fmt-check, vet, lint including sloglint, test-race, vuln)
+# Full CI quality gate for libs/logging (fmt-check, goimports-check, vet, lint including sloglint, gosec, test-race, vuln)
 make check MODULE=libs/logging
 
 # Render package documentation and verified executable examples across all packages

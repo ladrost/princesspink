@@ -8,6 +8,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 <!-- Move entries into a dated release section when bumping libs/logging/VERSION. -->
 
+## [0.1.6] - 2026-12-21
+
+### Changed
+
+- Bumped lib/config to 0.1.3
+- Added gosec to README.md
+
 ## [0.1.5] - 2026-12-17
 
 ### Changed
@@ -45,7 +52,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Initial Phase 1 release of `github.com/ladrost/princesspink/libs/logging` (`libs/logging/v0.1.0`; `P1-04`/`#105`, `P1-25`, `ADR-0003`).
 - Stdlib `log/slog` JSON stdout logger (`New`, `*slog.LevelVar`) with cloud text-format rejection (`ErrCloudTextFormatForbidden`), `ContextHandler` attaching `trace_id`/`span_id` and typed `libs/uuid` domain identifiers (`correlation_id`, `user_uuid`, `group_id`, `character_uuid`, `world_server_id`), unconditional `ReplaceAttr` PII/secret redaction (`[REDACTED]`), race-safe `NewTestLogger`, focused transport subpackages (`ginlog`, `grpclog`, `natslog`), and compulsory `ADR-0014` docs with runnable `Example*` tests.
 
-[Unreleased]: https://github.com/ladrost/princesspink/compare/libs/logging/v0.1.5...HEAD
+[Unreleased]: https://github.com/ladrost/princesspink/compare/libs/logging/v0.1.6...HEAD
+[0.1.6]: https://github.com/ladrost/princesspink/compare/libs/logging/v0.1.5...libs/logging/v0.1.6
 [0.1.5]: https://github.com/ladrost/princesspink/compare/libs/logging/v0.1.4...libs/logging/v0.1.5
 [0.1.4]: https://github.com/ladrost/princesspink/compare/libs/logging/v0.1.3...libs/logging/v0.1.4
 [0.1.3]: https://github.com/ladrost/princesspink/compare/libs/logging/v0.1.2...libs/logging/v0.1.3

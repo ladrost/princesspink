@@ -8,6 +8,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 <!-- Move entries into a dated release section when bumping libs/telemetry/VERSION. -->
 
+## [0.1.6] - 2026-12-21
+
+### Changed
+
+- Bumped lib/config to 0.1.3
+- Added gosec to README.md
+
 ## [0.1.5] - 2026-12-17
 
 ### Changed
