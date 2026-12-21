@@ -3,7 +3,7 @@
 [![License: BSD-3-Clause](https://img.shields.io/badge/License-BSD_3--Clause-blue.svg)](../../LICENSE)
 
 > **Module Path:** `github.com/ladrost/princesspink/services/website-service`
-> **Current Version:** `0.1.4` (see [`VERSION`](VERSION))
+> **Current Version:** `0.1.5` (see [`VERSION`](VERSION))
 > **Bounded Context:** Static Website, Legal Disclosures, Custom RBAC Pages & `/portal/*` Snapshots ([`docs/domain/data-models.md` §5.2](../../docs/domain/data-models.md#52-bounded-context-2--built-in-static-website--public-results-website))
 > **Kubernetes Namespace / Private Subnet:** `website` / `snet-website` (Always-On Tier 0)
 
