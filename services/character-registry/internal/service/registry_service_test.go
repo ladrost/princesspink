@@ -121,6 +121,70 @@ func (s *stubStore) ApplyUserErasure(_ context.Context, _ uuid.UUID, _ time.Time
 	return domain.ErasureResult{}, nil
 }
 
+func (s *stubStore) GetCharacterLineageTree(_ context.Context, p repository.GetCharacterLineageTreeParams) (domain.LineageTreeResult, error) {
+	return domain.LineageTreeResult{FocalNode: domain.OwnedLineageNode{ID: p.FocalCharacterID}}, nil
+}
+
+func (s *stubStore) GetGroupLineageTree(_ context.Context, p repository.GetGroupLineageTreeParams) (domain.GroupLineageTreeResult, error) {
+	return domain.GroupLineageTreeResult{GroupID: p.GroupID}, nil
+}
+
+func (s *stubStore) ExpandLineageBranch(_ context.Context, _ repository.ExpandLineageBranchParams) (domain.ExpandLineageBranchResult, error) {
+	return domain.ExpandLineageBranchResult{}, nil
+}
+
+func (s *stubStore) ListCharacterChildren(_ context.Context, _ repository.ListCharacterChildrenParams) ([]domain.ChildWithCoparent, string, bool, error) {
+	return nil, "", false, nil
+}
+
+func (s *stubStore) ListPlayerLineageRoots(_ context.Context, _ uuid.UUID, _ string, _ int) ([]domain.OwnedLineageNode, string, bool, error) {
+	return nil, "", false, nil
+}
+
+func (s *stubStore) InitiateTransfer(_ context.Context, p repository.InitiateTransferParams) (domain.CharacterTransfer, bool, error) {
+	return domain.CharacterTransfer{CharacterID: p.CharacterID, TransferType: p.TransferType, Status: domain.TransferStatusPending}, false, nil
+}
+
+func (s *stubStore) AcceptTransfer(_ context.Context, p repository.AcceptTransferParams) (repository.AcceptTransferResult, error) {
+	return repository.AcceptTransferResult{Transfer: domain.CharacterTransfer{ID: p.TransferID, Status: domain.TransferStatusCompleted}}, nil
+}
+
+func (s *stubStore) ProlongTransfer(_ context.Context, p repository.ProlongTransferParams) (repository.ProlongTransferResult, error) {
+	return repository.ProlongTransferResult{Transfer: domain.CharacterTransfer{ID: p.TransferID, Status: domain.TransferStatusPending, ProlongationCount: 1}}, nil
+}
+
+func (s *stubStore) DeclineTransfer(_ context.Context, p repository.ClosePendingTransferParams) (repository.ClosePendingTransferResult, error) {
+	return repository.ClosePendingTransferResult{Transfer: domain.CharacterTransfer{ID: p.TransferID, Status: domain.TransferStatusDeclined}}, nil
+}
+
+func (s *stubStore) CancelTransfer(_ context.Context, p repository.ClosePendingTransferParams) (repository.ClosePendingTransferResult, error) {
+	return repository.ClosePendingTransferResult{Transfer: domain.CharacterTransfer{ID: p.TransferID, Status: domain.TransferStatusCancelled}}, nil
+}
+
+func (s *stubStore) RevertGroupTransfer(_ context.Context, p repository.RevertGroupTransferParams) (domain.CharacterTransfer, error) {
+	return domain.CharacterTransfer{ID: p.TransferID, Status: domain.TransferStatusReverted}, nil
+}
+
+func (s *stubStore) GetTransfer(_ context.Context, transferID uuid.UUID, _ time.Time, _ string, _ func(domain.CharacterTransfer) (*domain.OutboxEvent, error)) (domain.CharacterTransfer, bool, error) {
+	return domain.CharacterTransfer{ID: transferID}, false, nil
+}
+
+func (s *stubStore) ListTransfers(_ context.Context, _ repository.ListTransfersParams) (repository.ListTransfersResult, error) {
+	return repository.ListTransfersResult{}, nil
+}
+
+func (s *stubStore) SealGroupTransfersIrreversible(_ context.Context, _ repository.SealGroupTransfersParams) (domain.SealGroupTransfersResult, error) {
+	return domain.SealGroupTransfersResult{}, nil
+}
+
+func (s *stubStore) CancelPendingTransfersForUser(_ context.Context, _ uuid.UUID, _ string, _ func(domain.CharacterTransfer) (*domain.OutboxEvent, error)) (int, error) {
+	return 0, nil
+}
+
+func (s *stubStore) ExpireOverdueTransfers(_ context.Context, _ time.Time, _ int, _ string, _ func(domain.CharacterTransfer) (*domain.OutboxEvent, error)) (int, error) {
+	return 0, nil
+}
+
 type stubNotifier struct {
 	notified int
 }

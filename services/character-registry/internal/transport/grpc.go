@@ -38,6 +38,14 @@ func NewGRPCServer(
 	if err != nil {
 		return nil, fmt.Errorf("create character-registry gRPC handler: %w", err)
 	}
+	lineageSrv, err := newLineageHandler(svc)
+	if err != nil {
+		return nil, fmt.Errorf("create lineage gRPC handler: %w", err)
+	}
+	transferSrv, err := newTransferHandler(svc)
+	if err != nil {
+		return nil, fmt.Errorf("create transfer gRPC handler: %w", err)
+	}
 
 	opts := []grpcutil.ServerOption{
 		grpcutil.WithLogger(logger),
@@ -65,5 +73,7 @@ func NewGRPCServer(
 	}
 
 	srv.RegisterService(&characterv1.CharacterRegistryService_ServiceDesc, handler)
+	srv.RegisterService(&characterv1.LineageService_ServiceDesc, lineageSrv)
+	srv.RegisterService(&characterv1.CharacterTransferService_ServiceDesc, transferSrv)
 	return srv, nil
 }

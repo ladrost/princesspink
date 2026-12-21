@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/ladrost/princesspink/services/character-registry/internal/domain"
 	"github.com/ladrost/princesspink/services/character-registry/internal/refdata"
@@ -18,14 +19,19 @@ import (
 // ownership workflows, GDPR Art. 15/20 exports, and transactional
 // SIMULATION_LIFECYCLE outbox emission.
 type RegistryService struct {
-	store          RegistryStore
-	refData        *refdata.LoadedDatasets
-	notifier       OutboxNotifier
-	authz          Authorizer
-	groupPolicy    GroupPolicyClient
-	clock          Clock
-	requireGMMFA   bool
-	serviceVersion string
+	store               RegistryStore
+	refData             *refdata.LoadedDatasets
+	notifier            OutboxNotifier
+	authz               Authorizer
+	groupPolicy         GroupPolicyClient
+	groupSeat           GroupSeatClient
+	chatBlocks          ChatBlockChecker
+	clock               Clock
+	maxPendingRequests  int
+	postDeclineCooldown time.Duration
+	serviceVersion      string
+	groupSeatExplicit   bool
+	requireGMMFA        bool
 }
 
 // NewRegistryService constructs a [RegistryService] backed by store, verified
@@ -46,13 +52,16 @@ func NewRegistryService(
 		ver = "0.1.0-dev"
 	}
 	svc := &RegistryService{
-		store:          store,
-		refData:        datasets,
-		notifier:       notifier,
-		authz:          localRBACAuthorizer{},
-		groupPolicy:    DefaultGroupPolicyClient{},
-		clock:          systemClock{},
-		serviceVersion: ver,
+		store:              store,
+		refData:            datasets,
+		notifier:           notifier,
+		authz:              localRBACAuthorizer{},
+		groupPolicy:        DefaultGroupPolicyClient{},
+		groupSeat:          localNoopGroupSeatClient{},
+		chatBlocks:         localAllowChatBlockChecker{},
+		maxPendingRequests: 25,
+		clock:              systemClock{},
+		serviceVersion:     ver,
 	}
 	for _, opt := range opts {
 		if opt != nil {

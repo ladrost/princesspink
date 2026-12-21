@@ -21,13 +21,18 @@ import (
 )
 
 const (
-	subjectCharacterHistoryAppended   = "character.history.appended"
-	subjectCharacterWeightUpdated     = "character.weight.updated"
-	subjectCharacterHealthUpdated     = "character.health.updated"
-	subjectCharacterMedicationUpdated = "character.medication.updated"
-	subjectCharacterOwnershipClaimed  = "character.ownership.claimed"
-	subjectCharacterOwnershipAgreed   = "character.ownership.agreed"
-	subjectCharacterTransferCancelled = "character.transfer.cancelled"
+	subjectCharacterHistoryAppended            = "character.history.appended"
+	subjectCharacterWeightUpdated              = "character.weight.updated"
+	subjectCharacterHealthUpdated              = "character.health.updated"
+	subjectCharacterMedicationUpdated          = "character.medication.updated"
+	subjectCharacterOwnershipClaimed           = "character.ownership.claimed"
+	subjectCharacterOwnershipAgreed            = "character.ownership.agreed"
+	subjectCharacterTransferInitiated          = "character.transfer.initiated"
+	subjectCharacterTransferProlonged          = "character.transfer.prolonged"
+	subjectCharacterTransferCompleted          = "character.transfer.completed"
+	subjectCharacterTransferReverted           = "character.transfer.reverted"
+	subjectCharacterTransferCancelled          = "character.transfer.cancelled"
+	subjectCharacterTransferSealedIrreversible = "character.transfer.sealed_irreversible"
 
 	serviceProducerName = "character-registry"
 	eventSchemaVersion  = "v1"
@@ -158,15 +163,193 @@ func buildTransferCancelledOutboxEvent(
 	correlationID uuid.CorrelationID,
 	serviceVersion string,
 ) (*domain.OutboxEvent, error) {
+	return buildTransferClosedOutboxEvent(ctx, domain.CharacterTransfer{
+		ID:                 ref.TransferID,
+		CharacterID:        ref.CharacterID,
+		GroupID:            ref.GroupID,
+		Status:             domain.TransferStatusCancelled,
+		CancellationReason: domain.TransferCancelUserInactive,
+	}, closedAt, correlationID, serviceVersion)
+}
+
+func buildTransferInitiatedOutboxEvent(
+	ctx context.Context,
+	tr domain.CharacterTransfer,
+	correlationID uuid.CorrelationID,
+	serviceVersion string,
+) (*domain.OutboxEvent, error) {
+	payloadMsg := &characterv1.CharacterTransferInitiatedEvent{
+		TransferId:      toProtoUUID(tr.ID),
+		CharacterId:     toProtoUUID(tr.CharacterID),
+		TransferType:    toProtoTransferType(tr.TransferType),
+		TransferScope:   toProtoTransferScope(tr.TransferScope),
+		GroupId:         toProtoUUIDPtr(tr.GroupID),
+		FromUserId:      toProtoUUID(tr.FromUserID),
+		ToUserId:        toProtoUUID(tr.ToUserID),
+		InitiatorUserId: toProtoUUID(tr.InitiatorUserID),
+		ExpiresAt:       timestamppb.New(tr.ExpiresAt.UTC()),
+	}
+	return buildEnvelopeEvent(ctx, subjectCharacterTransferInitiated, tr.GroupID, correlationID, tr.CreatedAt.UTC(), serviceVersion, payloadMsg)
+}
+
+func buildTransferProlongedOutboxEvent(
+	ctx context.Context,
+	tr domain.CharacterTransfer,
+	prolongedAt time.Time,
+	correlationID uuid.CorrelationID,
+	serviceVersion string,
+) (*domain.OutboxEvent, error) {
+	payloadMsg := &characterv1.CharacterTransferProlongedEvent{
+		TransferId:        toProtoUUID(tr.ID),
+		CharacterId:       toProtoUUID(tr.CharacterID),
+		InitiatorUserId:   toProtoUUID(tr.InitiatorUserID),
+		ProlongationCount: tr.ProlongationCount,
+		ExpiresAt:         timestamppb.New(tr.ExpiresAt.UTC()),
+		ProlongedAt:       timestamppb.New(prolongedAt.UTC()),
+	}
+	return buildEnvelopeEvent(ctx, subjectCharacterTransferProlonged, tr.GroupID, correlationID, prolongedAt.UTC(), serviceVersion, payloadMsg)
+}
+
+func buildTransferCompletedOutboxEvent(
+	ctx context.Context,
+	tr domain.CharacterTransfer,
+	correlationID uuid.CorrelationID,
+	serviceVersion string,
+) (*domain.OutboxEvent, error) {
+	completedAt := time.Now().UTC()
+	if tr.CompletedAt != nil {
+		completedAt = tr.CompletedAt.UTC()
+	}
+	payloadMsg := &characterv1.CharacterTransferCompletedEvent{
+		TransferId:    toProtoUUID(tr.ID),
+		CharacterId:   toProtoUUID(tr.CharacterID),
+		TransferScope: toProtoTransferScope(tr.TransferScope),
+		GroupId:       toProtoUUIDPtr(tr.GroupID),
+		FromUserId:    toProtoUUID(tr.FromUserID),
+		ToUserId:      toProtoUUID(tr.ToUserID),
+		IsReversible:  tr.IsReversible,
+		CompletedAt:   timestamppb.New(completedAt),
+	}
+	return buildEnvelopeEvent(ctx, subjectCharacterTransferCompleted, tr.GroupID, correlationID, completedAt, serviceVersion, payloadMsg)
+}
+
+func buildTransferRevertedOutboxEvent(
+	ctx context.Context,
+	tr domain.CharacterTransfer,
+	correlationID uuid.CorrelationID,
+	serviceVersion string,
+) (*domain.OutboxEvent, error) {
+	revertedAt := time.Now().UTC()
+	if tr.RevertedAt != nil {
+		revertedAt = tr.RevertedAt.UTC()
+	}
+	var gmID uuid.UUID
+	if tr.RevertedByGMID != nil {
+		gmID = *tr.RevertedByGMID
+	}
+	payloadMsg := &characterv1.CharacterTransferRevertedEvent{
+		TransferId:     toProtoUUID(tr.ID),
+		CharacterId:    toProtoUUID(tr.CharacterID),
+		GroupId:        toProtoUUIDPtr(tr.GroupID),
+		FromUserId:     toProtoUUID(tr.FromUserID),
+		ToUserId:       toProtoUUID(tr.ToUserID),
+		RevertedByGmId: toProtoUUID(gmID),
+		RevertedAt:     timestamppb.New(revertedAt),
+	}
+	return buildEnvelopeEvent(ctx, subjectCharacterTransferReverted, tr.GroupID, correlationID, revertedAt, serviceVersion, payloadMsg)
+}
+
+func buildTransferClosedOutboxEvent(
+	ctx context.Context,
+	tr domain.CharacterTransfer,
+	closedAt time.Time,
+	correlationID uuid.CorrelationID,
+	serviceVersion string,
+) (*domain.OutboxEvent, error) {
 	payloadMsg := &characterv1.CharacterTransferCancelledEvent{
-		TransferId:         toProtoUUID(ref.TransferID),
-		CharacterId:        toProtoUUID(ref.CharacterID),
-		GroupId:            toProtoUUIDPtr(ref.GroupID),
-		FinalStatus:        characterv1.TransferStatus_TRANSFER_STATUS_CANCELLED, //nolint:misspell // Generated Protobuf enum uses double-L spelling.
-		CancellationReason: characterv1.TransferCancellationReason_TRANSFER_CANCELLATION_REASON_USER_INACTIVE,
+		TransferId:         toProtoUUID(tr.ID),
+		CharacterId:        toProtoUUID(tr.CharacterID),
+		GroupId:            toProtoUUIDPtr(tr.GroupID),
+		FinalStatus:        toProtoTransferStatus(tr.Status),
+		CancellationReason: toProtoTransferCancellationReason(tr.CancellationReason),
 		ClosedAt:           timestamppb.New(closedAt.UTC()),
 	}
-	return buildEnvelopeEvent(ctx, subjectCharacterTransferCancelled, ref.GroupID, correlationID, closedAt.UTC(), serviceVersion, payloadMsg)
+	return buildEnvelopeEvent(ctx, subjectCharacterTransferCancelled, tr.GroupID, correlationID, closedAt.UTC(), serviceVersion, payloadMsg)
+}
+
+func buildTransferSealedIrreversibleOutboxEvent(
+	ctx context.Context,
+	groupID uuid.UUID,
+	sealedCount, cancelledCount int32,
+	sealedAt time.Time,
+	correlationID uuid.CorrelationID,
+	serviceVersion string,
+) (*domain.OutboxEvent, error) {
+	payloadMsg := &characterv1.CharacterTransferSealedIrreversibleEvent{
+		GroupId:               toProtoUUID(groupID),
+		SealedTransferCount:   sealedCount,
+		CancelledPendingCount: cancelledCount,
+		SealedAt:              timestamppb.New(sealedAt.UTC()),
+	}
+	return buildEnvelopeEvent(ctx, subjectCharacterTransferSealedIrreversible, &groupID, correlationID, sealedAt.UTC(), serviceVersion, payloadMsg)
+}
+
+func toProtoTransferType(t domain.TransferType) characterv1.TransferType {
+	switch t {
+	case domain.TransferTypeGift:
+		return characterv1.TransferType_TRANSFER_TYPE_GIFT
+	case domain.TransferTypeRequest:
+		return characterv1.TransferType_TRANSFER_TYPE_REQUEST
+	default:
+		return characterv1.TransferType_TRANSFER_TYPE_UNSPECIFIED
+	}
+}
+
+func toProtoTransferScope(s domain.TransferScope) characterv1.TransferScope {
+	switch s {
+	case domain.TransferScopeInGroup:
+		return characterv1.TransferScope_TRANSFER_SCOPE_IN_GROUP
+	case domain.TransferScopeOutsideGroup:
+		return characterv1.TransferScope_TRANSFER_SCOPE_OUTSIDE_GROUP
+	default:
+		return characterv1.TransferScope_TRANSFER_SCOPE_UNSPECIFIED
+	}
+}
+
+func toProtoTransferStatus(s domain.TransferStatus) characterv1.TransferStatus {
+	switch s {
+	case domain.TransferStatusPending:
+		return characterv1.TransferStatus_TRANSFER_STATUS_PENDING
+	case domain.TransferStatusCompleted:
+		return characterv1.TransferStatus_TRANSFER_STATUS_COMPLETED
+	case domain.TransferStatusReverted:
+		return characterv1.TransferStatus_TRANSFER_STATUS_REVERTED
+	case domain.TransferStatusDeclined:
+		return characterv1.TransferStatus_TRANSFER_STATUS_DECLINED
+	case domain.TransferStatusCancelled:
+		return characterv1.TransferStatus_TRANSFER_STATUS_CANCELLED //nolint:misspell // Generated Protobuf enum uses double-L spelling.
+	case domain.TransferStatusExpired:
+		return characterv1.TransferStatus_TRANSFER_STATUS_EXPIRED
+	default:
+		return characterv1.TransferStatus_TRANSFER_STATUS_UNSPECIFIED
+	}
+}
+
+func toProtoTransferCancellationReason(r domain.TransferCancellationReason) characterv1.TransferCancellationReason {
+	switch r {
+	case domain.TransferCancelInitiatorWithdrawn:
+		return characterv1.TransferCancellationReason_TRANSFER_CANCELLATION_REASON_INITIATOR_WITHDRAWN
+	case domain.TransferCancelGroupEnded:
+		return characterv1.TransferCancellationReason_TRANSFER_CANCELLATION_REASON_GROUP_ENDED
+	case domain.TransferCancelContextChanged:
+		return characterv1.TransferCancellationReason_TRANSFER_CANCELLATION_REASON_CONTEXT_CHANGED
+	case domain.TransferCancelUserInactive:
+		return characterv1.TransferCancellationReason_TRANSFER_CANCELLATION_REASON_USER_INACTIVE
+	case domain.TransferCancelGMReversalSuperseded:
+		return characterv1.TransferCancellationReason_TRANSFER_CANCELLATION_REASON_GM_REVERSAL_SUPERSEDED
+	default:
+		return characterv1.TransferCancellationReason_TRANSFER_CANCELLATION_REASON_UNSPECIFIED
+	}
 }
 
 func buildEnvelopeEvent(

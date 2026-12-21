@@ -45,6 +45,9 @@ const (
 	maxPublishTimeout    = 60 * time.Second
 	maxCallTimeout       = 60 * time.Second
 	maxGDPRConsumerBatch = 500
+	maxTransferSweepPoll = 24 * time.Hour
+	maxPendingRequests   = 500
+	maxDeclineCooldown   = 7 * 24 * time.Hour
 )
 
 // RefDataConfig locates and governs cryptographic verification of the read-only
@@ -232,13 +235,26 @@ type Config struct {
 	// GDPRConsumer configures the durable NATS JetStream consumer handling
 	// user.gdpr.erasure.completed events on USERS_GOVERNANCE (ADR-0025).
 	GDPRConsumer GDPRConsumerConfig
+
+	// GovernanceConsumer configures the durable NATS JetStream consumer
+	// handling group.archived, user.banned, and user.gdpr.processing_restricted
+	// reconciliation on USERS_GOVERNANCE (Concept §2.11).
+	GovernanceConsumer GovernanceConsumerConfig
+
+	// TransferPolicy configures bounded REQUEST transfer quotas, cooldowns, and
+	// while-awake overdue expiry sweeping (Concept §2.11).
+	TransferPolicy TransferPolicyConfig
 }
 
 // UpstreamClientsConfig configures mTLS gRPC calls from character-registry to
-// user-admin (ADR-0010, ADR-0012, ADR-0024).
+// user-admin and chat-service (ADR-0010, ADR-0012, ADR-0024).
 type UpstreamClientsConfig struct {
 	// UserAdminTarget is the host:port of user-admin's internal gRPC endpoint.
 	UserAdminTarget string `env:"USER_ADMIN_GRPC_TARGET"`
+
+	// ChatServiceTarget is the host:port of chat-service's internal gRPC
+	// endpoint for synchronous CheckUsersBlocked verification on REQUEST transfers.
+	ChatServiceTarget string `env:"CHAT_SERVICE_GRPC_TARGET"`
 
 	// RequireGMMFA enforces verified MFA for GAME_MASTER supervisory actions
 	// when delegating synchronous checks to user-admin.
@@ -269,6 +285,9 @@ type UpstreamClientsConfig struct {
 
 	// CallTimeout bounds individual outbound user-admin gRPC calls (default 5s).
 	CallTimeout time.Duration `env:"USER_ADMIN_CALL_TIMEOUT" default:"5s"`
+
+	// ChatCallTimeout bounds individual outbound chat-service CheckUsersBlocked calls (default 5s).
+	ChatCallTimeout time.Duration `env:"CHAT_SERVICE_CALL_TIMEOUT" default:"5s"`
 }
 
 // RequireGMMFABool reports whether GM MFA enforcement is enabled.
@@ -282,8 +301,16 @@ func (c UpstreamClientsConfig) Validate() error {
 	if err := checkDurationRange("USER_ADMIN_CALL_TIMEOUT", c.CallTimeout, time.Nanosecond, maxCallTimeout); err != nil {
 		errs = append(errs, err)
 	}
+	if c.ChatCallTimeout != 0 {
+		if err := checkDurationRange("CHAT_SERVICE_CALL_TIMEOUT", c.ChatCallTimeout, time.Nanosecond, maxCallTimeout); err != nil {
+			errs = append(errs, err)
+		}
+	}
 	if strings.ContainsRune(c.UserAdminTarget, 0) {
 		errs = append(errs, fmt.Errorf("%w: USER_ADMIN_GRPC_TARGET must not contain NUL bytes", sharedcfg.ErrInvalidValue))
+	}
+	if strings.ContainsRune(c.ChatServiceTarget, 0) {
+		errs = append(errs, fmt.Errorf("%w: CHAT_SERVICE_GRPC_TARGET must not contain NUL bytes", sharedcfg.ErrInvalidValue))
 	}
 	hasCert := strings.TrimSpace(c.ClientTLSCertFile) != ""
 	hasKey := strings.TrimSpace(c.ClientTLSKeyFile) != ""
@@ -293,8 +320,8 @@ func (c UpstreamClientsConfig) Validate() error {
 	return errors.Join(errs...)
 }
 
-// ValidateForEnvironment enforces mandatory user-admin target and mTLS
-// transport security in cloud environments (dev, staging, prod).
+// ValidateForEnvironment enforces mandatory user-admin and chat-service targets
+// and mTLS transport security in cloud environments (dev, staging, prod).
 func (c UpstreamClientsConfig) ValidateForEnvironment(env sharedcfg.Environment) error {
 	if !env.IsCloud() {
 		return nil
@@ -302,6 +329,9 @@ func (c UpstreamClientsConfig) ValidateForEnvironment(env sharedcfg.Environment)
 	var errs []error
 	if strings.TrimSpace(c.UserAdminTarget) == "" {
 		errs = append(errs, fmt.Errorf("%w: USER_ADMIN_GRPC_TARGET is required in cloud environment %q", sharedcfg.ErrMissingRequired, env))
+	}
+	if strings.TrimSpace(c.ChatServiceTarget) == "" {
+		errs = append(errs, fmt.Errorf("%w: CHAT_SERVICE_GRPC_TARGET is required in cloud environment %q", sharedcfg.ErrMissingRequired, env))
 	}
 	if c.ClientTLSEnabled != nil && !*c.ClientTLSEnabled {
 		errs = append(errs, fmt.Errorf("%w: GRPC_CLIENT_TLS_ENABLED cannot be false in cloud environment %q (ADR-0012)", sharedcfg.ErrInsecureCloudConfig, env))
@@ -348,6 +378,77 @@ func (c GDPRConsumerConfig) Validate() error {
 		checkNonBlankString("CHARACTER_REGISTRY_GDPR_CONSUMER_NAME", c.ConsumerName),
 		checkDurationRange("CHARACTER_REGISTRY_GDPR_POLL_TIMEOUT", c.PollTimeout, time.Nanosecond, maxCallTimeout),
 		checkIntRange("CHARACTER_REGISTRY_GDPR_BATCH_SIZE", c.BatchSize, 1, maxGDPRConsumerBatch),
+	)
+}
+
+// GovernanceConsumerConfig configures character-registry's durable JetStream
+// pull consumer reconciling group.archived, user.banned, and
+// user.gdpr.processing_restricted events from USERS_GOVERNANCE (Concept §2.11).
+type GovernanceConsumerConfig struct {
+	// Enabled toggles starting the background governance consumer (default true).
+	Enabled *bool `env:"CHARACTER_REGISTRY_GOVERNANCE_CONSUMER_ENABLED" default:"true"`
+
+	// StreamName names the JetStream stream publishing governance events
+	// (default USERS_GOVERNANCE).
+	StreamName string `env:"CHARACTER_REGISTRY_GOVERNANCE_STREAM_NAME" default:"USERS_GOVERNANCE"`
+
+	// ConsumerName names the durable JetStream pull consumer
+	// (default character-registry-governance).
+	ConsumerName string `env:"CHARACTER_REGISTRY_GOVERNANCE_CONSUMER_NAME" default:"character-registry-governance"`
+
+	// PollTimeout bounds each Fetch batch wait interval (default 2s).
+	PollTimeout time.Duration `env:"CHARACTER_REGISTRY_GOVERNANCE_POLL_TIMEOUT" default:"2s"`
+
+	// BatchSize caps how many governance events are fetched per cycle (default 32).
+	BatchSize int `env:"CHARACTER_REGISTRY_GOVERNANCE_BATCH_SIZE" default:"32"`
+}
+
+// IsEnabled reports whether the durable governance consumer should start.
+func (c GovernanceConsumerConfig) IsEnabled() bool {
+	return c.Enabled == nil || *c.Enabled
+}
+
+// Validate checks positive timeouts, stream/consumer names, and batch limits.
+func (c GovernanceConsumerConfig) Validate() error {
+	return errors.Join(
+		checkNonBlankString("CHARACTER_REGISTRY_GOVERNANCE_STREAM_NAME", c.StreamName),
+		checkNonBlankString("CHARACTER_REGISTRY_GOVERNANCE_CONSUMER_NAME", c.ConsumerName),
+		checkDurationRange("CHARACTER_REGISTRY_GOVERNANCE_POLL_TIMEOUT", c.PollTimeout, time.Nanosecond, maxCallTimeout),
+		checkIntRange("CHARACTER_REGISTRY_GOVERNANCE_BATCH_SIZE", c.BatchSize, 1, maxGDPRConsumerBatch),
+	)
+}
+
+// TransferPolicyConfig configures REQUEST transfer quotas, post-decline
+// cooldowns, and periodic while-awake overdue expiry sweeping (Concept §2.11).
+type TransferPolicyConfig struct {
+	// MaxPendingRequestsPerUser caps open PENDING REQUEST offers initiated by one Player.
+	MaxPendingRequestsPerUser int `env:"CHARACTER_REGISTRY_TRANSFER_MAX_PENDING_REQUESTS" default:"25"`
+
+	// PostDeclineCooldown enforces a cooldown before re-requesting the same character after DECLINED.
+	PostDeclineCooldown time.Duration `env:"CHARACTER_REGISTRY_TRANSFER_DECLINE_COOLDOWN" default:"0s"`
+
+	// SweeperEnabled toggles the while-awake periodic expiry sweeper (complementing lazy RPC expiry).
+	SweeperEnabled *bool `env:"CHARACTER_REGISTRY_TRANSFER_SWEEPER_ENABLED" default:"true"`
+
+	// SweepInterval sets the polling interval for the while-awake expiry sweeper (default 1m).
+	SweepInterval time.Duration `env:"CHARACTER_REGISTRY_TRANSFER_SWEEP_INTERVAL" default:"1m"`
+
+	// SweepBatchSize caps overdue rows transitioned per sweep iteration (default 50).
+	SweepBatchSize int `env:"CHARACTER_REGISTRY_TRANSFER_SWEEP_BATCH_SIZE" default:"50"`
+}
+
+// IsSweeperEnabled reports whether the periodic while-awake transfer expiry sweeper is enabled.
+func (c TransferPolicyConfig) IsSweeperEnabled() bool {
+	return c.SweeperEnabled == nil || *c.SweeperEnabled
+}
+
+// Validate checks bounded quotas, cooldown durations, and sweep parameters.
+func (c TransferPolicyConfig) Validate() error {
+	return errors.Join(
+		checkIntRange("CHARACTER_REGISTRY_TRANSFER_MAX_PENDING_REQUESTS", c.MaxPendingRequestsPerUser, 1, maxPendingRequests),
+		checkDurationRange("CHARACTER_REGISTRY_TRANSFER_DECLINE_COOLDOWN", c.PostDeclineCooldown, 0, maxDeclineCooldown),
+		checkDurationRange("CHARACTER_REGISTRY_TRANSFER_SWEEP_INTERVAL", c.SweepInterval, time.Millisecond, maxTransferSweepPoll),
+		checkIntRange("CHARACTER_REGISTRY_TRANSFER_SWEEP_BATCH_SIZE", c.SweepBatchSize, 1, maxOutboxBatchSize),
 	)
 }
 

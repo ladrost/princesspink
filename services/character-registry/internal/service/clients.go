@@ -16,6 +16,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	sharedcfg "github.com/ladrost/princesspink/libs/config"
+	chatv1 "github.com/ladrost/princesspink/libs/proto/gen/go/princesspink/chat/v1"
 	commonv1 "github.com/ladrost/princesspink/libs/proto/gen/go/princesspink/common/v1"
 	useradminv1 "github.com/ladrost/princesspink/libs/proto/gen/go/princesspink/useradmin/v1"
 	"github.com/ladrost/princesspink/libs/proto/grpcutil"
@@ -23,6 +24,7 @@ import (
 	"github.com/ladrost/princesspink/libs/uuid"
 	svccfg "github.com/ladrost/princesspink/services/character-registry/internal/config"
 	"github.com/ladrost/princesspink/services/character-registry/internal/domain"
+	"github.com/ladrost/princesspink/services/character-registry/internal/repository"
 )
 
 // BuildClientTLSConfig derives outbound gRPC [grpcutil.TLSConfig] from explicit
@@ -375,6 +377,185 @@ type DefaultGroupPolicyClient struct{}
 // GetGroupSimulationPolicy returns platform defaults.
 func (DefaultGroupPolicyClient) GetGroupSimulationPolicy(_ context.Context, _ domain.Actor, _ uuid.UUID) (GroupSimulationPolicy, error) {
 	return defaultGroupSimulationPolicy(), nil
+}
+
+// ResolveOwnerLobbyGroups enumerates LOBBY Groups where ownerActor currently holds
+// charID in group_memberships.selected_character_id via user-admin.GroupService.
+func (c *userAdminGroupClient) ResolveOwnerLobbyGroups(ctx context.Context, ownerActor domain.Actor, charID uuid.UUID) ([]uuid.UUID, error) {
+	if c == nil || c.client == nil {
+		return nil, fmt.Errorf("%w: group client is not initialized", domain.ErrFailedPrecondition)
+	}
+	var (
+		matched []uuid.UUID
+		cursor  string
+	)
+	for {
+		resp, err := c.client.ListUserGroups(ctx, &useradminv1.ListUserGroupsRequest{
+			Actor:        actorToProto(ownerActor),
+			StatusFilter: useradminv1.GroupStatus_GROUP_STATUS_LOBBY,
+			Page:         &commonv1.PageRequest{Cursor: cursor, PageSize: 50},
+		})
+		if err != nil {
+			return nil, mapUpstreamGRPCError("list owner LOBBY groups via user-admin", err)
+		}
+		for _, grp := range resp.GetGroups() {
+			gid, parseErr := uuid.ParseNonNil(grp.GetGroupId().GetValue())
+			if parseErr != nil {
+				continue
+			}
+			hasSeat, seatErr := c.memberHoldsCharacterSeat(ctx, ownerActor, gid, charID)
+			if seatErr != nil {
+				return nil, seatErr
+			}
+			if hasSeat {
+				matched = append(matched, gid)
+			}
+		}
+		page := resp.GetPageInfo()
+		if page == nil || !page.GetHasMore() || page.GetNextCursor() == "" {
+			break
+		}
+		cursor = page.GetNextCursor()
+	}
+	return matched, nil
+}
+
+func (c *userAdminGroupClient) memberHoldsCharacterSeat(
+	ctx context.Context,
+	ownerActor domain.Actor,
+	groupID, charID uuid.UUID,
+) (bool, error) {
+	var cursor string
+	for {
+		resp, err := c.client.ListGroupMembers(ctx, &useradminv1.ListGroupMembersRequest{
+			Actor:   actorToProto(ownerActor),
+			GroupId: toProtoUUID(groupID),
+			Page:    &commonv1.PageRequest{Cursor: cursor, PageSize: 100},
+		})
+		if err != nil {
+			return false, mapUpstreamGRPCError("list LOBBY group members via user-admin", err)
+		}
+		for _, m := range resp.GetMembers() {
+			if m.GetUserId().GetValue() == ownerActor.UserID.String() && m.GetSelectedCharacterId().GetValue() == charID.String() {
+				return true, nil
+			}
+		}
+		page := resp.GetPageInfo()
+		if page == nil || !page.GetHasMore() || page.GetNextCursor() == "" {
+			break
+		}
+		cursor = page.GetNextCursor()
+	}
+	return false, nil
+}
+
+// TransferGroupCharacterSeat synchronizes Group seat hand-offs or GM reversals
+// atomically via user-admin.GroupService.TransferGroupCharacterSeat.
+func (c *userAdminGroupClient) TransferGroupCharacterSeat(
+	ctx context.Context,
+	actor domain.Actor,
+	groupID, charID, fromUserID, toUserID, transferID uuid.UUID,
+	isReversal bool,
+) ([]byte, error) {
+	if c == nil || c.client == nil {
+		return nil, fmt.Errorf("%w: group client is not initialized", domain.ErrFailedPrecondition)
+	}
+	resp, err := c.client.TransferGroupCharacterSeat(ctx, &useradminv1.TransferGroupCharacterSeatRequest{
+		GroupId:       toProtoUUID(groupID),
+		CharacterId:   toProtoUUID(charID),
+		FromUserId:    toProtoUUID(fromUserID),
+		ToUserId:      toProtoUUID(toUserID),
+		TransferId:    toProtoUUID(transferID),
+		IsReversal:    isReversal,
+		CorrelationId: toProtoUUID(actor.CorrelationID.UUID()),
+		Actor:         actorToProto(actor),
+	})
+	if err != nil {
+		return nil, mapUpstreamGRPCError("transfer group character seat via user-admin", err)
+	}
+	if len(resp.GetUpdatedMemberships()) == 0 {
+		return nil, nil
+	}
+	return repository.MarshalSeatSnapshotJSON(groupID, charID, fromUserID, toUserID, transferID, isReversal, time.Now().UTC())
+}
+
+// FailClosedGroupSeatClient rejects IN_GROUP seat coordination when
+// USER_ADMIN_GRPC_TARGET is unconfigured in server startup.
+type FailClosedGroupSeatClient struct{}
+
+// ResolveOwnerLobbyGroups fails closed with ErrFailedPrecondition.
+func (FailClosedGroupSeatClient) ResolveOwnerLobbyGroups(_ context.Context, _ domain.Actor, _ uuid.UUID) ([]uuid.UUID, error) {
+	return nil, fmt.Errorf("%w: USER_ADMIN_GRPC_TARGET is not configured", domain.ErrFailedPrecondition)
+}
+
+// TransferGroupCharacterSeat fails closed with ErrFailedPrecondition.
+func (FailClosedGroupSeatClient) TransferGroupCharacterSeat(_ context.Context, _ domain.Actor, _, _, _, _, _ uuid.UUID, _ bool) ([]byte, error) {
+	return nil, fmt.Errorf("%w: USER_ADMIN_GRPC_TARGET is not configured", domain.ErrFailedPrecondition)
+}
+
+type localNoopGroupSeatClient struct{}
+
+func (localNoopGroupSeatClient) ResolveOwnerLobbyGroups(_ context.Context, _ domain.Actor, _ uuid.UUID) ([]uuid.UUID, error) {
+	return nil, nil
+}
+
+func (localNoopGroupSeatClient) TransferGroupCharacterSeat(_ context.Context, _ domain.Actor, groupID, charID, fromUserID, toUserID, transferID uuid.UUID, isReversal bool) ([]byte, error) {
+	return repository.MarshalSeatSnapshotJSON(groupID, charID, fromUserID, toUserID, transferID, isReversal, time.Now().UTC())
+}
+
+type chatServiceBlockChecker struct {
+	client chatv1.ChatServiceClient
+}
+
+// NewChatServiceBlockChecker constructs a synchronous [ChatBlockChecker] backed by chat-service.
+func NewChatServiceBlockChecker(client chatv1.ChatServiceClient) (ChatBlockChecker, error) {
+	if client == nil {
+		return nil, fmt.Errorf("%w: chat-service ChatServiceClient is nil", domain.ErrInvalidArgument)
+	}
+	return &chatServiceBlockChecker{client: client}, nil
+}
+
+// CheckUsersBlocked calls chat-service.ChatService.CheckUsersBlocked synchronously.
+func (c *chatServiceBlockChecker) CheckUsersBlocked(
+	ctx context.Context,
+	userAID, userBID uuid.UUID,
+	correlationID uuid.CorrelationID,
+) (bool, error) {
+	if c == nil || c.client == nil {
+		return false, fmt.Errorf("%w: chat block checker is not initialized", domain.ErrFailedPrecondition)
+	}
+	corrUUID := correlationID.UUID()
+	if corrUUID.IsNil() {
+		fresh, err := uuid.NewV7()
+		if err != nil {
+			return false, fmt.Errorf("generate correlation_id for CheckUsersBlocked: %w", err)
+		}
+		corrUUID = fresh
+	}
+	resp, err := c.client.CheckUsersBlocked(ctx, &chatv1.CheckUsersBlockedRequest{
+		UserAId:       toProtoUUID(userAID),
+		UserBId:       toProtoUUID(userBID),
+		CorrelationId: toProtoUUID(corrUUID),
+	})
+	if err != nil {
+		return false, mapUpstreamGRPCError("check chat.user_blocks via chat-service", err)
+	}
+	return resp.GetBlocked(), nil
+}
+
+// FailClosedChatBlockChecker rejects REQUEST transfer block checks when
+// CHAT_SERVICE_GRPC_TARGET is unconfigured in server startup.
+type FailClosedChatBlockChecker struct{}
+
+// CheckUsersBlocked fails closed with ErrFailedPrecondition.
+func (FailClosedChatBlockChecker) CheckUsersBlocked(_ context.Context, _, _ uuid.UUID, _ uuid.CorrelationID) (bool, error) {
+	return false, fmt.Errorf("%w: CHAT_SERVICE_GRPC_TARGET is not configured", domain.ErrFailedPrecondition)
+}
+
+type localAllowChatBlockChecker struct{}
+
+func (localAllowChatBlockChecker) CheckUsersBlocked(_ context.Context, _, _ uuid.UUID, _ uuid.CorrelationID) (bool, error) {
+	return false, nil
 }
 
 // userAdminGdprAckClient adapts [useradminv1.GdprServiceClient] to [GdprAckClient].

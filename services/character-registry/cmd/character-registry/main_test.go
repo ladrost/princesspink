@@ -154,15 +154,19 @@ func TestRegistryAppRunAndDrainAndCommandLogger(t *testing.T) {
 	grpcStub := &stubGRPCSrv{}
 	grpcStub.addr = "127.0.0.1:0"
 	workerStub := &stubWorker{}
+	govStub := &stubWorker{}
+	sweepStub := &stubWorker{}
 
 	app := &registryApp{
-		runtime:         rt,
-		adminServer:     adminStub,
-		grpcServer:      grpcStub,
-		outboxRelay:     workerStub,
-		drainNATS:       func() error { drainedNATS = true; return nil },
-		logger:          logger,
-		shutdownTimeout: 2 * time.Second,
+		runtime:            rt,
+		adminServer:        adminStub,
+		grpcServer:         grpcStub,
+		outboxRelay:        workerStub,
+		governanceConsumer: govStub,
+		transferSweeper:    sweepStub,
+		drainNATS:          func() error { drainedNATS = true; return nil },
+		logger:             logger,
+		shutdownTimeout:    2 * time.Second,
 	}
 
 	runCtx, cancel := context.WithCancel(t.Context())
@@ -170,9 +174,27 @@ func TestRegistryAppRunAndDrainAndCommandLogger(t *testing.T) {
 	if runErr := app.run(runCtx); runErr != nil {
 		t.Fatalf("app.run: %v", runErr)
 	}
-	if !adminStub.shut || !grpcStub.shut || !grpcStub.notServing || !workerStub.started || !workerStub.stopped || !drainedNATS {
-		t.Fatalf("expected full ordered drain lifecycle, got admin=%v grpc=%v notServing=%v worker=(%v,%v) nats=%v",
-			adminStub.shut, grpcStub.shut, grpcStub.notServing, workerStub.started, workerStub.stopped, drainedNATS)
+	if !adminStub.shut || !grpcStub.shut || !grpcStub.notServing || !workerStub.started || !workerStub.stopped || !govStub.started || !govStub.stopped || !sweepStub.started || !sweepStub.stopped || !drainedNATS {
+		t.Fatalf("expected full ordered drain lifecycle, got admin=%v grpc=%v notServing=%v worker=(%v,%v) gov=(%v,%v) sweep=(%v,%v) nats=%v",
+			adminStub.shut, grpcStub.shut, grpcStub.notServing, workerStub.started, workerStub.stopped, govStub.started, govStub.stopped, sweepStub.started, sweepStub.stopped, drainedNATS)
+	}
+
+	// Verify openUpstreamClients builds fail-closed and configured clients cleanly in local mode.
+	var cleanups []func()
+	_, _, _, _, _, upErr := openUpstreamClients(t.Context(), svccfg.Config{
+		Service: sharedcfg.ServiceInfo{Name: "character-registry", Namespace: "character-sheet", Environment: sharedcfg.EnvironmentLocal},
+		Upstreams: svccfg.UpstreamClientsConfig{
+			UserAdminTarget:   "127.0.0.1:50051",
+			ChatServiceTarget: "127.0.0.1:50052",
+			CallTimeout:       time.Second,
+			ChatCallTimeout:   time.Second,
+		},
+	}, "0.1.0", rt, logger, &cleanups)
+	if upErr != nil {
+		t.Fatalf("openUpstreamClients: %v", upErr)
+	}
+	for _, fn := range cleanups {
+		fn()
 	}
 
 	// Also verify LoadMigrate fails cleanly when required DB env is absent.

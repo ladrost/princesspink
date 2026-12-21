@@ -567,3 +567,261 @@ func toProtoPageInfo(nextCursor string, hasMore bool) *commonv1.PageInfo {
 		HasMore:    hasMore,
 	}
 }
+
+func fromProtoLineageDirection(d characterv1.LineageBranchDirection) (domain.LineageBranchDirection, error) {
+	switch d {
+	case characterv1.LineageBranchDirection_LINEAGE_BRANCH_DIRECTION_ANCESTORS:
+		return domain.LineageDirectionAncestors, nil
+	case characterv1.LineageBranchDirection_LINEAGE_BRANCH_DIRECTION_DESCENDANTS:
+		return domain.LineageDirectionDescendants, nil
+	default:
+		return "", fmt.Errorf("%w: invalid lineage branch direction %s", domain.ErrInvalidArgument, d)
+	}
+}
+
+func toProtoParentRole(r domain.ParentRole) characterv1.ParentRole {
+	switch r {
+	case domain.ParentRoleMother:
+		return characterv1.ParentRole_PARENT_ROLE_MOTHER
+	case domain.ParentRoleFather:
+		return characterv1.ParentRole_PARENT_ROLE_FATHER
+	default:
+		return characterv1.ParentRole_PARENT_ROLE_UNSPECIFIED
+	}
+}
+
+func toProtoOwnedLineageNode(n domain.OwnedLineageNode) *characterv1.OwnedLineageNode {
+	out := &characterv1.OwnedLineageNode{
+		Uuid:                 toProtoUUID(n.ID),
+		Name:                 n.Name,
+		Gender:               toProtoGender(n.Gender),
+		BloodType:            toProtoBloodType(n.BloodType),
+		LifecycleState:       toProtoLifecycleState(n.LifecycleState),
+		LifeSimulationStatus: toProtoLifeSimulationStatus(n.LifeSimulationStatus),
+		GenerationDepth:      n.GenerationDepth,
+		DirectChildrenCount:  n.DirectChildrenCount,
+		TwinCohortId:         toProtoUUIDPtr(n.TwinCohortID),
+		OriginGroupId:        toProtoUUIDPtr(n.OriginGroupID),
+		IsReplayImmutable:    n.IsReplayImmutable,
+		SheetPath:            n.SheetPath,
+		LineagePath:          n.LineagePath,
+		PortraitPath:         n.PortraitPath,
+	}
+	if n.DateOfBirth != nil {
+		out.DateOfBirth = toProtoSimDate(*n.DateOfBirth)
+	}
+	if n.DateOfDeath != nil {
+		out.DateOfDeath = toProtoSimDate(*n.DateOfDeath)
+	}
+	return out
+}
+
+func toProtoLineageNode(n domain.LineageNode) *characterv1.LineageNode {
+	if n.Owned != nil {
+		return &characterv1.LineageNode{
+			Node: &characterv1.LineageNode_Owned{
+				Owned: toProtoOwnedLineageNode(*n.Owned),
+			},
+		}
+	}
+	red := &characterv1.RedactedLineageNode{}
+	if n.Redacted != nil {
+		red.Uuid = toProtoUUID(n.Redacted.ID)
+		red.Name = n.Redacted.Name
+		if n.Redacted.DateOfBirth != nil {
+			red.DateOfBirth = toProtoSimDate(*n.Redacted.DateOfBirth)
+		}
+	}
+	return &characterv1.LineageNode{
+		Node: &characterv1.LineageNode_Redacted{
+			Redacted: red,
+		},
+	}
+}
+
+func toProtoLineageNodes(nodes []domain.LineageNode) []*characterv1.LineageNode {
+	out := make([]*characterv1.LineageNode, 0, len(nodes))
+	for _, n := range nodes {
+		out = append(out, toProtoLineageNode(n))
+	}
+	return out
+}
+
+func toProtoLineageEdges(edges []domain.LineageEdge) []*characterv1.LineageEdge {
+	out := make([]*characterv1.LineageEdge, 0, len(edges))
+	for _, e := range edges {
+		out = append(out, &characterv1.LineageEdge{
+			ParentUuid:       toProtoUUID(e.ParentID),
+			ChildUuid:        toProtoUUID(e.ChildID),
+			ParentRole:       toProtoParentRole(e.Role),
+			IsTwinCohortEdge: e.IsTwinCohortEdge,
+		})
+	}
+	return out
+}
+
+func fromProtoTransferType(t characterv1.TransferType) (domain.TransferType, error) {
+	switch t {
+	case characterv1.TransferType_TRANSFER_TYPE_GIFT:
+		return domain.TransferTypeGift, nil
+	case characterv1.TransferType_TRANSFER_TYPE_REQUEST:
+		return domain.TransferTypeRequest, nil
+	default:
+		return "", fmt.Errorf("%w: unsupported transfer_type %s", domain.ErrInvalidArgument, t)
+	}
+}
+
+func fromProtoOptionalTransferScope(s characterv1.TransferScope) (*domain.TransferScope, error) {
+	switch s {
+	case characterv1.TransferScope_TRANSFER_SCOPE_UNSPECIFIED:
+		return nil, nil
+	case characterv1.TransferScope_TRANSFER_SCOPE_IN_GROUP:
+		v := domain.TransferScopeInGroup
+		return &v, nil
+	case characterv1.TransferScope_TRANSFER_SCOPE_OUTSIDE_GROUP:
+		v := domain.TransferScopeOutsideGroup
+		return &v, nil
+	default:
+		return nil, fmt.Errorf("%w: unsupported expected_transfer_scope %s", domain.ErrInvalidArgument, s)
+	}
+}
+
+func fromProtoTransferFilterScope(s characterv1.TransferFilterScope) (domain.TransferFilterScope, error) {
+	switch s {
+	case characterv1.TransferFilterScope_TRANSFER_FILTER_SCOPE_UNSPECIFIED,
+		characterv1.TransferFilterScope_TRANSFER_FILTER_SCOPE_ALL_USER:
+		return domain.TransferFilterAllUser, nil
+	case characterv1.TransferFilterScope_TRANSFER_FILTER_SCOPE_INBOX:
+		return domain.TransferFilterInbox, nil
+	case characterv1.TransferFilterScope_TRANSFER_FILTER_SCOPE_OUTBOX:
+		return domain.TransferFilterOutbox, nil
+	case characterv1.TransferFilterScope_TRANSFER_FILTER_SCOPE_GROUP_GM:
+		return domain.TransferFilterGroupGM, nil
+	default:
+		return "", fmt.Errorf("%w: unsupported transfer filter_scope %s", domain.ErrInvalidArgument, s)
+	}
+}
+
+func fromProtoOptionalTransferStatus(s characterv1.TransferStatus) (*domain.TransferStatus, error) {
+	var v domain.TransferStatus
+	switch s {
+	case characterv1.TransferStatus_TRANSFER_STATUS_UNSPECIFIED:
+		return nil, nil
+	case characterv1.TransferStatus_TRANSFER_STATUS_PENDING:
+		v = domain.TransferStatusPending
+	case characterv1.TransferStatus_TRANSFER_STATUS_COMPLETED:
+		v = domain.TransferStatusCompleted
+	case characterv1.TransferStatus_TRANSFER_STATUS_REVERTED:
+		v = domain.TransferStatusReverted
+	case characterv1.TransferStatus_TRANSFER_STATUS_DECLINED:
+		v = domain.TransferStatusDeclined
+	case characterv1.TransferStatus_TRANSFER_STATUS_CANCELLED: //nolint:misspell // Generated Protobuf enum uses double-L spelling.
+		v = domain.TransferStatusCancelled
+	case characterv1.TransferStatus_TRANSFER_STATUS_EXPIRED:
+		v = domain.TransferStatusExpired
+	default:
+		return nil, fmt.Errorf("%w: unsupported transfer status_filter %s", domain.ErrInvalidArgument, s)
+	}
+	return &v, nil
+}
+
+func toProtoCharacterTransfer(tr domain.CharacterTransfer) *characterv1.CharacterTransfer {
+	out := &characterv1.CharacterTransfer{
+		TransferId:         toProtoUUID(tr.ID),
+		CharacterId:        toProtoUUID(tr.CharacterID),
+		CharacterName:      tr.CharacterName,
+		TransferType:       toProtoTransferTypeEnum(tr.TransferType),
+		TransferScope:      toProtoTransferScopeEnum(tr.TransferScope),
+		GroupId:            toProtoUUIDPtr(tr.GroupID),
+		FromUserId:         toProtoUUID(tr.FromUserID),
+		ToUserId:           toProtoUUID(tr.ToUserID),
+		InitiatorUserId:    toProtoUUID(tr.InitiatorUserID),
+		Status:             toProtoTransferStatusEnum(tr.Status),
+		CancellationReason: toProtoTransferCancellationReasonEnum(tr.CancellationReason),
+		ProlongationCount:  tr.ProlongationCount,
+		ExpiresAt:          timestamppb.New(tr.ExpiresAt.UTC()),
+		IsReversible:       tr.IsReversible,
+		RevertedByGmId:     toProtoUUIDPtr(tr.RevertedByGMID),
+		ReversionReason:    tr.ReversionReason,
+		Note:               tr.Note,
+		ServiceVersion:     tr.ServiceVersion,
+		CreatedAt:          timestamppb.New(tr.CreatedAt.UTC()),
+	}
+	if tr.FromUserAcceptedAt != nil {
+		out.FromUserAcceptedAt = timestamppb.New(tr.FromUserAcceptedAt.UTC())
+	}
+	if tr.ToUserAcceptedAt != nil {
+		out.ToUserAcceptedAt = timestamppb.New(tr.ToUserAcceptedAt.UTC())
+	}
+	if tr.LastProlongedAt != nil {
+		out.LastProlongedAt = timestamppb.New(tr.LastProlongedAt.UTC())
+	}
+	if tr.CompletedAt != nil {
+		out.CompletedAt = timestamppb.New(tr.CompletedAt.UTC())
+	}
+	if tr.IrreversibleAt != nil {
+		out.IrreversibleAt = timestamppb.New(tr.IrreversibleAt.UTC())
+	}
+	if tr.RevertedAt != nil {
+		out.RevertedAt = timestamppb.New(tr.RevertedAt.UTC())
+	}
+	return out
+}
+
+func toProtoTransferTypeEnum(t domain.TransferType) characterv1.TransferType {
+	switch t {
+	case domain.TransferTypeGift:
+		return characterv1.TransferType_TRANSFER_TYPE_GIFT
+	case domain.TransferTypeRequest:
+		return characterv1.TransferType_TRANSFER_TYPE_REQUEST
+	default:
+		return characterv1.TransferType_TRANSFER_TYPE_UNSPECIFIED
+	}
+}
+
+func toProtoTransferScopeEnum(s domain.TransferScope) characterv1.TransferScope {
+	switch s {
+	case domain.TransferScopeInGroup:
+		return characterv1.TransferScope_TRANSFER_SCOPE_IN_GROUP
+	case domain.TransferScopeOutsideGroup:
+		return characterv1.TransferScope_TRANSFER_SCOPE_OUTSIDE_GROUP
+	default:
+		return characterv1.TransferScope_TRANSFER_SCOPE_UNSPECIFIED
+	}
+}
+
+func toProtoTransferStatusEnum(s domain.TransferStatus) characterv1.TransferStatus {
+	switch s {
+	case domain.TransferStatusPending:
+		return characterv1.TransferStatus_TRANSFER_STATUS_PENDING
+	case domain.TransferStatusCompleted:
+		return characterv1.TransferStatus_TRANSFER_STATUS_COMPLETED
+	case domain.TransferStatusReverted:
+		return characterv1.TransferStatus_TRANSFER_STATUS_REVERTED
+	case domain.TransferStatusDeclined:
+		return characterv1.TransferStatus_TRANSFER_STATUS_DECLINED
+	case domain.TransferStatusCancelled:
+		return characterv1.TransferStatus_TRANSFER_STATUS_CANCELLED //nolint:misspell // Generated Protobuf enum uses double-L spelling.
+	case domain.TransferStatusExpired:
+		return characterv1.TransferStatus_TRANSFER_STATUS_EXPIRED
+	default:
+		return characterv1.TransferStatus_TRANSFER_STATUS_UNSPECIFIED
+	}
+}
+
+func toProtoTransferCancellationReasonEnum(r domain.TransferCancellationReason) characterv1.TransferCancellationReason {
+	switch r {
+	case domain.TransferCancelInitiatorWithdrawn:
+		return characterv1.TransferCancellationReason_TRANSFER_CANCELLATION_REASON_INITIATOR_WITHDRAWN
+	case domain.TransferCancelGroupEnded:
+		return characterv1.TransferCancellationReason_TRANSFER_CANCELLATION_REASON_GROUP_ENDED
+	case domain.TransferCancelContextChanged:
+		return characterv1.TransferCancellationReason_TRANSFER_CANCELLATION_REASON_CONTEXT_CHANGED
+	case domain.TransferCancelUserInactive:
+		return characterv1.TransferCancellationReason_TRANSFER_CANCELLATION_REASON_USER_INACTIVE
+	case domain.TransferCancelGMReversalSuperseded:
+		return characterv1.TransferCancellationReason_TRANSFER_CANCELLATION_REASON_GM_REVERSAL_SUPERSEDED
+	default:
+		return characterv1.TransferCancellationReason_TRANSFER_CANCELLATION_REASON_UNSPECIFIED
+	}
+}

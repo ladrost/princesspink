@@ -99,6 +99,79 @@ func (f *fakeRegistryStore) ApplyUserErasure(_ context.Context, _ uuid.UUID, _ t
 	return domain.ErasureResult{}, f.err
 }
 
+func (f *fakeRegistryStore) GetCharacterLineageTree(_ context.Context, p repository.GetCharacterLineageTreeParams) (domain.LineageTreeResult, error) {
+	return domain.LineageTreeResult{FocalNode: domain.OwnedLineageNode{ID: p.FocalCharacterID, Name: "Focal", Gender: domain.GenderFemale, BloodType: domain.BloodTypeAPos}}, f.err
+}
+
+func (f *fakeRegistryStore) GetGroupLineageTree(_ context.Context, p repository.GetGroupLineageTreeParams) (domain.GroupLineageTreeResult, error) {
+	return domain.GroupLineageTreeResult{GroupID: p.GroupID}, f.err
+}
+
+func (f *fakeRegistryStore) ExpandLineageBranch(_ context.Context, _ repository.ExpandLineageBranchParams) (domain.ExpandLineageBranchResult, error) {
+	return domain.ExpandLineageBranchResult{}, f.err
+}
+
+func (f *fakeRegistryStore) ListCharacterChildren(_ context.Context, _ repository.ListCharacterChildrenParams) ([]domain.ChildWithCoparent, string, bool, error) {
+	return nil, "", false, f.err
+}
+
+func (f *fakeRegistryStore) ListPlayerLineageRoots(_ context.Context, _ uuid.UUID, _ string, _ int) ([]domain.OwnedLineageNode, string, bool, error) {
+	return []domain.OwnedLineageNode{{ID: f.input.Identity.ID, Name: "Root"}}, "", false, f.err
+}
+
+func (f *fakeRegistryStore) InitiateTransfer(_ context.Context, p repository.InitiateTransferParams) (domain.CharacterTransfer, bool, error) {
+	return domain.CharacterTransfer{ID: mustTestTransferID(), CharacterID: p.CharacterID, TransferType: p.TransferType, TransferScope: domain.TransferScopeOutsideGroup, FromUserID: p.Actor.UserID, ToUserID: p.CounterpartyUserID, InitiatorUserID: p.Actor.UserID, Status: domain.TransferStatusPending, ExpiresAt: p.Now.Add(7 * 24 * time.Hour), CreatedAt: p.Now}, false, f.err
+}
+
+func (f *fakeRegistryStore) AcceptTransfer(_ context.Context, p repository.AcceptTransferParams) (repository.AcceptTransferResult, error) {
+	return repository.AcceptTransferResult{Transfer: domain.CharacterTransfer{ID: p.TransferID, Status: domain.TransferStatusCompleted, ExpiresAt: p.Now.Add(7 * 24 * time.Hour), CreatedAt: p.Now}}, f.err
+}
+
+func (f *fakeRegistryStore) ProlongTransfer(_ context.Context, p repository.ProlongTransferParams) (repository.ProlongTransferResult, error) {
+	return repository.ProlongTransferResult{Transfer: domain.CharacterTransfer{ID: p.TransferID, Status: domain.TransferStatusPending, ProlongationCount: 1, ExpiresAt: p.Now.Add(14 * 24 * time.Hour), CreatedAt: p.Now}}, f.err
+}
+
+func (f *fakeRegistryStore) DeclineTransfer(_ context.Context, p repository.ClosePendingTransferParams) (repository.ClosePendingTransferResult, error) {
+	return repository.ClosePendingTransferResult{Transfer: domain.CharacterTransfer{ID: p.TransferID, Status: domain.TransferStatusDeclined, ExpiresAt: p.Now.Add(7 * 24 * time.Hour), CreatedAt: p.Now}}, f.err
+}
+
+func (f *fakeRegistryStore) CancelTransfer(_ context.Context, p repository.ClosePendingTransferParams) (repository.ClosePendingTransferResult, error) {
+	return repository.ClosePendingTransferResult{Transfer: domain.CharacterTransfer{ID: p.TransferID, Status: domain.TransferStatusCancelled, CancellationReason: domain.TransferCancelInitiatorWithdrawn, ExpiresAt: p.Now.Add(7 * 24 * time.Hour), CreatedAt: p.Now}}, f.err
+}
+
+func (f *fakeRegistryStore) RevertGroupTransfer(_ context.Context, p repository.RevertGroupTransferParams) (domain.CharacterTransfer, error) {
+	gid := p.GroupID
+	return domain.CharacterTransfer{ID: p.TransferID, GroupID: &gid, TransferScope: domain.TransferScopeInGroup, Status: domain.TransferStatusReverted, ReversionReason: p.ReversionReason, ExpiresAt: p.Now.Add(7 * 24 * time.Hour), CreatedAt: p.Now}, f.err
+}
+
+func (f *fakeRegistryStore) GetTransfer(_ context.Context, transferID uuid.UUID, now time.Time, _ string, _ func(domain.CharacterTransfer) (*domain.OutboxEvent, error)) (domain.CharacterTransfer, bool, error) {
+	return domain.CharacterTransfer{ID: transferID, FromUserID: f.input.Identity.ID, ToUserID: f.input.Identity.ID, Status: domain.TransferStatusPending, ExpiresAt: now.Add(7 * 24 * time.Hour), CreatedAt: now}, false, f.err
+}
+
+func (f *fakeRegistryStore) ListTransfers(_ context.Context, _ repository.ListTransfersParams) (repository.ListTransfersResult, error) {
+	return repository.ListTransfersResult{}, f.err
+}
+
+func (f *fakeRegistryStore) SealGroupTransfersIrreversible(_ context.Context, _ repository.SealGroupTransfersParams) (domain.SealGroupTransfersResult, error) {
+	return domain.SealGroupTransfersResult{SealedTransferCount: 2, CancelledPendingCount: 1}, f.err
+}
+
+func (f *fakeRegistryStore) CancelPendingTransfersForUser(_ context.Context, _ uuid.UUID, _ string, _ func(domain.CharacterTransfer) (*domain.OutboxEvent, error)) (int, error) {
+	return 0, f.err
+}
+
+func (f *fakeRegistryStore) ExpireOverdueTransfers(_ context.Context, _ time.Time, _ int, _ string, _ func(domain.CharacterTransfer) (*domain.OutboxEvent, error)) (int, error) {
+	return 0, f.err
+}
+
+func mustTestTransferID() uuid.UUID {
+	id, err := uuid.NewV7()
+	if err != nil {
+		panic(err)
+	}
+	return id
+}
+
 func mustTestUUID(t *testing.T) uuid.UUID {
 	t.Helper()
 	id, err := uuid.NewV7()

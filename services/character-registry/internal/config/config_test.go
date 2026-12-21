@@ -150,11 +150,13 @@ func TestValidateCloudRefDataAndOutbox(t *testing.T) {
 	falseVal := false
 	badUpstreams := UpstreamClientsConfig{
 		UserAdminTarget:     "bad\x00target",
+		ChatServiceTarget:   "bad\x00chat",
 		ClientTLSCertFile:   "/tmp/cert.pem",
 		ClientTLSEnabled:    &falseVal,
 		ClientMTLSEnabled:   &falseVal,
 		ClientTLSMinVersion: "1.2",
 		CallTimeout:         -time.Second,
+		ChatCallTimeout:     -time.Second,
 	}
 	if err := badUpstreams.Validate(); !errors.Is(err, sharedcfg.ErrInvalidValue) {
 		t.Fatalf("expected ErrInvalidValue for bad UpstreamClientsConfig, got %v", err)
@@ -164,7 +166,7 @@ func TestValidateCloudRefDataAndOutbox(t *testing.T) {
 	}
 	emptyCloudUpstreams := UpstreamClientsConfig{CallTimeout: 5 * time.Second}
 	if err := emptyCloudUpstreams.ValidateForEnvironment(sharedcfg.EnvironmentProd); !errors.Is(err, sharedcfg.ErrMissingRequired) {
-		t.Fatalf("expected ErrMissingRequired for missing USER_ADMIN_GRPC_TARGET in prod, got %v", err)
+		t.Fatalf("expected ErrMissingRequired for missing upstream targets in prod, got %v", err)
 	}
 
 	badGDPR := GDPRConsumerConfig{
@@ -175,5 +177,25 @@ func TestValidateCloudRefDataAndOutbox(t *testing.T) {
 	}
 	if err := badGDPR.Validate(); !errors.Is(err, sharedcfg.ErrInvalidValue) {
 		t.Fatalf("expected ErrInvalidValue for invalid GDPRConsumerConfig, got %v", err)
+	}
+
+	badGov := GovernanceConsumerConfig{
+		StreamName:   "",
+		ConsumerName: "",
+		PollTimeout:  0,
+		BatchSize:    9999,
+	}
+	if err := badGov.Validate(); !errors.Is(err, sharedcfg.ErrInvalidValue) {
+		t.Fatalf("expected ErrInvalidValue for invalid GovernanceConsumerConfig, got %v", err)
+	}
+
+	badXfer := TransferPolicyConfig{
+		MaxPendingRequestsPerUser: 0,
+		PostDeclineCooldown:       -time.Second,
+		SweepInterval:             0,
+		SweepBatchSize:            99999,
+	}
+	if err := badXfer.Validate(); !errors.Is(err, sharedcfg.ErrInvalidValue) {
+		t.Fatalf("expected ErrInvalidValue for invalid TransferPolicyConfig, got %v", err)
 	}
 }

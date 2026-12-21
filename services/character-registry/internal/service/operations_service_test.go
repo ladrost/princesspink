@@ -279,7 +279,7 @@ func TestRegistryServiceOperationsAndClients(t *testing.T) {
 		WithAuthorizer(authClient),
 		WithGroupPolicyClient(grpClient),
 		WithRequireGMMFA(true),
-		withClock(fixedClock{now: now}),
+		WithClock(fixedClock{now: now}),
 	)
 	if err != nil {
 		t.Fatalf("NewRegistryService: %v", err)

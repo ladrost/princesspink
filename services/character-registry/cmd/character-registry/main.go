@@ -44,6 +44,7 @@ import (
 	sharedcfg "github.com/ladrost/princesspink/libs/config"
 	sharedcrypto "github.com/ladrost/princesspink/libs/crypto"
 	"github.com/ladrost/princesspink/libs/logging"
+	chatv1 "github.com/ladrost/princesspink/libs/proto/gen/go/princesspink/chat/v1"
 	useradminv1 "github.com/ladrost/princesspink/libs/proto/gen/go/princesspink/useradmin/v1"
 	"github.com/ladrost/princesspink/libs/telemetry"
 	svccfg "github.com/ladrost/princesspink/services/character-registry/internal/config"
@@ -291,11 +292,13 @@ func buildServeApp(
 	}
 
 	var (
-		relay        *outbox.Relay
-		gdprConsumer *service.GDPRErasureConsumer
-		nc           *nats.Conn
-		js           jetstream.JetStream
-		drainNATS    func() error
+		relay              *outbox.Relay
+		gdprConsumer       *service.GDPRErasureConsumer
+		governanceConsumer *service.GovernanceEventConsumer
+		transferSweeper    *service.TransferExpirySweeper
+		nc                 *nats.Conn
+		js                 jetstream.JetStream
+		drainNATS          func() error
 	)
 	if strings.TrimSpace(cfg.NATS.URL) != "" {
 		outboxStore, storeErr := repository.NewOutboxStore(pool, keyRing)
@@ -332,7 +335,7 @@ func buildServeApp(
 		}
 	}
 
-	authzClient, groupClient, gdprAckClient, err := openUpstreamClients(ctx, cfg, buildInfo.Version, rt, logger, &cleanups)
+	authzClient, groupClient, groupSeatClient, chatBlockChecker, gdprAckClient, err := openUpstreamClients(ctx, cfg, buildInfo.Version, rt, logger, &cleanups)
 	if err != nil {
 		runCleanups()
 		return nil, nil, err
@@ -349,6 +352,9 @@ func buildServeApp(
 		buildInfo.Version,
 		service.WithAuthorizer(authzClient),
 		service.WithGroupPolicyClient(groupClient),
+		service.WithGroupSeatClient(groupSeatClient),
+		service.WithChatBlockChecker(chatBlockChecker),
+		service.WithTransferPolicy(cfg.TransferPolicy.MaxPendingRequestsPerUser, cfg.TransferPolicy.PostDeclineCooldown),
 		service.WithRequireGMMFA(cfg.Upstreams.RequireGMMFABool()),
 	)
 	if err != nil {
@@ -363,6 +369,26 @@ func buildServeApp(
 		if err != nil {
 			runCleanups()
 			return nil, nil, fmt.Errorf("initialize gdpr erasure consumer: %w", err)
+		}
+	}
+
+	if js != nil && cfg.GovernanceConsumer.IsEnabled() {
+		governanceConsumer, err = service.NewGovernanceEventConsumer(
+			js, repo, notifier, cfg.GovernanceConsumer, buildInfo.Version, logger, rt,
+		)
+		if err != nil {
+			runCleanups()
+			return nil, nil, fmt.Errorf("initialize governance consumer: %w", err)
+		}
+	}
+
+	if cfg.TransferPolicy.IsSweeperEnabled() {
+		transferSweeper, err = service.NewTransferExpirySweeper(
+			repo, notifier, cfg.TransferPolicy, buildInfo.Version, logger,
+		)
+		if err != nil {
+			runCleanups()
+			return nil, nil, fmt.Errorf("initialize transfer expiry sweeper: %w", err)
 		}
 	}
 
@@ -383,14 +409,16 @@ func buildServeApp(
 	}
 
 	app := &registryApp{
-		runtime:         rt,
-		adminServer:     adminSrv,
-		grpcServer:      grpcSrv,
-		outboxRelay:     relay,
-		gdprConsumer:    gdprConsumer,
-		drainNATS:       drainNATS,
-		logger:          logger,
-		shutdownTimeout: cfg.Server.ShutdownTimeout,
+		runtime:            rt,
+		adminServer:        adminSrv,
+		grpcServer:         grpcSrv,
+		outboxRelay:        relay,
+		gdprConsumer:       gdprConsumer,
+		governanceConsumer: governanceConsumer,
+		transferSweeper:    transferSweeper,
+		drainNATS:          drainNATS,
+		logger:             logger,
+		shutdownTimeout:    cfg.Server.ShutdownTimeout,
 	}
 	return app, runCleanups, nil
 }
@@ -402,37 +430,71 @@ func openUpstreamClients(
 	rt *telemetry.Runtime,
 	logger *slog.Logger,
 	cleanups *[]func(),
-) (service.Authorizer, service.GroupPolicyClient, service.GdprAckClient, error) {
+) (service.Authorizer, service.GroupPolicyClient, service.GroupSeatClient, service.ChatBlockChecker, service.GdprAckClient, error) {
+	clientTLS := service.BuildClientTLSConfig(cfg.Upstreams, cfg.Server, cfg.Encryption)
+
+	var (
+		authzClient service.Authorizer        = service.FailClosedAuthorizer{}
+		groupClient service.GroupPolicyClient = service.DefaultGroupPolicyClient{}
+		groupSeat   service.GroupSeatClient   = service.FailClosedGroupSeatClient{}
+		gdprAck     service.GdprAckClient     = service.UnconfiguredGdprAckClient{}
+	)
 	uaTarget := strings.TrimSpace(cfg.Upstreams.UserAdminTarget)
 	if uaTarget == "" {
-		logger.WarnContext(ctx, "USER_ADMIN_GRPC_TARGET unset in local mode; synchronous user-admin authorization and Art. 19 acks will fail closed")
-		return service.FailClosedAuthorizer{}, service.DefaultGroupPolicyClient{}, service.UnconfiguredGdprAckClient{}, nil
-	}
-
-	clientTLS := service.BuildClientTLSConfig(cfg.Upstreams, cfg.Server, cfg.Encryption)
-	uaConn, err := service.DialGRPCClient(uaTarget, cfg.Service.Environment, serviceVersion, cfg.Upstreams.CallTimeout, clientTLS, rt)
-	if err != nil {
-		return nil, nil, nil, fmt.Errorf("dial user-admin gRPC target %q: %w", uaTarget, err)
-	}
-	*cleanups = append(*cleanups, func() {
-		if closeErr := uaConn.Close(); closeErr != nil {
-			logger.WarnContext(context.Background(), "failed to close user-admin gRPC connection", slog.String("error", closeErr.Error()))
+		logger.WarnContext(ctx, "USER_ADMIN_GRPC_TARGET unset in local mode; synchronous user-admin authorization, Group seat sync, and Art. 19 acks will fail closed")
+	} else {
+		uaConn, err := service.DialGRPCClient(uaTarget, cfg.Service.Environment, serviceVersion, cfg.Upstreams.CallTimeout, clientTLS, rt)
+		if err != nil {
+			return nil, nil, nil, nil, nil, fmt.Errorf("dial user-admin gRPC target %q: %w", uaTarget, err)
 		}
-	})
+		*cleanups = append(*cleanups, func() {
+			if closeErr := uaConn.Close(); closeErr != nil {
+				logger.WarnContext(context.Background(), "failed to close user-admin gRPC connection", slog.String("error", closeErr.Error()))
+			}
+		})
 
-	authz, err := service.NewUserAdminAuthorizer(useradminv1.NewAuthorizationServiceClient(uaConn))
-	if err != nil {
-		return nil, nil, nil, err
+		authzClient, err = service.NewUserAdminAuthorizer(useradminv1.NewAuthorizationServiceClient(uaConn))
+		if err != nil {
+			return nil, nil, nil, nil, nil, err
+		}
+		groupClient, err = service.NewUserAdminGroupClient(useradminv1.NewGroupServiceClient(uaConn))
+		if err != nil {
+			return nil, nil, nil, nil, nil, err
+		}
+		if sc, ok := groupClient.(service.GroupSeatClient); ok {
+			groupSeat = sc
+		}
+		gdprAck, err = service.NewUserAdminGdprAckClient(useradminv1.NewGdprServiceClient(uaConn))
+		if err != nil {
+			return nil, nil, nil, nil, nil, err
+		}
 	}
-	groupClient, err := service.NewUserAdminGroupClient(useradminv1.NewGroupServiceClient(uaConn))
-	if err != nil {
-		return nil, nil, nil, err
+
+	var chatChecker service.ChatBlockChecker = service.FailClosedChatBlockChecker{}
+	chatTarget := strings.TrimSpace(cfg.Upstreams.ChatServiceTarget)
+	if chatTarget == "" {
+		logger.WarnContext(ctx, "CHAT_SERVICE_GRPC_TARGET unset in local mode; transfer REQUEST chat.user_blocks checks will fail closed")
+	} else {
+		chatTimeout := cfg.Upstreams.ChatCallTimeout
+		if chatTimeout <= 0 {
+			chatTimeout = cfg.Upstreams.CallTimeout
+		}
+		chatConn, err := service.DialGRPCClient(chatTarget, cfg.Service.Environment, serviceVersion, chatTimeout, clientTLS, rt)
+		if err != nil {
+			return nil, nil, nil, nil, nil, fmt.Errorf("dial chat-service gRPC target %q: %w", chatTarget, err)
+		}
+		*cleanups = append(*cleanups, func() {
+			if closeErr := chatConn.Close(); closeErr != nil {
+				logger.WarnContext(context.Background(), "failed to close chat-service gRPC connection", slog.String("error", closeErr.Error()))
+			}
+		})
+		chatChecker, err = service.NewChatServiceBlockChecker(chatv1.NewChatServiceClient(chatConn))
+		if err != nil {
+			return nil, nil, nil, nil, nil, err
+		}
 	}
-	gdprAck, err := service.NewUserAdminGdprAckClient(useradminv1.NewGdprServiceClient(uaConn))
-	if err != nil {
-		return nil, nil, nil, err
-	}
-	return authz, groupClient, gdprAck, nil
+
+	return authzClient, groupClient, groupSeat, chatChecker, gdprAck, nil
 }
 
 func openPoolAndKeys(
@@ -515,14 +577,16 @@ type serveGRPCServer interface {
 }
 
 type registryApp struct {
-	runtime         *telemetry.Runtime
-	adminServer     serveRuntimeServer
-	grpcServer      serveGRPCServer
-	outboxRelay     lifecycleWorker
-	gdprConsumer    lifecycleWorker
-	drainNATS       func() error
-	logger          *slog.Logger
-	shutdownTimeout time.Duration
+	runtime            *telemetry.Runtime
+	adminServer        serveRuntimeServer
+	grpcServer         serveGRPCServer
+	outboxRelay        lifecycleWorker
+	gdprConsumer       lifecycleWorker
+	governanceConsumer lifecycleWorker
+	transferSweeper    lifecycleWorker
+	drainNATS          func() error
+	logger             *slog.Logger
+	shutdownTimeout    time.Duration
 }
 
 type drainStep struct {
@@ -557,6 +621,16 @@ func (a *registryApp) run(ctx context.Context) error {
 	if a.gdprConsumer != nil {
 		if startErr := a.gdprConsumer.Start(ctx); startErr != nil {
 			return errors.Join(fmt.Errorf("start gdpr consumer: %w", startErr), grpcLn.Close(), adminLn.Close())
+		}
+	}
+	if a.governanceConsumer != nil {
+		if startErr := a.governanceConsumer.Start(ctx); startErr != nil {
+			return errors.Join(fmt.Errorf("start governance consumer: %w", startErr), grpcLn.Close(), adminLn.Close())
+		}
+	}
+	if a.transferSweeper != nil {
+		if startErr := a.transferSweeper.Start(ctx); startErr != nil {
+			return errors.Join(fmt.Errorf("start transfer expiry sweeper: %w", startErr), grpcLn.Close(), adminLn.Close())
 		}
 	}
 
@@ -596,6 +670,18 @@ func (a *registryApp) run(ctx context.Context) error {
 				return nil
 			}
 			return a.gdprConsumer.Shutdown(c)
+		}},
+		{label: "governance consumer", stop: func(c context.Context) error {
+			if a.governanceConsumer == nil {
+				return nil
+			}
+			return a.governanceConsumer.Shutdown(c)
+		}},
+		{label: "transfer expiry sweeper", stop: func(c context.Context) error {
+			if a.transferSweeper == nil {
+				return nil
+			}
+			return a.transferSweeper.Shutdown(c)
 		}},
 		{label: "outbox relay", stop: func(c context.Context) error {
 			if a.outboxRelay == nil {

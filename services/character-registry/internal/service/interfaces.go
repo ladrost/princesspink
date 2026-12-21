@@ -32,6 +32,22 @@ type RegistryStore interface {
 	ListOwnershipAgreements(ctx context.Context, userID uuid.UUID, statusFilter *domain.OwnershipAgreementStatus, cursor string, pageSize int) ([]domain.OwnershipAgreement, string, bool, error)
 	CollectUserDataExport(ctx context.Context, userID uuid.UUID, now time.Time) (domain.UserDataExport, error)
 	ApplyUserErasure(ctx context.Context, userID uuid.UUID, now time.Time, cancelEventBuilder func(ref repository.CancelledTransferRef) (*domain.OutboxEvent, error)) (domain.ErasureResult, error)
+	GetCharacterLineageTree(ctx context.Context, p repository.GetCharacterLineageTreeParams) (domain.LineageTreeResult, error)
+	GetGroupLineageTree(ctx context.Context, p repository.GetGroupLineageTreeParams) (domain.GroupLineageTreeResult, error)
+	ExpandLineageBranch(ctx context.Context, p repository.ExpandLineageBranchParams) (domain.ExpandLineageBranchResult, error)
+	ListCharacterChildren(ctx context.Context, p repository.ListCharacterChildrenParams) ([]domain.ChildWithCoparent, string, bool, error)
+	ListPlayerLineageRoots(ctx context.Context, ownerUserID uuid.UUID, cursor string, pageSize int) ([]domain.OwnedLineageNode, string, bool, error)
+	InitiateTransfer(ctx context.Context, p repository.InitiateTransferParams) (domain.CharacterTransfer, bool, error)
+	AcceptTransfer(ctx context.Context, p repository.AcceptTransferParams) (repository.AcceptTransferResult, error)
+	ProlongTransfer(ctx context.Context, p repository.ProlongTransferParams) (repository.ProlongTransferResult, error)
+	DeclineTransfer(ctx context.Context, p repository.ClosePendingTransferParams) (repository.ClosePendingTransferResult, error)
+	CancelTransfer(ctx context.Context, p repository.ClosePendingTransferParams) (repository.ClosePendingTransferResult, error)
+	RevertGroupTransfer(ctx context.Context, p repository.RevertGroupTransferParams) (domain.CharacterTransfer, error)
+	GetTransfer(ctx context.Context, transferID uuid.UUID, now time.Time, serviceVersion string, expiredEventBuilder func(t domain.CharacterTransfer) (*domain.OutboxEvent, error)) (domain.CharacterTransfer, bool, error)
+	ListTransfers(ctx context.Context, p repository.ListTransfersParams) (repository.ListTransfersResult, error)
+	SealGroupTransfersIrreversible(ctx context.Context, p repository.SealGroupTransfersParams) (domain.SealGroupTransfersResult, error)
+	CancelPendingTransfersForUser(ctx context.Context, userID uuid.UUID, serviceVersion string, cancelledEventBuilder func(t domain.CharacterTransfer) (*domain.OutboxEvent, error)) (int, error)
+	ExpireOverdueTransfers(ctx context.Context, now time.Time, limit int, serviceVersion string, expiredEventBuilder func(t domain.CharacterTransfer) (*domain.OutboxEvent, error)) (int, error)
 }
 
 // OutboxNotifier signals the outbox relay to wake immediately after an atomic
@@ -88,6 +104,19 @@ type GroupPolicyClient interface {
 	GetGroupSimulationPolicy(ctx context.Context, actor domain.Actor, groupID uuid.UUID) (GroupSimulationPolicy, error)
 }
 
+// GroupSeatClient coordinates LOBBY character-seat inspection and atomic
+// IN_GROUP seat hand-offs / reversals with user-admin.GroupService.
+type GroupSeatClient interface {
+	ResolveOwnerLobbyGroups(ctx context.Context, ownerActor domain.Actor, charID uuid.UUID) ([]uuid.UUID, error)
+	TransferGroupCharacterSeat(ctx context.Context, actor domain.Actor, groupID, charID, fromUserID, toUserID, transferID uuid.UUID, isReversal bool) ([]byte, error)
+}
+
+// ChatBlockChecker synchronously evaluates bidirectional chat.user_blocks
+// entries in chat-service before permitting CHARACTER_TRANSFER REQUEST offers.
+type ChatBlockChecker interface {
+	CheckUsersBlocked(ctx context.Context, userAID, userBID uuid.UUID, correlationID uuid.CorrelationID) (bool, error)
+}
+
 // GdprAckClient submits GDPR Art. 19 downstream recipient acknowledgments to
 // user-admin.GdprService.RecordRecipientErasureAck (ADR-0025).
 type GdprAckClient interface {
@@ -107,11 +136,46 @@ func WithAuthorizer(a Authorizer) Option {
 	}
 }
 
-// WithGroupPolicyClient wires a [GroupPolicyClient] fetching Group guardrails.
+// WithGroupPolicyClient wires a [GroupPolicyClient] fetching Group guardrails
+// (and automatically wires [GroupSeatClient] when c implements it).
 func WithGroupPolicyClient(c GroupPolicyClient) Option {
 	return func(s *RegistryService) {
 		if c != nil {
 			s.groupPolicy = c
+			if sc, ok := c.(GroupSeatClient); ok && !s.groupSeatExplicit {
+				s.groupSeat = sc
+			}
+		}
+	}
+}
+
+// WithGroupSeatClient wires an explicit [GroupSeatClient] for IN_GROUP seat hand-offs.
+func WithGroupSeatClient(c GroupSeatClient) Option {
+	return func(s *RegistryService) {
+		if c != nil {
+			s.groupSeat = c
+			s.groupSeatExplicit = true
+		}
+	}
+}
+
+// WithChatBlockChecker wires a synchronous [ChatBlockChecker] targeting chat-service.
+func WithChatBlockChecker(c ChatBlockChecker) Option {
+	return func(s *RegistryService) {
+		if c != nil {
+			s.chatBlocks = c
+		}
+	}
+}
+
+// WithTransferPolicy configures REQUEST active-pending quotas and post-decline cooldowns.
+func WithTransferPolicy(maxPendingRequests int, postDeclineCooldown time.Duration) Option {
+	return func(s *RegistryService) {
+		if maxPendingRequests > 0 {
+			s.maxPendingRequests = maxPendingRequests
+		}
+		if postDeclineCooldown >= 0 {
+			s.postDeclineCooldown = postDeclineCooldown
 		}
 	}
 }
@@ -123,7 +187,8 @@ func WithRequireGMMFA(require bool) Option {
 	}
 }
 
-func withClock(c Clock) Option {
+// WithClock overrides the UTC wall-clock source for deterministic testing.
+func WithClock(c Clock) Option {
 	return func(s *RegistryService) {
 		if c != nil {
 			s.clock = c
@@ -304,4 +369,112 @@ type CollectExportResult struct {
 	ContextName string
 	PayloadJSON []byte
 	HasData     bool
+}
+
+// GetCharacterLineageTreeQuery captures inputs for [RegistryService.GetCharacterLineageTree].
+type GetCharacterLineageTreeQuery struct {
+	Actor            domain.Actor
+	FocalCharacterID uuid.UUID
+	AncestorDepth    int
+	DescendantDepth  int
+	IncludeSiblings  bool
+	MaxNodes         int
+	DiscoveryMode    domain.DiscoveryMode
+}
+
+// GetGroupLineageTreeQuery captures inputs for [RegistryService.GetGroupLineageTree].
+type GetGroupLineageTreeQuery struct {
+	Actor            domain.Actor
+	GroupID          uuid.UUID
+	FocalCharacterID *uuid.UUID
+	MaxDepth         int
+	MaxNodes         int
+}
+
+// ExpandLineageBranchQuery captures inputs for [RegistryService.ExpandLineageBranch].
+type ExpandLineageBranchQuery struct {
+	Actor             domain.Actor
+	FocalCharacterID  uuid.UUID
+	AnchorCharacterID uuid.UUID
+	Direction         domain.LineageBranchDirection
+	AdditionalDepth   int
+	MaxNodes          int
+	DiscoveryMode     domain.DiscoveryMode
+}
+
+// ListCharacterChildrenQuery captures inputs for [RegistryService.ListCharacterChildren].
+type ListCharacterChildrenQuery struct {
+	Actor             domain.Actor
+	ParentCharacterID uuid.UUID
+	DiscoveryMode     domain.DiscoveryMode
+	Cursor            string
+	PageSize          int
+}
+
+// ListCharacterChildrenResult packages paginated children and co-parents.
+type ListCharacterChildrenResult struct {
+	Children   []domain.ChildWithCoparent
+	NextCursor string
+	HasMore    bool
+}
+
+// ListPlayerLineageRootsQuery captures inputs for [RegistryService.ListPlayerLineageRoots].
+type ListPlayerLineageRootsQuery struct {
+	Actor    domain.Actor
+	Cursor   string
+	PageSize int
+}
+
+// ListPlayerLineageRootsResult packages paginated owned dynasty root nodes.
+type ListPlayerLineageRootsResult struct {
+	Roots      []domain.OwnedLineageNode
+	NextCursor string
+	HasMore    bool
+}
+
+// InitiateTransferCommand captures inputs for [RegistryService.InitiateTransfer].
+type InitiateTransferCommand struct {
+	Actor              domain.Actor
+	CharacterID        uuid.UUID
+	TransferType       domain.TransferType
+	CounterpartyUserID uuid.UUID
+	Note               string
+}
+
+// AcceptTransferCommand captures inputs for [RegistryService.AcceptTransfer].
+type AcceptTransferCommand struct {
+	Actor         domain.Actor
+	TransferID    uuid.UUID
+	ExpectedScope *domain.TransferScope
+}
+
+// TransferActionCommand captures inputs for Decline, Prolong, Cancel, and GetTransfer.
+type TransferActionCommand struct {
+	Actor      domain.Actor
+	TransferID uuid.UUID
+}
+
+// RevertGroupTransferCommand captures inputs for [RegistryService.RevertGroupTransfer].
+type RevertGroupTransferCommand struct {
+	Actor           domain.Actor
+	GroupID         uuid.UUID
+	TransferID      uuid.UUID
+	ReversionReason string
+}
+
+// ListTransfersQuery captures inputs for [RegistryService.ListTransfers].
+type ListTransfersQuery struct {
+	Actor        domain.Actor
+	FilterScope  domain.TransferFilterScope
+	GroupID      *uuid.UUID
+	StatusFilter *domain.TransferStatus
+	Cursor       string
+	PageSize     int
+}
+
+// SealGroupTransfersCommand captures inputs for [RegistryService.SealGroupTransfersIrreversible].
+type SealGroupTransfersCommand struct {
+	GroupID       uuid.UUID
+	ArchivedAt    time.Time
+	CorrelationID uuid.CorrelationID
 }

@@ -704,6 +704,43 @@ func (h *registryHandler) CollectUserDataExport(
 	}, nil
 }
 
+// SealGroupTransfersIrreversible permanently locks COMPLETED IN_GROUP
+// transfers non-reversible and cancels open PENDING offers on Group archival.
+func (h *registryHandler) SealGroupTransfersIrreversible(
+	ctx context.Context,
+	req *characterv1.SealGroupTransfersIrreversibleRequest,
+) (*characterv1.SealGroupTransfersIrreversibleResponse, error) {
+	if req == nil {
+		return nil, mapDomainError(fmt.Errorf("%w: request is nil", domain.ErrInvalidArgument))
+	}
+	groupID, err := parseRequiredUUID("group_id", req.GetGroupId())
+	if err != nil {
+		return nil, mapDomainError(err)
+	}
+	corrID, err := parseCorrelationID("correlation_id", req.GetCorrelationId())
+	if err != nil {
+		return nil, mapDomainError(err)
+	}
+	var archivedAt time.Time
+	if req.GetArchivedAt() != nil && req.GetArchivedAt().IsValid() {
+		archivedAt = req.GetArchivedAt().AsTime().UTC()
+	}
+
+	res, err := h.svc.SealGroupTransfersIrreversible(ctx, service.SealGroupTransfersCommand{
+		GroupID:       groupID,
+		ArchivedAt:    archivedAt,
+		CorrelationID: corrID,
+	})
+	if err != nil {
+		return nil, mapDomainError(err)
+	}
+	return &characterv1.SealGroupTransfersIrreversibleResponse{
+		SealedTransferCount:   res.SealedTransferCount,
+		CancelledPendingCount: res.CancelledPendingCount,
+		ServiceVersion:        h.svc.ServiceVersion(),
+	}, nil
+}
+
 func parseCorrelationID(field string, raw *commonv1.Uuid) (uuid.CorrelationID, error) {
 	parsed, err := parseOptionalUUID(field, raw)
 	if err != nil {
