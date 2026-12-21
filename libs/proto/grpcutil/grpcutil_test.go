@@ -83,6 +83,40 @@ func newTestTelemetry(t *testing.T) (*telemetry.Runtime, *tracetest.InMemoryExpo
 	return rt, exporter
 }
 
+// waitForClientAndServerSpans polls exporter briefly because grpc.Server.processRPC
+// invokes stats.Handler.HandleRPC(&stats.End{}) inside a defer after WriteStatus
+// flushes the response status to the client.
+func waitForClientAndServerSpans(
+	t *testing.T,
+	exporter *tracetest.InMemoryExporter,
+	match func(tracetest.SpanStub) bool,
+) (sawClient, sawServer bool) {
+	t.Helper()
+
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		sawClient, sawServer = false, false
+		for _, sp := range exporter.GetSpans() {
+			if match != nil && !match(sp) {
+				continue
+			}
+			switch sp.SpanKind {
+			case trace.SpanKindClient:
+				sawClient = true
+			case trace.SpanKindServer:
+				sawServer = true
+			}
+		}
+		if sawClient && sawServer {
+			return true, true
+		}
+		if time.Now().After(deadline) {
+			return sawClient, sawServer
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+}
+
 type capturedRPC struct {
 	baggageTier      string
 	peerVersion      string
@@ -794,18 +828,9 @@ func TestLoopbackRoundTripTraceCorrelationAndMetadataPropagation(t *testing.T) {
 	}
 
 	// Verify both client and server OTel spans share wantTraceID.
-	var sawClientSpan, sawServerSpan bool
-	for _, s := range exporter.GetSpans() {
-		if s.SpanContext.TraceID() != wantTraceID {
-			continue
-		}
-		if s.SpanKind == trace.SpanKindClient {
-			sawClientSpan = true
-		}
-		if s.SpanKind == trace.SpanKindServer {
-			sawServerSpan = true
-		}
-	}
+	sawClientSpan, sawServerSpan := waitForClientAndServerSpans(t, exporter, func(s tracetest.SpanStub) bool {
+		return s.SpanContext.TraceID() == wantTraceID
+	})
 	if !sawClientSpan || !sawServerSpan {
 		t.Fatalf("expected both client and server spans for trace %s (client=%v server=%v)", wantTraceID, sawClientSpan, sawServerSpan)
 	}
@@ -892,8 +917,8 @@ func TestLoopbackRoundTripTraceCorrelationAndMetadataPropagation(t *testing.T) {
 func TestDefaultDeadlineEnforcement(t *testing.T) {
 	t.Parallel()
 
-	authImpl := &testAuthService{delay: 250 * time.Millisecond}
-	streamImpl := &streamProbeImpl{delay: 250 * time.Millisecond}
+	authImpl := &testAuthService{delay: 500 * time.Millisecond}
+	streamImpl := &streamProbeImpl{delay: 500 * time.Millisecond}
 
 	srv, err := grpcutil.NewServer(grpcutil.ServerConfig{
 		Service: config.ServiceInfo{
@@ -913,8 +938,8 @@ func TestDefaultDeadlineEnforcement(t *testing.T) {
 	conn, err := grpcutil.NewClient(grpcutil.ClientConfig{
 		Target:               addr,
 		Environment:          config.EnvironmentLocal,
-		DefaultTimeout:       70 * time.Millisecond,
-		DefaultStreamTimeout: 70 * time.Millisecond,
+		DefaultTimeout:       150 * time.Millisecond,
+		DefaultStreamTimeout: 150 * time.Millisecond,
 	})
 	if err != nil {
 		t.Fatalf("NewClient() error: %v", err)
@@ -925,6 +950,14 @@ func TestDefaultDeadlineEnforcement(t *testing.T) {
 		}
 	})
 
+	// Warm the lazy HTTP/2 transport before enforcing the tight default timeout so
+	// initial TCP/HTTP2 setup under -race contention does not expire before server entry.
+	warmCtx, warmCancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer warmCancel()
+	if _, warmErr := healthpb.NewHealthClient(conn).Check(warmCtx, &healthpb.HealthCheckRequest{}); warmErr != nil {
+		t.Fatalf("warm-up Health.Check() error: %v", warmErr)
+	}
+
 	// 1. Unary call without caller deadline fails fast with DeadlineExceeded.
 	start := time.Now()
 	_, callErr := useradminv1.NewAuthServiceClient(conn).GetJwks(context.Background(), &useradminv1.GetJwksRequest{})
@@ -933,7 +966,7 @@ func TestDefaultDeadlineEnforcement(t *testing.T) {
 		t.Fatalf("expected codes.DeadlineExceeded for unbounded call, got %v", callErr)
 	}
 	if elapsed > 2*time.Second {
-		t.Fatalf("default deadline took %s, expected ~70ms", elapsed)
+		t.Fatalf("default deadline took %s, expected ~150ms", elapsed)
 	}
 	captured := authImpl.lastCaptured()
 	if !captured.hasDeadline {
@@ -941,10 +974,10 @@ func TestDefaultDeadlineEnforcement(t *testing.T) {
 	}
 
 	// 2. Caller with explicit generous deadline succeeds (default deadline does not shrink it).
-	callerCtx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	callerCtx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 	defer cancel()
 	if _, okErr := useradminv1.NewAuthServiceClient(conn).GetJwks(callerCtx, &useradminv1.GetJwksRequest{}); okErr != nil {
-		t.Fatalf("expected explicit 2s caller deadline to succeed over 250ms handler, got %v", okErr)
+		t.Fatalf("expected explicit 3s caller deadline to succeed over 500ms handler, got %v", okErr)
 	}
 
 	// 3. Stream call without caller deadline honors DefaultStreamTimeout.
@@ -1790,17 +1823,16 @@ func TestStatsAndLogOptionOverrides(t *testing.T) {
 		t.Fatal("expected WithServerStatsOptions filter to inspect Health.Check")
 	}
 
-	var sawClientSpan, sawServerSpan bool
-	for _, sp := range exporter.GetSpans() {
-		switch sp.SpanKind {
-		case trace.SpanKindClient:
-			sawClientSpan = true
-		case trace.SpanKindServer:
-			sawServerSpan = true
-		}
-	}
+	sawClientSpan, sawServerSpan := waitForClientAndServerSpans(t, exporter, func(sp tracetest.SpanStub) bool {
+		return sp.Name == "grpc.health.v1.Health/Check"
+	})
 	if !sawClientSpan || !sawServerSpan {
 		t.Fatalf("expected both client and server spans for Health.Check, got client=%v server=%v", sawClientSpan, sawServerSpan)
+	}
+	for _, sp := range exporter.GetSpans() {
+		if sp.Name != "grpc.health.v1.Health/Check" {
+			t.Fatalf("unexpected span %q (expected GetJwks to be filtered)", sp.Name)
+		}
 	}
 
 	entries := recorder.MustEntries(t)
