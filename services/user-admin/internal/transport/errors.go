@@ -43,6 +43,10 @@ func ToGRPCError(err error) error {
 		return status.Error(codes.AlreadyExists, "resource conflict")
 	case errors.Is(err, domain.ErrRateLimited):
 		return status.Error(codes.ResourceExhausted, "rate limit or cooldown active")
+	case errors.Is(err, domain.ErrUpstreamAborted):
+		return status.Error(codes.Aborted, "upstream operation aborted")
+	case errors.Is(err, domain.ErrUpstreamUnavailable):
+		return status.Error(codes.Unavailable, "upstream service unavailable")
 	case errors.Is(err, domain.ErrFailedPrecondition),
 		errors.Is(err, domain.ErrSystemAdminRoleImmutable),
 		errors.Is(err, domain.ErrUserDeletedImmutable),

@@ -71,8 +71,8 @@ github.com/ladrost/princesspink/libs/crypto v0.1.5 h1:HAuYoLVqWafdse2kULv5CXnscu
 github.com/ladrost/princesspink/libs/crypto v0.1.5/go.mod h1:73H0PN88vuuYgnhbiY/uai6qdSe7Rjt/k+wX2ibcm+g=
 github.com/ladrost/princesspink/libs/logging v0.1.6 h1:dbQqHNqPtBAYbuhiFJ5S5YQF1jpKAKSJ0J/qsTlaIn0=
 github.com/ladrost/princesspink/libs/logging v0.1.6/go.mod h1:vVGbpZ5G0qgQGevssC2KOfZAUyg1M2TnezgFrESSok4=
-github.com/ladrost/princesspink/libs/proto v0.2.4 h1:myonvfWcmlLmA26INtJnZPZLnnciomULZtR69FC3dpQ=
-github.com/ladrost/princesspink/libs/proto v0.2.4/go.mod h1:FJp5VbTsQ1ICMO74Vy//AEm6FlM6QIv3nDv/fMsAaYo=
+github.com/ladrost/princesspink/libs/proto v0.2.5 h1:uGKCfopHnWifrci4YpOAZ5O+yjOVxDF4tLDPyYsHNj0=
+github.com/ladrost/princesspink/libs/proto v0.2.5/go.mod h1:FJp5VbTsQ1ICMO74Vy//AEm6FlM6QIv3nDv/fMsAaYo=
 github.com/ladrost/princesspink/libs/telemetry v0.1.6 h1:uCC/0zAFvJI3DYODP1fOxHWEzB5BTlQf5stxjb7jnS4=
 github.com/ladrost/princesspink/libs/telemetry v0.1.6/go.mod h1:kP+f46iI2U5UxNNITvvRCx4aOdbp6+Xb9xJUUMmpaEY=
 github.com/ladrost/princesspink/libs/uuid v0.1.3 h1:s5niAzmydfeW8LDtPs2DlD4r1R5HyWZSsJ+3lbI4yZA=

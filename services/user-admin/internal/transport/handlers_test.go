@@ -670,4 +670,36 @@ func TestAllRemainingGRPCServicesEndToEnd(t *testing.T) {
 	}); unbanErr != nil {
 		t.Fatalf("UnbanUser: %v", unbanErr)
 	}
+
+	// Verify newly added Phase 2 change-request AuthorizationService actions over gRPC.
+	authzClient := useradminv1.NewAuthorizationServiceClient(conn)
+	sciReg, err := authClient.Register(ctx, &useradminv1.RegisterRequest{
+		Email: "grpc.sci@example.org", Password: "StrongSciPassword!2026", DisplayName: "GRPC Scientist",
+		RegistrationRole:     useradminv1.RegistrationRole_REGISTRATION_ROLE_SCIENTIST,
+		PrivacyPolicyVersion: new("2026.12-v1"), PrivacyPolicyContentSha384: new(policyDigest), AgeThresholdAttested: new(true),
+	})
+	if err != nil {
+		t.Fatalf("Register(scientist): %v", err)
+	}
+	sciAuthz, err := authzClient.AuthorizeAction(ctx, &useradminv1.AuthorizeActionRequest{
+		Actor:  &commonv1.ActorContext{UserId: sciReg.GetUser().GetUserId()},
+		Action: useradminv1.AuthorizationAction_AUTHORIZATION_ACTION_STATS_CHANGE_REQUEST_SUBMIT,
+	})
+	if err != nil || !sciAuthz.GetAllowed() {
+		t.Fatalf("AuthorizeAction(STATS_CHANGE_REQUEST_SUBMIT scientist) = (%+v, %v), want allowed", sciAuthz, err)
+	}
+	adminRevAuthz, err := authzClient.AuthorizeAction(ctx, &useradminv1.AuthorizeActionRequest{
+		Actor:  adminActor,
+		Action: useradminv1.AuthorizationAction_AUTHORIZATION_ACTION_STATS_CHANGE_REQUEST_REVIEW,
+	})
+	if err != nil || !adminRevAuthz.GetAllowed() {
+		t.Fatalf("AuthorizeAction(STATS_CHANGE_REQUEST_REVIEW admin) = (%+v, %v), want allowed", adminRevAuthz, err)
+	}
+	p2RevDenied, err := authzClient.AuthorizeAction(ctx, &useradminv1.AuthorizeActionRequest{
+		Actor:  &commonv1.ActorContext{UserId: p2Reg.GetUser().GetUserId()},
+		Action: useradminv1.AuthorizationAction_AUTHORIZATION_ACTION_STATS_CHANGE_REQUEST_REVIEW,
+	})
+	if err != nil || p2RevDenied.GetAllowed() {
+		t.Fatalf("AuthorizeAction(STATS_CHANGE_REQUEST_REVIEW player) = (%+v, %v), want denied", p2RevDenied, err)
+	}
 }

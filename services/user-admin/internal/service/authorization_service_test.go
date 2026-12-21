@@ -289,6 +289,12 @@ func TestAuthorizationServiceRoleByActionMatrix(t *testing.T) {
 		domain.AuthActionGdprAdminManage: {
 			domain.RolePlayer: false, domain.RoleGameMaster: false, domain.RoleSystemAdmin: true, domain.RoleScientist: false,
 		},
+		domain.AuthActionStatsChangeRequestSubmit: {
+			domain.RolePlayer: false, domain.RoleGameMaster: false, domain.RoleSystemAdmin: false, domain.RoleScientist: true,
+		},
+		domain.AuthActionStatsChangeRequestReview: {
+			domain.RolePlayer: false, domain.RoleGameMaster: false, domain.RoleSystemAdmin: true, domain.RoleScientist: false,
+		},
 	}
 
 	actions := domain.AllAuthorizationActions()
@@ -560,6 +566,23 @@ func TestAuthorizationServiceMFAAndStepUpEnforcement(t *testing.T) {
 			in:        service.AuthorizeActionInput{Actor: service.Actor{UserID: sciNoMFA}, Action: domain.AuthActionStatsReadObservatory},
 			wantAllow: false,
 			wantCode:  "MFA_ENROLLMENT_REQUIRED",
+		},
+		{
+			name:      "STATS_CHANGE_REQUEST_SUBMIT denies SCIENTIST without MFA when RequireScientistMFA=true",
+			in:        service.AuthorizeActionInput{Actor: service.Actor{UserID: sciNoMFA}, Action: domain.AuthActionStatsChangeRequestSubmit},
+			wantAllow: false,
+			wantCode:  "MFA_ENROLLMENT_REQUIRED",
+		},
+		{
+			name:      "STATS_CHANGE_REQUEST_REVIEW allowed at 120s fresh step-up",
+			in:        service.AuthorizeActionInput{Actor: service.Actor{UserID: adminWithMFA, SessionID: sessFresh}, Action: domain.AuthActionStatsChangeRequestReview},
+			wantAllow: true,
+		},
+		{
+			name:      "STATS_CHANGE_REQUEST_REVIEW denied at 301s stale step-up",
+			in:        service.AuthorizeActionInput{Actor: service.Actor{UserID: adminWithMFA, SessionID: sessStale}, Action: domain.AuthActionStatsChangeRequestReview},
+			wantAllow: false,
+			wantCode:  "MFA_STEP_UP_REQUIRED",
 		},
 	}
 

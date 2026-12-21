@@ -757,6 +757,9 @@ func (s *GdprService) RequestDataExport(ctx context.Context, in RequestDataExpor
 		if buildErr != nil {
 			return buildErr
 		}
+		if secErr := validateRemoteSectionsZeroSecretsAndThirdPartyPII(remoteSections, lockedUser.ID); secErr != nil {
+			return secErr
+		}
 		if secErr := validateExportPayloadZeroSecrets(payloadJSON); secErr != nil {
 			return secErr
 		}
@@ -1099,7 +1102,11 @@ func (s *GdprService) collectFederatedSections(
 	if len(s.exportCollectors) == 0 {
 		return nil, nil
 	}
-	collectCtx, cancel := context.WithTimeout(ctx, defaultExportCollectorTimeout)
+	timeout := s.cfg.Upstreams.ExportCollectorCallTimeout
+	if timeout <= 0 {
+		timeout = defaultExportCollectorTimeout
+	}
+	collectCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
 	sections := make([]UserDataExportSection, len(s.exportCollectors))
@@ -1645,6 +1652,7 @@ func (s *GdprService) assembleExportJSON(
 				"frontend-gateway (Authenticated Browser Edge Proxy)",
 				"character-registry (Gameplay Character Ownership & Lineages when PLAYER/GAME_MASTER)",
 				"chat-service (World & Campaign Group Messaging when PLAYER/GAME_MASTER)",
+				"website-service (Static Page Authorship & Publications when SYSTEM_ADMIN)",
 				"gamification-service (Player XP & Opt-In Chronicles when PLAYER/GAME_MASTER)",
 				"stats-aggregator (De-identified Read-Only Research Audit when SCIENTIST)",
 			},
@@ -1763,6 +1771,102 @@ var forbiddenExportJSONKeys = map[string]struct{}{
 	"mfa_secret":            {},
 	"private_key":           {},
 	"signing_key":           {},
+	"kek":                   {},
+	"dek":                   {},
+	"bidx_key":              {},
+	"artifact_dek_wrapped":  {},
+	"prng_seed":             {},
+	"prng_seed_enc":         {},
+	"genome_enc":            {},
+	"haploid_dna_enc":       {},
+	"body_enc":              {},
+	"name_enc":              {},
+	"note_enc":              {},
+	"secret_or_key_enc":     {},
+}
+
+// forbiddenRemoteExportJSONKeys supplements [forbiddenExportJSONKeys] with
+// third-party user/PII identifiers and raw secret keys that must never appear
+// inside federated microservice export sections (GDPR Art. 15(4), Art. 20(4)).
+var forbiddenRemoteExportJSONKeys = map[string]struct{}{
+	"email":                     {},
+	"display_name":              {},
+	"author_email":              {},
+	"sender_email":              {},
+	"recipient_email":           {},
+	"counterparty_email":        {},
+	"counterparty_display_name": {},
+	"counterparty_note":         {},
+	"other_user_email":          {},
+	"other_user_display_name":   {},
+	"third_party_email":         {},
+	"third_party_display_name":  {},
+	"mother_owner_user_id":      {},
+	"father_owner_user_id":      {},
+	"from_user_id":              {},
+	"to_user_id":                {},
+	"initiator_user_id":         {},
+	"reverted_by_gm_id":         {},
+	"author_user_id":            {},
+	"published_by_user_id":      {},
+	"password_salt":             {},
+	"argon2_hash":               {},
+	"jwt_token":                 {},
+	"access_token":              {},
+	"private_key_pem":           {},
+	"signing_key_pem":           {},
+}
+
+func validateRemoteSectionsZeroSecretsAndThirdPartyPII(sections []UserDataExportSection, subjectID uuid.UserID) error {
+	subjectStr := subjectID.String()
+	for _, sec := range sections {
+		trimmed := strings.TrimSpace(string(sec.Payload))
+		if trimmed == "" || trimmed == "null" {
+			continue
+		}
+		var parsed any
+		if err := json.Unmarshal(sec.Payload, &parsed); err != nil {
+			return fmt.Errorf("%w: federated collector %q produced invalid JSON", domain.ErrFailedPrecondition, sec.ContextName)
+		}
+		if err := walkRemoteExportJSONNode(sec.ContextName, parsed, subjectStr); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func walkRemoteExportJSONNode(ctxName string, node any, subjectStr string) error {
+	switch v := node.(type) {
+	case map[string]any:
+		for k, val := range v {
+			lower := strings.ToLower(strings.TrimSpace(k))
+			if _, forbidden := forbiddenExportJSONKeys[lower]; forbidden {
+				return fmt.Errorf("%w: federated collector %q exposed forbidden field %q", domain.ErrAuditPIIDetected, ctxName, k)
+			}
+			if _, forbiddenRemote := forbiddenRemoteExportJSONKeys[lower]; forbiddenRemote {
+				return fmt.Errorf("%w: federated collector %q exposed forbidden third-party/secret field %q", domain.ErrAuditPIIDetected, ctxName, k)
+			}
+			if lower == "user_id" {
+				if uid, ok := val.(string); ok && strings.TrimSpace(uid) != "" && uid != subjectStr {
+					return fmt.Errorf("%w: federated collector %q emitted mismatched third-party user_id", domain.ErrAuditPIIDetected, ctxName)
+				}
+			}
+			if err := walkRemoteExportJSONNode(ctxName, val, subjectStr); err != nil {
+				return err
+			}
+		}
+	case []any:
+		for _, elem := range v {
+			if err := walkRemoteExportJSONNode(ctxName, elem, subjectStr); err != nil {
+				return err
+			}
+		}
+	case string:
+		if hasForbiddenSecretPrefix(v) {
+			return fmt.Errorf("%w: federated collector %q exposed raw secret or ciphertext material", domain.ErrAuditPIIDetected, ctxName)
+		}
+	}
+	return nil
 }
 
 func validateExportPayloadZeroSecrets(payload []byte) error {
@@ -1792,13 +1896,19 @@ func walkExportJSONNode(node any) error {
 			}
 		}
 	case string:
-		if strings.HasPrefix(v, "$argon2") ||
-			strings.HasPrefix(v, "$2a$") ||
-			strings.HasPrefix(v, "$2b$") ||
-			strings.HasPrefix(v, "otpauth://") ||
-			strings.HasPrefix(v, "ppenc1:") {
+		if hasForbiddenSecretPrefix(v) {
 			return fmt.Errorf("%w: export payload appears to contain a raw credential or ciphertext secret", domain.ErrAuditPIIDetected)
 		}
 	}
 	return nil
+}
+
+func hasForbiddenSecretPrefix(v string) bool {
+	return strings.HasPrefix(v, "$argon2") ||
+		strings.HasPrefix(v, "$2a$") ||
+		strings.HasPrefix(v, "$2b$") ||
+		strings.HasPrefix(v, "otpauth://") ||
+		strings.HasPrefix(v, "ppenc1:") ||
+		strings.HasPrefix(v, "ppenc-stream1:") ||
+		strings.HasPrefix(v, "-----BEGIN ")
 }

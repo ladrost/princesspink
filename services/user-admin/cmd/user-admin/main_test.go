@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -594,3 +595,53 @@ type failingOutboxRelay struct{}
 
 func (failingOutboxRelay) Start(context.Context) error    { return errors.New("relay start failed") }
 func (failingOutboxRelay) Shutdown(context.Context) error { return nil }
+
+func TestOpenUpstreamClientsAndCleanup(t *testing.T) {
+	t.Parallel()
+
+	// Unconfigured local targets return FailClosedCharacterOwnershipVerifier and zero collectors.
+	emptyCfg := svccfg.Config{
+		Service: sharedcfg.ServiceInfo{Environment: sharedcfg.EnvironmentLocal},
+	}
+	v0, cols0, conns0, err := openUpstreamClients(emptyCfg, "0.2.0-test", nil, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatalf("openUpstreamClients(empty local): %v", err)
+	}
+	if len(cols0) != 0 || len(conns0) != 0 {
+		t.Fatalf("expected 0 collectors and 0 conns, got cols=%d conns=%d", len(cols0), len(conns0))
+	}
+	if _, ok := v0.(service.FailClosedCharacterOwnershipVerifier); !ok {
+		t.Fatalf("expected FailClosedCharacterOwnershipVerifier, got %T", v0)
+	}
+
+	// Configured local targets wire CharacterRegistryOwnershipVerifier + 3 collectors cleanly.
+	fullCfg := svccfg.Config{
+		Service: sharedcfg.ServiceInfo{Environment: sharedcfg.EnvironmentLocal},
+		Upstreams: svccfg.UpstreamClientsConfig{
+			CharacterRegistryTarget:      "127.0.0.1:50054",
+			ChatServiceTarget:            "127.0.0.1:50053",
+			WebsiteServiceTarget:         "127.0.0.1:50052",
+			CharacterRegistryCallTimeout: 2 * time.Second,
+			ExportCollectorCallTimeout:   2 * time.Second,
+		},
+	}
+	v1, cols1, conns1, err := openUpstreamClients(fullCfg, "0.2.0-test", nil, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatalf("openUpstreamClients(full local): %v", err)
+	}
+	if _, ok := v1.(*service.CharacterRegistryOwnershipVerifier); !ok {
+		t.Fatalf("expected *CharacterRegistryOwnershipVerifier, got %T", v1)
+	}
+	if len(cols1) != 3 || len(conns1) != 3 {
+		t.Fatalf("expected 3 collectors and 3 conns, got cols=%d conns=%d", len(cols1), len(conns1))
+	}
+	closeUpstreamConns(context.Background(), append(conns1, nil), slog.New(slog.DiscardHandler))
+
+	// Cloud environment missing TLS materials fails fast during client creation.
+	badCloudCfg := fullCfg
+	badCloudCfg.Service.Environment = sharedcfg.EnvironmentProd
+	badCloudCfg.Server.TLSEnabled = false
+	if _, _, _, badErr := openUpstreamClients(badCloudCfg, "0.2.0-test", nil, slog.New(slog.DiscardHandler)); badErr == nil {
+		t.Fatal("expected insecure cloud dial failure")
+	}
+}

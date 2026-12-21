@@ -268,6 +268,9 @@ func TestCloudSecurityGuardrailsAndMigrateSubset(t *testing.T) {
 		"REQUIRE_SCIENTIST_MFA":              "true",
 		"REQUIRE_EMAIL_VERIFICATION":         "true",
 		"JWT_SIGNING_KEY_FILE":               jwtPath,
+		"CHARACTER_REGISTRY_GRPC_TARGET":     "character-registry.character-sheet.svc:50051",
+		"CHAT_SERVICE_GRPC_TARGET":           "chat-service.chat.svc:50051",
+		"WEBSITE_SERVICE_GRPC_TARGET":        "website-service.website.svc:50051",
 	}
 
 	if _, err := svccfg.Load(context.Background(), mapLookup(serveProdEnv)); err != nil {
@@ -289,6 +292,49 @@ func TestCloudSecurityGuardrailsAndMigrateSubset(t *testing.T) {
 	serveProdEnv["REQUIRE_SCIENTIST_MFA"] = "false"
 	if _, err := svccfg.Load(context.Background(), mapLookup(serveProdEnv)); !errors.Is(err, sharedcfg.ErrInsecureCloudConfig) {
 		t.Fatalf("expected ErrInsecureCloudConfig when REQUIRE_SCIENTIST_MFA=false in prod, got %v", err)
+	}
+
+	serveProdEnv["REQUIRE_SCIENTIST_MFA"] = "true"
+	for _, targetEnv := range []string{"CHARACTER_REGISTRY_GRPC_TARGET", "CHAT_SERVICE_GRPC_TARGET", "WEBSITE_SERVICE_GRPC_TARGET"} {
+		bad := copyEnv(serveProdEnv)
+		delete(bad, targetEnv)
+		if _, err := svccfg.Load(context.Background(), mapLookup(bad)); !errors.Is(err, sharedcfg.ErrMissingRequired) {
+			t.Fatalf("expected ErrMissingRequired when %s missing in prod, got %v", targetEnv, err)
+		}
+	}
+
+	for _, badTLS := range []struct {
+		key string
+		val string
+	}{
+		{key: "GRPC_CLIENT_TLS_ENABLED", val: "false"},
+		{key: "GRPC_CLIENT_MTLS_ENABLED", val: "false"},
+		{key: "GRPC_CLIENT_TLS_MIN_VERSION", val: "1.2"},
+	} {
+		bad := copyEnv(serveProdEnv)
+		bad[badTLS.key] = badTLS.val
+		if _, err := svccfg.Load(context.Background(), mapLookup(bad)); !errors.Is(err, sharedcfg.ErrInsecureCloudConfig) {
+			t.Fatalf("expected ErrInsecureCloudConfig for %s=%s in prod, got %v", badTLS.key, badTLS.val, err)
+		}
+	}
+
+	// Verify local UpstreamClientsConfig bounds (timeouts, NUL bytes, unpaired TLS files).
+	for _, badLocal := range []struct {
+		key string
+		val string
+	}{
+		{key: "CHARACTER_REGISTRY_CALL_TIMEOUT", val: "0s"},
+		{key: "CHARACTER_REGISTRY_CALL_TIMEOUT", val: "61s"},
+		{key: "GDPR_EXPORT_COLLECTOR_CALL_TIMEOUT", val: "0s"},
+		{key: "GDPR_EXPORT_COLLECTOR_CALL_TIMEOUT", val: "61s"},
+		{key: "CHARACTER_REGISTRY_GRPC_TARGET", val: "bad\x00host:50051"},
+		{key: "GRPC_CLIENT_TLS_CERT_FILE", val: certPath},
+	} {
+		bad := baseLocalEnv(kekPath)
+		bad[badLocal.key] = badLocal.val
+		if _, err := svccfg.Load(context.Background(), mapLookup(bad)); !errors.Is(err, sharedcfg.ErrInvalidValue) {
+			t.Fatalf("expected ErrInvalidValue for %s=%q in local, got %v", badLocal.key, badLocal.val, err)
+		}
 	}
 }
 

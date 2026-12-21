@@ -13,8 +13,8 @@ func TestAuthorizationActionCatalogAndClassifiers(t *testing.T) {
 	t.Parallel()
 
 	actions := domain.AllAuthorizationActions()
-	if len(actions) != 25 {
-		t.Fatalf("AllAuthorizationActions() len = %d, want 25", len(actions))
+	if len(actions) != 27 {
+		t.Fatalf("AllAuthorizationActions() len = %d, want 27", len(actions))
 	}
 
 	seen := make(map[domain.AuthorizationAction]struct{}, len(actions))
@@ -34,10 +34,19 @@ func TestAuthorizationActionCatalogAndClassifiers(t *testing.T) {
 		if a.PermitsPrivacyOnlyScope() != (a == domain.AuthActionGdprSelfService) {
 			t.Fatalf("PermitsPrivacyOnlyScope(%q) mismatch", a)
 		}
-		wantFresh := a == domain.AuthActionSysAdminExecuteHighImpact || a == domain.AuthActionGdprAdminManage
+		wantFresh := a == domain.AuthActionSysAdminExecuteHighImpact ||
+			a == domain.AuthActionGdprAdminManage ||
+			a == domain.AuthActionStatsChangeRequestReview
 		if a.RequiresFreshMFAStepUp() != wantFresh {
 			t.Fatalf("RequiresFreshMFAStepUp(%q) = %t, want %t", a, a.RequiresFreshMFAStepUp(), wantFresh)
 		}
+	}
+
+	if !domain.AuthActionStatsChangeRequestSubmit.RequiresScientistMFA() {
+		t.Fatal("STATS_CHANGE_REQUEST_SUBMIT must require SCIENTIST MFA when REQUIRE_SCIENTIST_MFA is enabled")
+	}
+	if !domain.AuthActionStatsChangeRequestReview.RequiresAdminMFA() {
+		t.Fatal("STATS_CHANGE_REQUEST_REVIEW must require SYSTEM_ADMIN MFA")
 	}
 
 	if domain.AuthorizationAction("UNKNOWN").IsValid() {

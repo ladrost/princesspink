@@ -71,4 +71,13 @@ var (
 	// ErrRateLimited indicates that a caller exceeded an operational cooldown
 	// (such as GDPR_EXPORT_COOLDOWN between Art. 15/20 data exports; ADR-0025).
 	ErrRateLimited = errors.New("user-admin: rate limit or cooldown active")
+
+	// ErrUpstreamUnavailable indicates that an authoritative downstream or
+	// federated microservice (character-registry, chat-service, website-service)
+	// was unreachable, failed TLS/mTLS verification, or returned Unavailable.
+	ErrUpstreamUnavailable = errors.New("user-admin: upstream dependency unavailable")
+
+	// ErrUpstreamAborted indicates that an upstream microservice aborted a
+	// synchronous verification or export RPC (codes.Aborted).
+	ErrUpstreamAborted = errors.New("user-admin: upstream operation aborted")
 )

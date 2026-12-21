@@ -75,6 +75,9 @@ const (
 	// Bounds a single transactional outbox poll batch.
 	maxOutboxBatchSize = 1000
 
+	// Bounds synchronous upstream gRPC RPC calls.
+	maxUpstreamCallTimeout = 60 * time.Second
+
 	// Enforces ADR-0017's >= 20-character
 	// high-entropy temporary bootstrap password requirement in cloud tiers.
 	minCloudBootstrapPasswordRunes = 20
@@ -526,6 +529,112 @@ func (c OutboxConfig) Validate() error {
 	return errors.Join(errs...)
 }
 
+// UpstreamClientsConfig configures outbound Post-Quantum Hybrid mTLS gRPC
+// clients calling Phase 2 backend microservices (character-registry,
+// chat-service, and website-service) from `user-admin serve` (ADR-0010,
+// ADR-0012, ADR-0024, ADR-0025).
+type UpstreamClientsConfig struct {
+	// CharacterRegistryTarget is the host:port endpoint for services/character-registry.
+	CharacterRegistryTarget string `env:"CHARACTER_REGISTRY_GRPC_TARGET"`
+
+	// ChatServiceTarget is the host:port endpoint for services/chat-service.
+	ChatServiceTarget string `env:"CHAT_SERVICE_GRPC_TARGET"`
+
+	// WebsiteServiceTarget is the host:port endpoint for services/website-service.
+	WebsiteServiceTarget string `env:"WEBSITE_SERVICE_GRPC_TARGET"`
+
+	// CharacterRegistryCallTimeout bounds individual synchronous
+	// CharacterOwnershipVerifier RPC calls (default 5s).
+	CharacterRegistryCallTimeout time.Duration `env:"CHARACTER_REGISTRY_CALL_TIMEOUT" default:"5s"`
+
+	// ExportCollectorCallTimeout bounds individual federated GDPR Art. 15/20
+	// CollectUserDataExport RPC calls and overall fan-out (default 5s).
+	ExportCollectorCallTimeout time.Duration `env:"GDPR_EXPORT_COLLECTOR_CALL_TIMEOUT" default:"5s"`
+
+	// ClientTLSEnabled overrides TLS enablement for outbound upstream gRPC dials
+	// (defaults to ServerConfig.TLSEnabled when unset; mandatory true in cloud).
+	ClientTLSEnabled *bool `env:"GRPC_CLIENT_TLS_ENABLED"`
+
+	// ClientMTLSEnabled overrides mutual TLS client authentication for outbound
+	// gRPC dials (defaults to ServerConfig.MTLSEnabled; mandatory true in cloud).
+	ClientMTLSEnabled *bool `env:"GRPC_CLIENT_MTLS_ENABLED"`
+
+	// ClientTLSMinVersion overrides minimum TLS protocol version ("1.3" enforced in cloud).
+	ClientTLSMinVersion string `env:"GRPC_CLIENT_TLS_MIN_VERSION"`
+
+	// ClientTLSCertFile overrides the PEM client certificate path for mTLS.
+	ClientTLSCertFile string `env:"GRPC_CLIENT_TLS_CERT_FILE"`
+
+	// ClientTLSKeyFile overrides the PEM client private key path for mTLS.
+	ClientTLSKeyFile string `env:"GRPC_CLIENT_TLS_KEY_FILE"`
+
+	// ClientTLSCAFile overrides the PEM CA bundle verifying upstream servers.
+	ClientTLSCAFile string `env:"GRPC_CLIENT_TLS_CA_FILE"`
+
+	// ClientTLSServerName optionally overrides expected upstream TLS ServerName.
+	ClientTLSServerName string `env:"GRPC_CLIENT_TLS_SERVER_NAME"`
+}
+
+// Validate checks upstream timeout bounds, string path hygiene, and TLS cert/key pairing.
+func (c UpstreamClientsConfig) Validate() error {
+	var errs []error
+	if c.CharacterRegistryCallTimeout <= 0 || c.CharacterRegistryCallTimeout > maxUpstreamCallTimeout {
+		errs = append(errs, fmt.Errorf("%w: CHARACTER_REGISTRY_CALL_TIMEOUT must be in (0s, %s] (got %s)", sharedcfg.ErrInvalidValue, maxUpstreamCallTimeout, c.CharacterRegistryCallTimeout))
+	}
+	if c.ExportCollectorCallTimeout <= 0 || c.ExportCollectorCallTimeout > maxUpstreamCallTimeout {
+		errs = append(errs, fmt.Errorf("%w: GDPR_EXPORT_COLLECTOR_CALL_TIMEOUT must be in (0s, %s] (got %s)", sharedcfg.ErrInvalidValue, maxUpstreamCallTimeout, c.ExportCollectorCallTimeout))
+	}
+	for name, val := range map[string]string{
+		"CHARACTER_REGISTRY_GRPC_TARGET": c.CharacterRegistryTarget,
+		"CHAT_SERVICE_GRPC_TARGET":       c.ChatServiceTarget,
+		"WEBSITE_SERVICE_GRPC_TARGET":    c.WebsiteServiceTarget,
+		"GRPC_CLIENT_TLS_MIN_VERSION":    c.ClientTLSMinVersion,
+		"GRPC_CLIENT_TLS_CERT_FILE":      c.ClientTLSCertFile,
+		"GRPC_CLIENT_TLS_KEY_FILE":       c.ClientTLSKeyFile,
+		"GRPC_CLIENT_TLS_CA_FILE":        c.ClientTLSCAFile,
+		"GRPC_CLIENT_TLS_SERVER_NAME":    c.ClientTLSServerName,
+	} {
+		if strings.ContainsRune(val, 0) {
+			errs = append(errs, fmt.Errorf("%w: %s must not contain NUL bytes", sharedcfg.ErrInvalidValue, name))
+		}
+	}
+	hasCert := strings.TrimSpace(c.ClientTLSCertFile) != ""
+	hasKey := strings.TrimSpace(c.ClientTLSKeyFile) != ""
+	if hasCert != hasKey {
+		errs = append(errs, fmt.Errorf("%w: GRPC_CLIENT_TLS_CERT_FILE and GRPC_CLIENT_TLS_KEY_FILE must both be set when enabling mTLS client certs", sharedcfg.ErrInvalidValue))
+	}
+	return errors.Join(errs...)
+}
+
+// ValidateForEnvironment enforces mandatory Phase 2 upstream gRPC targets and
+// TLS 1.3 mTLS transport requirements across cloud environments (dev, staging,
+// prod; ADR-0010, ADR-0012, ADR-0024, ADR-0025).
+func (c UpstreamClientsConfig) ValidateForEnvironment(env sharedcfg.Environment) error {
+	if !env.IsCloud() {
+		return nil
+	}
+	var errs []error
+	if strings.TrimSpace(c.CharacterRegistryTarget) == "" {
+		errs = append(errs, fmt.Errorf("%w: CHARACTER_REGISTRY_GRPC_TARGET is required in cloud environment %q", sharedcfg.ErrMissingRequired, env))
+	}
+	if strings.TrimSpace(c.ChatServiceTarget) == "" {
+		errs = append(errs, fmt.Errorf("%w: CHAT_SERVICE_GRPC_TARGET is required in cloud environment %q", sharedcfg.ErrMissingRequired, env))
+	}
+	if strings.TrimSpace(c.WebsiteServiceTarget) == "" {
+		errs = append(errs, fmt.Errorf("%w: WEBSITE_SERVICE_GRPC_TARGET is required in cloud environment %q", sharedcfg.ErrMissingRequired, env))
+	}
+	if c.ClientTLSEnabled != nil && !*c.ClientTLSEnabled {
+		errs = append(errs, fmt.Errorf("%w: GRPC_CLIENT_TLS_ENABLED cannot be false in cloud environment %q (ADR-0012)", sharedcfg.ErrInsecureCloudConfig, env))
+	}
+	if c.ClientMTLSEnabled != nil && !*c.ClientMTLSEnabled {
+		errs = append(errs, fmt.Errorf("%w: GRPC_CLIENT_MTLS_ENABLED cannot be false in cloud environment %q (ADR-0012)", sharedcfg.ErrInsecureCloudConfig, env))
+	}
+	if minVer := strings.TrimSpace(c.ClientTLSMinVersion); minVer != "" && minVer != "1.3" {
+		errs = append(errs, fmt.Errorf("%w: GRPC_CLIENT_TLS_MIN_VERSION must be 1.3 in cloud environment %q", sharedcfg.ErrInsecureCloudConfig, env))
+	}
+	return errors.Join(errs...)
+}
+
 // Config is the complete runtime configuration for the user-admin serving
 // process (`user-admin serve`), embedding all mandatory libs/config blocks
 // plus user-admin security, JWT, role-governance, GDPR, and outbox settings.
@@ -569,6 +678,10 @@ type Config struct {
 
 	// Outbox configures the transactional outbox relay worker.
 	Outbox OutboxConfig
+
+	// Upstreams configures outbound mTLS gRPC clients calling character-registry,
+	// chat-service, and website-service (ADR-0010, ADR-0012, ADR-0025).
+	Upstreams UpstreamClientsConfig
 }
 
 // MigrateConfig is the least-privilege configuration subset required by the

@@ -88,6 +88,12 @@ const (
 
 	// AuthActionGdprAdminManage authorizes MFA-verified SYSTEM_ADMIN GDPR DSR oversight requiring fresh <= 300s MFA step-up (ADR-0025).
 	AuthActionGdprAdminManage AuthorizationAction = "GDPR_ADMIN_MANAGE"
+
+	// AuthActionStatsChangeRequestSubmit authorizes SCIENTIST-only literature-cited Research Change-Request submissions on /science/change-requests* (ADR-0015).
+	AuthActionStatsChangeRequestSubmit AuthorizationAction = "STATS_CHANGE_REQUEST_SUBMIT"
+
+	// AuthActionStatsChangeRequestReview authorizes MFA-verified SYSTEM_ADMIN triage and release status updates on /admin/science-requests* requiring fresh <= 300s MFA step-up (ADR-0015).
+	AuthActionStatsChangeRequestReview AuthorizationAction = "STATS_CHANGE_REQUEST_REVIEW"
 )
 
 // AllAuthorizationActions returns every defined [AuthorizationAction] in
@@ -119,6 +125,8 @@ func AllAuthorizationActions() []AuthorizationAction {
 		AuthActionAdminUsersManage,
 		AuthActionGdprSelfService,
 		AuthActionGdprAdminManage,
+		AuthActionStatsChangeRequestSubmit,
+		AuthActionStatsChangeRequestReview,
 	}
 }
 
@@ -149,7 +157,9 @@ func (a AuthorizationAction) IsValid() bool {
 		AuthActionGMPromotionManage,
 		AuthActionAdminUsersManage,
 		AuthActionGdprSelfService,
-		AuthActionGdprAdminManage:
+		AuthActionGdprAdminManage,
+		AuthActionStatsChangeRequestSubmit,
+		AuthActionStatsChangeRequestReview:
 		return true
 	default:
 		return false
@@ -178,10 +188,12 @@ func (a AuthorizationAction) PermitsPrivacyOnlyScope() bool {
 }
 
 // RequiresFreshMFAStepUp reports whether a intrinsically mandates a fresh
-// <= 300s MFA step-up verification (ADR-0016 Tier H SysAdmin and ADR-0025
-// administrative GDPR oversight).
+// <= 300s MFA step-up verification (ADR-0016 Tier H SysAdmin, ADR-0025
+// administrative GDPR oversight, and ADR-0015 research change-request review).
 func (a AuthorizationAction) RequiresFreshMFAStepUp() bool {
-	return a == AuthActionSysAdminExecuteHighImpact || a == AuthActionGdprAdminManage
+	return a == AuthActionSysAdminExecuteHighImpact ||
+		a == AuthActionGdprAdminManage ||
+		a == AuthActionStatsChangeRequestReview
 }
 
 // RequiresAdminMFA reports whether a is a privileged SYSTEM_ADMIN action
@@ -192,7 +204,8 @@ func (a AuthorizationAction) RequiresAdminMFA() bool {
 		AuthActionSysAdminExecuteAction,
 		AuthActionSysAdminExecuteHighImpact,
 		AuthActionAdminUsersManage,
-		AuthActionGdprAdminManage:
+		AuthActionGdprAdminManage,
+		AuthActionStatsChangeRequestReview:
 		return true
 	default:
 		return false
@@ -214,10 +227,13 @@ func (a AuthorizationAction) RequiresGMMFA() bool {
 	}
 }
 
-// RequiresScientistMFA reports whether a is a SCIENTIST research observatory or
-// dataset export action governed by REQUIRE_SCIENTIST_MFA (ADR-0015).
+// RequiresScientistMFA reports whether a is a SCIENTIST research observatory,
+// dataset export, or change-request submission action governed by
+// REQUIRE_SCIENTIST_MFA (ADR-0015).
 func (a AuthorizationAction) RequiresScientistMFA() bool {
-	return a == AuthActionStatsReadObservatory || a == AuthActionStatsExportAggregate
+	return a == AuthActionStatsReadObservatory ||
+		a == AuthActionStatsExportAggregate ||
+		a == AuthActionStatsChangeRequestSubmit
 }
 
 // RequiresGroupID reports whether a is inherently scoped to a specific campaign

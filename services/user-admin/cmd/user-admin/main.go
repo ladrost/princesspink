@@ -43,10 +43,14 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"google.golang.org/grpc"
 
 	sharedcfg "github.com/ladrost/princesspink/libs/config"
 	sharedcrypto "github.com/ladrost/princesspink/libs/crypto"
 	"github.com/ladrost/princesspink/libs/logging"
+	characterv1 "github.com/ladrost/princesspink/libs/proto/gen/go/princesspink/character/v1"
+	chatv1 "github.com/ladrost/princesspink/libs/proto/gen/go/princesspink/chat/v1"
+	websitev1 "github.com/ladrost/princesspink/libs/proto/gen/go/princesspink/website/v1"
 	"github.com/ladrost/princesspink/libs/telemetry"
 	"github.com/ladrost/princesspink/libs/uuid"
 	svccfg "github.com/ladrost/princesspink/services/user-admin/internal/config"
@@ -668,6 +672,8 @@ type serveHooks struct {
 	Clock               func() time.Time
 	Notifications       service.NotificationDispatcher
 	EmailChangeNotifier service.EmailChangeNotifier
+	CharacterVerifier   service.CharacterOwnershipVerifier
+	ExportCollectors    []service.UserDataExportCollector
 	OnReady             func(adminAddr, grpcAddr string)
 }
 
@@ -913,7 +919,22 @@ func runServeWithHooks(ctx context.Context, buildInfo sharedcfg.BuildInfo, hooks
 		return fmt.Errorf("initialize user service: %w", err)
 	}
 
-	charVerifier := service.NewPhase1CharacterOwnershipVerifierStub(logger)
+	charVerifier := hooks.CharacterVerifier
+	exportCollectors := hooks.ExportCollectors
+	if charVerifier == nil || len(exportCollectors) == 0 {
+		wiredVerifier, wiredCollectors, upstreamConns, wireErr := openUpstreamClients(cfg, buildInfo.Version, rt, logger)
+		if wireErr != nil {
+			return fmt.Errorf("wire upstream mTLS gRPC clients: %w", wireErr)
+		}
+		defer closeUpstreamConns(ctx, upstreamConns, logger)
+		if charVerifier == nil {
+			charVerifier = wiredVerifier
+		}
+		if len(exportCollectors) == 0 {
+			exportCollectors = wiredCollectors
+		}
+	}
+
 	groupSvc, err := service.NewGroupService(service.GroupServiceDeps{
 		Config:            cfg,
 		ServiceVersion:    buildInfo.Version,
@@ -1012,6 +1033,7 @@ func runServeWithHooks(ctx context.Context, buildInfo sharedcfg.BuildInfo, hooks
 		Passwords:         passwordHasher,
 		TOTP:              totpEngine,
 		ErasureKeyManager: erasureKeyMgr,
+		ExportCollectors:  exportCollectors,
 		Logger:            logger,
 		Now:               hooks.Clock,
 	})
@@ -1115,6 +1137,114 @@ func runServeWithHooks(ctx context.Context, buildInfo sharedcfg.BuildInfo, hooks
 		Logger:           logger,
 		OnReady:          hooks.OnReady,
 	})
+}
+
+func openUpstreamClients(
+	cfg svccfg.Config,
+	serviceVersion string,
+	rt *telemetry.Runtime,
+	logger *slog.Logger,
+) (service.CharacterOwnershipVerifier, []service.UserDataExportCollector, []*grpc.ClientConn, error) {
+	tlsCfg := service.BuildClientTLSConfig(cfg.Upstreams, cfg.Server, cfg.Encryption)
+	var conns []*grpc.ClientConn
+	cleanup := func() {
+		closeUpstreamConns(context.Background(), conns, logger)
+	}
+
+	var charVerifier service.CharacterOwnershipVerifier
+	var collectors []service.UserDataExportCollector
+
+	if target := strings.TrimSpace(cfg.Upstreams.CharacterRegistryTarget); target != "" {
+		conn, err := service.DialGRPCClient(
+			target,
+			cfg.Service.Environment,
+			serviceVersion,
+			cfg.Upstreams.CharacterRegistryCallTimeout,
+			tlsCfg,
+			rt,
+		)
+		if err != nil {
+			cleanup()
+			return nil, nil, nil, fmt.Errorf("dial character-registry (%s): %w", target, err)
+		}
+		conns = append(conns, conn)
+
+		charClient := characterv1.NewCharacterRegistryServiceClient(conn)
+		verifier, err := service.NewCharacterRegistryOwnershipVerifier(charClient, cfg.Upstreams.CharacterRegistryCallTimeout)
+		if err != nil {
+			cleanup()
+			return nil, nil, nil, err
+		}
+		charVerifier = verifier
+
+		charCollector, err := service.NewCharacterRegistryExportCollector(charClient, cfg.Upstreams.ExportCollectorCallTimeout)
+		if err != nil {
+			cleanup()
+			return nil, nil, nil, err
+		}
+		collectors = append(collectors, charCollector)
+	} else {
+		charVerifier = service.FailClosedCharacterOwnershipVerifier{}
+	}
+
+	if target := strings.TrimSpace(cfg.Upstreams.ChatServiceTarget); target != "" {
+		conn, err := service.DialGRPCClient(
+			target,
+			cfg.Service.Environment,
+			serviceVersion,
+			cfg.Upstreams.ExportCollectorCallTimeout,
+			tlsCfg,
+			rt,
+		)
+		if err != nil {
+			cleanup()
+			return nil, nil, nil, fmt.Errorf("dial chat-service (%s): %w", target, err)
+		}
+		conns = append(conns, conn)
+
+		chatCollector, err := service.NewChatServiceExportCollector(chatv1.NewChatServiceClient(conn), cfg.Upstreams.ExportCollectorCallTimeout)
+		if err != nil {
+			cleanup()
+			return nil, nil, nil, err
+		}
+		collectors = append(collectors, chatCollector)
+	}
+
+	if target := strings.TrimSpace(cfg.Upstreams.WebsiteServiceTarget); target != "" {
+		conn, err := service.DialGRPCClient(
+			target,
+			cfg.Service.Environment,
+			serviceVersion,
+			cfg.Upstreams.ExportCollectorCallTimeout,
+			tlsCfg,
+			rt,
+		)
+		if err != nil {
+			cleanup()
+			return nil, nil, nil, fmt.Errorf("dial website-service (%s): %w", target, err)
+		}
+		conns = append(conns, conn)
+
+		webCollector, err := service.NewWebsiteServiceExportCollector(websitev1.NewWebsiteServiceClient(conn), cfg.Upstreams.ExportCollectorCallTimeout)
+		if err != nil {
+			cleanup()
+			return nil, nil, nil, err
+		}
+		collectors = append(collectors, webCollector)
+	}
+
+	return charVerifier, collectors, conns, nil
+}
+
+func closeUpstreamConns(ctx context.Context, conns []*grpc.ClientConn, logger *slog.Logger) {
+	for _, conn := range conns {
+		if conn == nil {
+			continue
+		}
+		if err := conn.Close(); err != nil && logger != nil {
+			logger.WarnContext(ctx, "close upstream grpc client connection failed", slog.String("error", err.Error()))
+		}
+	}
 }
 
 type serveOutboxRelay interface {

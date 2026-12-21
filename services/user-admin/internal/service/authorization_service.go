@@ -488,7 +488,8 @@ func isRoleAllowedForAction(role domain.Role, action domain.AuthorizationAction)
 		return allowGameMasterOnly(role)
 
 	case domain.AuthActionStatsReadObservatory,
-		domain.AuthActionStatsExportAggregate:
+		domain.AuthActionStatsExportAggregate,
+		domain.AuthActionStatsChangeRequestSubmit:
 		if role == domain.RoleScientist {
 			return true, ""
 		}
@@ -498,7 +499,8 @@ func isRoleAllowedForAction(role domain.Role, action domain.AuthorizationAction)
 		domain.AuthActionSysAdminExecuteAction,
 		domain.AuthActionSysAdminExecuteHighImpact,
 		domain.AuthActionAdminUsersManage,
-		domain.AuthActionGdprAdminManage:
+		domain.AuthActionGdprAdminManage,
+		domain.AuthActionStatsChangeRequestReview:
 		if role == domain.RoleSystemAdmin {
 			return true, ""
 		}
