@@ -58,50 +58,90 @@ func (s *OutboxStore) payloadAAD(eventID uuid.UUID) crypto.AAD {
 	return crypto.ColumnAAD(schemaName, outboxTableName, outboxPayloadCol, eventID.String())
 }
 
+type preparedOutboxRow struct {
+	id         uuid.UUID
+	subject    string
+	payloadEnc []byte
+	headers    []byte
+}
+
 func (s *OutboxStore) enqueue(ctx context.Context, db DBTX, event domain.OutboxEvent) (uuid.UUID, error) {
-	if s == nil || s.keyRing == nil {
-		return uuid.Nil, fmt.Errorf("%w: outbox store is not initialized", domain.ErrFailedPrecondition)
+	if err := s.validateEnqueueInput(db, event); err != nil {
+		return uuid.Nil, err
 	}
-	if db == nil {
-		return uuid.Nil, fmt.Errorf("%w: database handle is nil", domain.ErrInvalidArgument)
-	}
-	if strings.TrimSpace(event.Subject) == "" {
-		return uuid.Nil, fmt.Errorf("%w: outbox subject must not be empty", domain.ErrInvalidArgument)
-	}
-	if len(event.Payload) == 0 {
-		return uuid.Nil, fmt.Errorf("%w: outbox payload must not be empty", domain.ErrInvalidArgument)
-	}
-
-	id := event.ID
-	if id.IsNil() {
-		genID, err := uuid.NewV7()
-		if err != nil {
-			return uuid.Nil, fmt.Errorf("generate chat.outbox_events uuidv7: %w", err)
-		}
-		id = genID
-	}
-
-	encodedHeaders := []byte("{}")
-	if len(event.Headers) > 0 {
-		var err error
-		if encodedHeaders, err = json.Marshal(event.Headers); err != nil {
-			return uuid.Nil, fmt.Errorf("marshal outbox headers: %w", err)
-		}
-	}
-
-	sealed, err := s.keyRing.Seal(ctx, s.payloadAAD(id), event.Payload)
+	row, err := s.prepareOutboxRow(ctx, event)
 	if err != nil {
-		return uuid.Nil, fmt.Errorf("seal outbox payload_enc: %w", err)
+		return uuid.Nil, err
+	}
+	if err := insertChatOutboxRow(ctx, db, row); err != nil {
+		return uuid.Nil, err
+	}
+	return row.id, nil
+}
+
+func (s *OutboxStore) validateEnqueueInput(db DBTX, event domain.OutboxEvent) error {
+	switch {
+	case s == nil || s.keyRing == nil:
+		return fmt.Errorf("%w: outbox store is not initialized", domain.ErrFailedPrecondition)
+	case db == nil:
+		return fmt.Errorf("%w: database handle is nil", domain.ErrInvalidArgument)
+	case strings.TrimSpace(event.Subject) == "":
+		return fmt.Errorf("%w: outbox subject must not be empty", domain.ErrInvalidArgument)
+	case len(event.Payload) == 0:
+		return fmt.Errorf("%w: outbox payload must not be empty", domain.ErrInvalidArgument)
+	default:
+		return nil
+	}
+}
+
+func (s *OutboxStore) prepareOutboxRow(ctx context.Context, event domain.OutboxEvent) (preparedOutboxRow, error) {
+	rowID := event.ID
+	if rowID.IsNil() {
+		generatedID, err := uuid.NewV7()
+		if err != nil {
+			return preparedOutboxRow{}, fmt.Errorf("generate chat.outbox_events uuidv7: %w", err)
+		}
+		rowID = generatedID
 	}
 
-	const sqlInsert = `
+	headersJSON, err := encodeOutboxHeaders(event.Headers)
+	if err != nil {
+		return preparedOutboxRow{}, err
+	}
+
+	ciphertext, err := s.keyRing.Seal(ctx, s.payloadAAD(rowID), event.Payload)
+	if err != nil {
+		return preparedOutboxRow{}, fmt.Errorf("seal outbox payload_enc: %w", err)
+	}
+
+	return preparedOutboxRow{
+		id:         rowID,
+		subject:    strings.TrimSpace(event.Subject),
+		payloadEnc: ciphertext,
+		headers:    headersJSON,
+	}, nil
+}
+
+func encodeOutboxHeaders(headers map[string]string) ([]byte, error) {
+	if len(headers) == 0 {
+		return []byte("{}"), nil
+	}
+	encoded, err := json.Marshal(headers)
+	if err != nil {
+		return nil, fmt.Errorf("marshal outbox headers: %w", err)
+	}
+	return encoded, nil
+}
+
+func insertChatOutboxRow(ctx context.Context, db DBTX, row preparedOutboxRow) error {
+	const insertSQL = `
 		INSERT INTO chat.outbox_events (id, producer_service, subject, payload_enc, headers)
 		VALUES ($1, $2, $3, $4, $5)
 	`
-	if _, err := db.Exec(ctx, sqlInsert, id, outboxProducerService, strings.TrimSpace(event.Subject), sealed, encodedHeaders); err != nil {
-		return uuid.Nil, fmt.Errorf("insert chat.outbox_events: %w", mapPGError(err))
+	if _, err := db.Exec(ctx, insertSQL, row.id, outboxProducerService, row.subject, row.payloadEnc, row.headers); err != nil {
+		return fmt.Errorf("insert chat.outbox_events: %w", mapPGError(err))
 	}
-	return id, nil
+	return nil
 }
 
 type claimedOutboxRow struct {
