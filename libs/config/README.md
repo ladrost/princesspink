@@ -64,7 +64,7 @@ Key capabilities:
 Run all quality gates from the repository root (`GOOS=linux` enforced by root `Makefile`):
 
 ```bash
-# Full CI quality gate for libs/config (fmt-check, vet, lint, test-race, vuln)
+# Full CI quality gate for libs/config (fmt-check, goimports-check, vet, lint, gosec, test-race, vuln)
 make check MODULE=libs/config
 
 # Render package documentation and verified executable examples
