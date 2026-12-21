@@ -66,8 +66,8 @@ Every Go module under `libs/` and `services/` must adhere strictly to official [
    - Inline comments and comments on non-trivial unexported symbols must explain **why**—scientific/biological formulas and reference dataset provenance, PRNG seed derivation `(group_id, sim_tick, event_id)`, locking/concurrency contracts (`SELECT ... FOR UPDATE`, goroutine lifetimes, channel closing ownership), `REPLAY_IMMUTABLE` temporal guards, cryptographic/RBAC invariants, and links to ADRs or `docs/Concept.md`.
    - **No Syntax Narration:** Do not write low-signal comments that merely restate obvious Go code (e.g., `// increment counter`, `// return error`). AI coding agents must avoid comment bloat while still satisfying every Go doc and invariant requirement.
    - **No Commented-Out Code:** Dead or commented-out code blocks must never be committed; Git history preserves deleted code.
-5. **Tracked `TODO` / `FIXME` Discipline:**
-   - Every `TODO` or `FIXME` comment must cite a tracked GitHub issue using `// TODO(#<issue>): <concise action>` (or `// FIXME(#<issue>): ...`). Untracked, anonymous, or stale TODOs are disallowed, and TODOs must never defer security, privacy, or content-safety enforcement.
+5. **No `TODO` / `FIXME` Comments in Source Code (`docs/ROADMAP.md` Task Tracking Instead):**
+   - Never write `TODO` or `FIXME` comments in source code. Instead of adding `TODO`/`FIXME` comments in code, edit the corresponding future task description (or phase deliverable/continuity section if its task board has not yet been authored) in [`docs/ROADMAP.md`](../ROADMAP.md) to capture the pending work, and never defer security, privacy, or content-safety enforcement.
 6. **Content Safety, Privacy & Non-PII Hygiene:**
    - Every source comment, doc comment, `Example*` output, `.proto` description, SQL comment, and module `README.md` must strictly uphold PrincessPink's **zero-violence, zero-nudity** Content & Safety Policy and must never contain real credentials, tokens, DSNs, or PII.
 
