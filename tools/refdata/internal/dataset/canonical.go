@@ -253,7 +253,8 @@ func appendSQLiteValue(buf *bytes.Buffer, v any) error {
 	case int64:
 		buf.WriteByte('I')
 		var raw [8]byte
-		binary.BigEndian.PutUint64(raw[:], uint64(val)) //nolint:gosec // Intentional bitwise serialization of signed 64-bit SQLite integer for canonical digesting.
+		// #nosec G115 -- Intentional two's-complement bitwise serialization of signed 64-bit SQLite integer for canonical digesting.
+		binary.BigEndian.PutUint64(raw[:], uint64(val))
 		buf.Write(raw[:])
 	case float64:
 		buf.WriteByte('F')
@@ -277,7 +278,7 @@ func appendSQLiteValue(buf *bytes.Buffer, v any) error {
 
 func appendUint32(buf *bytes.Buffer, n int) {
 	var raw [4]byte
-	u := uint32(max(n, 0)) //nolint:gosec // Canonical table counts and field lengths are bounded well below MaxUint32.
+	u := uint32(min(max(n, 0), math.MaxUint32))
 	binary.BigEndian.PutUint32(raw[:], u)
 	buf.Write(raw[:])
 }

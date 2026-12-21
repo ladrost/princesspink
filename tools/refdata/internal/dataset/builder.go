@@ -188,7 +188,7 @@ func buildSingleDataset(
 	}
 	// Sealed reference datasets contain strictly non-PII scientific curves and
 	// must be world-readable inside read-only containers and Git checkouts.
-	if chmodErr := os.Chmod(tmpPath, 0o644); chmodErr != nil { //nolint:gosec // G302: Public read-only scientific SQLite dataset contains zero secrets or PII.
+	if chmodErr := os.Chmod(tmpPath, 0o644); chmodErr != nil { // #nosec G302 -- Public read-only scientific SQLite dataset contains zero secrets or PII.
 		return Record{}, fmt.Errorf("chmod sealed sqlite %s: %w", tmpPath, chmodErr)
 	}
 	if renErr := os.Rename(tmpPath, finalPath); renErr != nil {
