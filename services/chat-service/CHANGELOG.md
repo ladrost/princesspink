@@ -32,6 +32,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - Isolated `CHAT_KEK_FILE` + `chat.encryption_keys` HPKE `ML-KEM-1024+P-384` DEK wrapping (`ADR-0024`), least-privilege `chat_service_app` table/RLS isolation, Group-GM moderation authorization (`AUTHORIZATION_ACTION_CHAT_MODERATE_GROUP`), and PII-scrubbed append-only `chat.moderation_logs` entries.
 
-[Unreleased]: https://github.com/ladrost/princesspink/compare/chat-service/v0.1.1...HEAD
+[Unreleased]: https://github.com/ladrost/princesspink/compare/chat-service/v0.1.2...HEAD
+[0.1.2]: https://github.com/ladrost/princesspink/compare/chat-service/v0.1.1...chat-service/v0.1.2
 [0.1.1]: https://github.com/ladrost/princesspink/compare/chat-service/v0.1.0...chat-service/v0.1.1
 [0.1.0]: https://github.com/ladrost/princesspink/releases/tag/chat-service/v0.1.0
