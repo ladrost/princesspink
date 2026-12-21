@@ -3,6 +3,7 @@
 package repository
 
 import (
+	"cmp"
 	"context"
 	"crypto/tls"
 	"errors"
@@ -54,28 +55,25 @@ func NewPool(
 	env sharedcfg.Environment,
 	encCfg sharedcfg.EncryptionConfig,
 ) (*pgxpool.Pool, error) {
-	if err := validatePoolInputs(ctx, pgCfg, env); err != nil {
+	if err := checkPoolContextAndConfig(ctx, pgCfg, env); err != nil {
 		return nil, err
 	}
-
-	poolCfg, err := buildPoolConfig(pgCfg, env, encCfg)
+	poolCfg, err := createPoolConfig(pgCfg, env, encCfg)
 	if err != nil {
 		return nil, err
 	}
-
 	pool, err := pgxpool.NewWithConfig(ctx, poolCfg)
 	if err != nil {
 		return nil, fmt.Errorf("create postgres pool: %w", err)
 	}
-
-	if pingErr := verifyPoolReady(ctx, pool, pgCfg.ConnectTimeout); pingErr != nil {
+	if pingErr := pingPGPool(ctx, pool, poolCfg.ConnConfig.ConnectTimeout); pingErr != nil {
 		pool.Close()
 		return nil, pingErr
 	}
 	return pool, nil
 }
 
-func validatePoolInputs(ctx context.Context, pgCfg sharedcfg.PostgresConfig, env sharedcfg.Environment) error {
+func checkPoolContextAndConfig(ctx context.Context, pgCfg sharedcfg.PostgresConfig, env sharedcfg.Environment) error {
 	if ctx == nil {
 		return fmt.Errorf("%w: context must not be nil", domain.ErrInvalidArgument)
 	}
@@ -88,21 +86,30 @@ func validatePoolInputs(ctx context.Context, pgCfg sharedcfg.PostgresConfig, env
 	return nil
 }
 
-func buildPoolConfig(
+func pingPGPool(ctx context.Context, pool *pgxpool.Pool, timeout time.Duration) error {
+	pingCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	if err := pool.Ping(pingCtx); err != nil {
+		return fmt.Errorf("ping postgres: %w", err)
+	}
+	return nil
+}
+
+func createPoolConfig(
 	pgCfg sharedcfg.PostgresConfig,
 	env sharedcfg.Environment,
 	encCfg sharedcfg.EncryptionConfig,
 ) (*pgxpool.Config, error) {
-	poolCfg, err := parseBasePoolConfig(pgCfg)
+	poolCfg, err := initBasePoolConfig(pgCfg)
 	if err != nil {
 		return nil, err
 	}
 
-	configurePoolTuning(poolCfg, pgCfg)
+	applyPoolLimitsAndRuntime(poolCfg, pgCfg)
 
-	tlsCfg, tlsErr := configurePostgresTLS(pgCfg, env, encCfg, poolCfg.ConnConfig.Host)
-	if tlsErr != nil {
-		return nil, tlsErr
+	tlsCfg, err := resolvePostgresTLSConfig(pgCfg, env, encCfg, poolCfg.ConnConfig.Host)
+	if err != nil {
+		return nil, err
 	}
 	if tlsCfg != nil {
 		poolCfg.ConnConfig.TLSConfig = tlsCfg
@@ -110,9 +117,9 @@ func buildPoolConfig(
 	return poolCfg, nil
 }
 
-func parseBasePoolConfig(pgCfg sharedcfg.PostgresConfig) (*pgxpool.Config, error) {
-	if !pgCfg.DSN.IsEmpty() {
-		poolCfg, err := pgxpool.ParseConfig(strings.TrimSpace(pgCfg.DSN.Expose()))
+func initBasePoolConfig(pgCfg sharedcfg.PostgresConfig) (*pgxpool.Config, error) {
+	if dsn := strings.TrimSpace(pgCfg.DSN.Expose()); dsn != "" {
+		poolCfg, err := pgxpool.ParseConfig(dsn)
 		if err != nil {
 			return nil, fmt.Errorf("parse postgres connection configuration: %w", domain.ErrInvalidArgument)
 		}
@@ -121,20 +128,20 @@ func parseBasePoolConfig(pgCfg sharedcfg.PostgresConfig) (*pgxpool.Config, error
 	if pgCfg.Port < 1 || pgCfg.Port > 65535 {
 		return nil, fmt.Errorf("%w: invalid postgres port %d", domain.ErrInvalidArgument, pgCfg.Port)
 	}
-
-	poolCfg, err := pgxpool.ParseConfig("host=127.0.0.1 port=5432 dbname=postgres user=postgres sslmode=disable")
+	poolCfg, err := pgxpool.ParseConfig("sslmode=disable")
 	if err != nil {
 		return nil, fmt.Errorf("initialize postgres pool configuration: %w", err)
 	}
-	poolCfg.ConnConfig.Host = strings.TrimSpace(pgCfg.Host)
-	poolCfg.ConnConfig.Port = uint16(pgCfg.Port)
-	poolCfg.ConnConfig.Database = strings.TrimSpace(pgCfg.Database)
-	poolCfg.ConnConfig.User = strings.TrimSpace(pgCfg.User)
-	poolCfg.ConnConfig.Password = pgCfg.Password.Expose()
+	cc := poolCfg.ConnConfig
+	cc.Host = strings.TrimSpace(pgCfg.Host)
+	cc.Port = uint16(pgCfg.Port)
+	cc.Database = strings.TrimSpace(pgCfg.Database)
+	cc.User = strings.TrimSpace(pgCfg.User)
+	cc.Password = pgCfg.Password.Expose()
 	return poolCfg, nil
 }
 
-func configurePoolTuning(poolCfg *pgxpool.Config, pgCfg sharedcfg.PostgresConfig) {
+func applyPoolLimitsAndRuntime(poolCfg *pgxpool.Config, pgCfg sharedcfg.PostgresConfig) {
 	poolCfg.MinConns = pgCfg.MinConns
 	poolCfg.MaxConns = pgCfg.MaxConns
 	poolCfg.MaxConnLifetime = pgCfg.MaxConnLifetime
@@ -145,60 +152,44 @@ func configurePoolTuning(poolCfg *pgxpool.Config, pgCfg sharedcfg.PostgresConfig
 	if poolCfg.ConnConfig.RuntimeParams == nil {
 		poolCfg.ConnConfig.RuntimeParams = make(map[string]string, 2)
 	}
-	params := poolCfg.ConnConfig.RuntimeParams
-	if _, ok := params["search_path"]; !ok {
-		params["search_path"] = schemaName
-	}
-	switch app := strings.TrimSpace(pgCfg.ApplicationName); {
-	case app != "":
-		params["application_name"] = app
-	case params["application_name"] == "":
-		params["application_name"] = "character-registry"
+	rp := poolCfg.ConnConfig.RuntimeParams
+	rp["search_path"] = cmp.Or(rp["search_path"], schemaName)
+	if app := strings.TrimSpace(pgCfg.ApplicationName); app != "" {
+		rp["application_name"] = app
+	} else {
+		rp["application_name"] = cmp.Or(rp["application_name"], "character-registry")
 	}
 }
 
-func configurePostgresTLS(
+func resolvePostgresTLSConfig(
 	pgCfg sharedcfg.PostgresConfig,
 	env sharedcfg.Environment,
 	encCfg sharedcfg.EncryptionConfig,
 	host string,
 ) (*tls.Config, error) {
-	sslMode := strings.ToLower(strings.TrimSpace(pgCfg.SSLMode))
-	if !env.IsCloud() {
-		switch sslMode {
-		case "", "disable", "allow", "prefer":
-			return nil, nil
-		}
+	mode := strings.ToLower(strings.TrimSpace(pgCfg.SSLMode))
+	if !env.IsCloud() && (mode == "" || mode == "disable" || mode == "allow" || mode == "prefer") {
+		return nil, nil
 	}
-
-	caFile := strings.TrimSpace(pgCfg.SSLRootCertFile)
-	opts := encCfg.ApplyTLSPolicy(sharedcfg.TLSFileOptions{
+	caPath := strings.TrimSpace(pgCfg.SSLRootCertFile)
+	tlsOpts := encCfg.ApplyTLSPolicy(sharedcfg.TLSFileOptions{
 		MinVersion:         pgCfg.TLSMinVersion,
-		CAFile:             caFile,
+		CAFile:             caPath,
 		ServerName:         strings.TrimSpace(host),
-		InsecureSkipVerify: !env.IsCloud() && sslMode == "require" && caFile == "",
+		InsecureSkipVerify: !env.IsCloud() && mode == "require" && caPath == "",
 	})
-	tlsCfg, err := sharedcfg.BuildClientTLSConfig(env, opts)
+	cfg, err := sharedcfg.BuildClientTLSConfig(env, tlsOpts)
 	if err != nil {
 		return nil, fmt.Errorf("build postgres PQ TLS 1.3 config: %w", err)
 	}
-	return tlsCfg, nil
+	return cfg, nil
 }
 
-func verifyPoolReady(ctx context.Context, pool *pgxpool.Pool, timeout time.Duration) error {
-	pingCtx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-	if err := pool.Ping(pingCtx); err != nil {
-		return fmt.Errorf("ping postgres: %w", err)
-	}
-	return nil
-}
-
-func withTx(ctx context.Context, pool txBeginner, isoLevel pgx.TxIsoLevel, fn func(ctx context.Context, tx pgx.Tx) error) (retErr error) {
-	if pool == nil {
+func withTx(ctx context.Context, pool txBeginner, isoLevel pgx.TxIsoLevel, fn func(ctx context.Context, tx pgx.Tx) error) error {
+	switch {
+	case pool == nil:
 		return fmt.Errorf("%w: postgres pool is nil", domain.ErrInvalidArgument)
-	}
-	if fn == nil {
+	case fn == nil:
 		return fmt.Errorf("%w: transaction callback is nil", domain.ErrInvalidArgument)
 	}
 
@@ -206,21 +197,20 @@ func withTx(ctx context.Context, pool txBeginner, isoLevel pgx.TxIsoLevel, fn fu
 	if err != nil {
 		return fmt.Errorf("begin postgres transaction: %w", mapPGError(err))
 	}
-
-	defer func() {
-		if rbErr := tx.Rollback(ctx); rbErr != nil && !errors.Is(rbErr, pgx.ErrTxClosed) && retErr == nil {
-			retErr = fmt.Errorf("rollback postgres transaction: %w", rbErr)
-		}
-	}()
-
 	if err := fn(ctx, tx); err != nil {
-		return mapPGError(err)
+		return rollbackTxError(ctx, tx, mapPGError(err))
 	}
-
 	if err := tx.Commit(ctx); err != nil {
 		return fmt.Errorf("commit postgres transaction: %w", mapPGError(err))
 	}
 	return nil
+}
+
+func rollbackTxError(ctx context.Context, tx pgx.Tx, cause error) error {
+	if rbErr := tx.Rollback(ctx); rbErr != nil && !errors.Is(rbErr, pgx.ErrTxClosed) {
+		return errors.Join(cause, fmt.Errorf("rollback postgres transaction: %w", rbErr))
+	}
+	return cause
 }
 
 func mapPGError(err error) error {

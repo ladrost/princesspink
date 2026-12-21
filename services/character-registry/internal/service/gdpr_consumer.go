@@ -4,22 +4,14 @@ package service
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
-	"sync"
-	"time"
 
-	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 	"go.opentelemetry.io/otel/metric"
-	"google.golang.org/protobuf/proto"
 
-	"github.com/ladrost/princesspink/libs/logging/natslog"
-	commonv1 "github.com/ladrost/princesspink/libs/proto/gen/go/princesspink/common/v1"
 	useradminv1 "github.com/ladrost/princesspink/libs/proto/gen/go/princesspink/useradmin/v1"
 	"github.com/ladrost/princesspink/libs/telemetry"
-	"github.com/ladrost/princesspink/libs/telemetry/natstel"
 	"github.com/ladrost/princesspink/libs/uuid"
 	svccfg "github.com/ladrost/princesspink/services/character-registry/internal/config"
 	"github.com/ladrost/princesspink/services/character-registry/internal/domain"
@@ -37,21 +29,14 @@ const SubjectUserGDPRErasureCompleted = "user.gdpr.erasure.completed"
 // canceled transfer outbox events, and submits Art. 19 acknowledgments to
 // user-admin.GdprService.RecordRecipientErasureAck (ADR-0025).
 type GDPRErasureConsumer struct {
-	js             jetstream.JetStream
+	runner         *jetStreamPullRunner
 	store          RegistryStore
 	ackClient      GdprAckClient
 	outbox         OutboxNotifier
 	clock          Clock
 	logger         *slog.Logger
-	telemetry      *telemetry.Runtime
 	ackCounter     metric.Int64Counter
-	errorCounter   metric.Int64Counter
-	consumeCtx     jetstream.ConsumeContext
-	stopWatch      func() bool
-	runCancel      context.CancelFunc
 	serviceVersion string
-	cfg            svccfg.GDPRConsumerConfig
-	mu             sync.Mutex
 }
 
 // NewGDPRErasureConsumer constructs a [GDPRErasureConsumer].
@@ -65,13 +50,12 @@ func NewGDPRErasureConsumer(
 	logger *slog.Logger,
 	rt *telemetry.Runtime,
 ) (*GDPRErasureConsumer, error) {
-	if js == nil {
+	switch {
+	case js == nil:
 		return nil, fmt.Errorf("%w: jetstream handle is nil", domain.ErrInvalidArgument)
-	}
-	if store == nil {
+	case store == nil:
 		return nil, fmt.Errorf("%w: registry store is nil", domain.ErrInvalidArgument)
-	}
-	if ackClient == nil {
+	case ackClient == nil:
 		return nil, fmt.Errorf("%w: gdpr ack client is nil", domain.ErrInvalidArgument)
 	}
 	if err := cfg.Validate(); err != nil {
@@ -85,17 +69,15 @@ func NewGDPRErasureConsumer(
 	}
 
 	c := &GDPRErasureConsumer{
-		js:             js,
 		store:          store,
 		ackClient:      ackClient,
 		outbox:         outbox,
 		clock:          systemClock{},
-		cfg:            cfg,
 		serviceVersion: serviceVersion,
 		logger:         logger,
-		telemetry:      rt,
 	}
 
+	var errCounter metric.Int64Counter
 	if rt != nil {
 		meter := rt.MeterProvider().Meter("github.com/ladrost/princesspink/services/character-registry/internal/service")
 		ackCounter, err := meter.Int64Counter(
@@ -105,7 +87,7 @@ func NewGDPRErasureConsumer(
 		if err != nil {
 			return nil, fmt.Errorf("create gdpr ack counter: %w", err)
 		}
-		errCounter, err := meter.Int64Counter(
+		errCounter, err = meter.Int64Counter(
 			"princesspink_character_registry_gdpr_erasure_errors",
 			metric.WithDescription("Total GDPR erasure consumer processing errors in character-registry."),
 		)
@@ -113,151 +95,34 @@ func NewGDPRErasureConsumer(
 			return nil, fmt.Errorf("create gdpr error counter: %w", err)
 		}
 		c.ackCounter = ackCounter
-		c.errorCounter = errCounter
 	}
 
+	c.runner = newJetStreamPullRunner(jetStreamPullRunnerConfig{
+		js:           js,
+		streamName:   cfg.StreamName,
+		consumerName: cfg.ConsumerName,
+		subjects:     []string{SubjectUserGDPRErasureCompleted},
+		batchSize:    cfg.BatchSize,
+		label:        "gdpr erasure",
+		logger:       logger,
+		telemetry:    rt,
+		errorCounter: errCounter,
+		handleFn: func(msgCtx context.Context, _ string, data []byte) error {
+			return c.processEnvelopeBytes(msgCtx, data)
+		},
+	})
 	return c, nil
 }
 
 // Start creates or attaches the durable pull consumer (`DeliverAll`,
 // `AckExplicit`) and begins consuming `user.gdpr.erasure.completed` events.
 func (c *GDPRErasureConsumer) Start(ctx context.Context) error {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.consumeCtx != nil {
-		return fmt.Errorf("%w: gdpr erasure consumer is already running", domain.ErrFailedPrecondition)
-	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
-
-	cons, err := c.ensurePullConsumer(ctx)
-	if err != nil {
-		return err
-	}
-
-	runCtx, runCancel := context.WithCancel(context.WithoutCancel(ctx))
-	handler := natstel.WrapHandler(func(msgCtx context.Context, raw *nats.Msg) error {
-		return c.processEnvelopeBytes(msgCtx, raw.Data)
-	}, natstel.WithRuntime(c.telemetry))
-
-	cc, err := cons.Consume(
-		func(msg jetstream.Msg) {
-			c.processJetStreamMessage(runCtx, handler, msg)
-		},
-		jetstream.PullMaxMessages(c.cfg.BatchSize),
-		jetstream.ConsumeErrHandler(func(_ jetstream.ConsumeContext, err error) {
-			if err != nil && !errors.Is(err, context.Canceled) {
-				c.logger.WarnContext(runCtx, "gdpr erasure consume error", slog.String("error", err.Error()))
-			}
-		}),
-	)
-	if err != nil {
-		runCancel()
-		return fmt.Errorf("start jetstream consume for gdpr consumer %q: %w", c.cfg.ConsumerName, err)
-	}
-
-	c.consumeCtx = cc
-	c.runCancel = runCancel
-	c.stopWatch = context.AfterFunc(ctx, cc.Drain)
-	return nil
-}
-
-func (c *GDPRErasureConsumer) ensurePullConsumer(ctx context.Context) (jetstream.Consumer, error) {
-	stream, err := c.js.Stream(ctx, c.cfg.StreamName)
-	if err != nil {
-		return nil, fmt.Errorf("lookup stream %q for gdpr consumer: %w", c.cfg.StreamName, err)
-	}
-	cons, err := stream.CreateOrUpdateConsumer(ctx, jetstream.ConsumerConfig{
-		Durable:       c.cfg.ConsumerName,
-		FilterSubject: SubjectUserGDPRErasureCompleted,
-		AckPolicy:     jetstream.AckExplicitPolicy,
-		DeliverPolicy: jetstream.DeliverAllPolicy,
-		AckWait:       30 * time.Second,
-		MaxDeliver:    -1,
-	})
-	if err != nil {
-		return nil, fmt.Errorf("ensure durable gdpr consumer %q: %w", c.cfg.ConsumerName, err)
-	}
-	return cons, nil
+	return c.runner.start(ctx)
 }
 
 // Shutdown drains in-flight messages and stops the consumer cleanly within shutdownCtx.
 func (c *GDPRErasureConsumer) Shutdown(shutdownCtx context.Context) error {
-	cc, stopWatch, runCancel := c.detachConsumeContext()
-	if cc == nil {
-		return nil
-	}
-	if shutdownCtx == nil {
-		shutdownCtx = context.Background()
-	}
-	if stopWatch != nil {
-		stopWatch()
-	}
-
-	cc.Drain()
-	select {
-	case <-cc.Closed():
-		runCancel()
-		return nil
-	case <-shutdownCtx.Done():
-		cc.Stop()
-		runCancel()
-		return fmt.Errorf("wait for gdpr erasure consumer stop: %w", shutdownCtx.Err())
-	}
-}
-
-func (c *GDPRErasureConsumer) detachConsumeContext() (jetstream.ConsumeContext, func() bool, context.CancelFunc) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.consumeCtx == nil {
-		return nil, nil, nil
-	}
-	cc := c.consumeCtx
-	stopWatch := c.stopWatch
-	runCancel := c.runCancel
-	c.consumeCtx = nil
-	c.stopWatch = nil
-	c.runCancel = nil
-	return cc, stopWatch, runCancel
-}
-
-func (c *GDPRErasureConsumer) processJetStreamMessage(
-	baseCtx context.Context,
-	handler func(context.Context, *nats.Msg) error,
-	msg jetstream.Msg,
-) {
-	msgCtx := natslog.ExtractContext(baseCtx, msg.Headers())
-	rawMsg := &nats.Msg{
-		Subject: msg.Subject(),
-		Header:  msg.Headers(),
-		Data:    msg.Data(),
-	}
-	err := handler(msgCtx, rawMsg)
-	c.settleJetStreamMessage(msgCtx, msg, err)
-}
-
-func (c *GDPRErasureConsumer) settleJetStreamMessage(ctx context.Context, msg jetstream.Msg, procErr error) {
-	if procErr == nil {
-		c.applyDisposition(ctx, "ack processed", msg.Ack)
-		return
-	}
-	if c.errorCounter != nil {
-		c.errorCounter.Add(ctx, 1)
-	}
-	if errors.Is(procErr, domain.ErrInvalidArgument) {
-		c.logger.ErrorContext(ctx, "terminating malformed gdpr erasure message", slog.String("error", procErr.Error()))
-		c.applyDisposition(ctx, "terminate malformed", msg.Term)
-		return
-	}
-	c.logger.WarnContext(ctx, "retrying transient gdpr erasure processing error", slog.String("error", procErr.Error()))
-	c.applyDisposition(ctx, "nak", msg.Nak)
-}
-
-func (c *GDPRErasureConsumer) applyDisposition(ctx context.Context, action string, op func() error) {
-	if err := op(); err != nil {
-		c.logger.WarnContext(ctx, "gdpr erasure message "+action+" failed", slog.String("error", err.Error()))
-	}
+	return c.runner.shutdown(shutdownCtx)
 }
 
 type decodedErasureEnvelope struct {
@@ -267,51 +132,23 @@ type decodedErasureEnvelope struct {
 }
 
 func decodeErasureEnvelope(envelopeBytes []byte) (decodedErasureEnvelope, error) {
-	if len(envelopeBytes) == 0 {
-		return decodedErasureEnvelope{}, fmt.Errorf("%w: empty gdpr erasure envelope", domain.ErrInvalidArgument)
-	}
-
-	var envelope commonv1.EventEnvelope
-	if err := proto.Unmarshal(envelopeBytes, &envelope); err != nil {
-		return decodedErasureEnvelope{}, fmt.Errorf("%w: unmarshal EventEnvelope: %w", domain.ErrInvalidArgument, err)
-	}
-	if envelope.GetPayload() == nil {
-		return decodedErasureEnvelope{}, fmt.Errorf("%w: missing EventEnvelope payload", domain.ErrInvalidArgument)
-	}
-
-	var event useradminv1.UserGdprErasureCompletedEvent
-	if err := envelope.GetPayload().UnmarshalTo(&event); err != nil {
-		return decodedErasureEnvelope{}, fmt.Errorf("%w: unmarshal UserGdprErasureCompletedEvent: %w", domain.ErrInvalidArgument, err)
-	}
-
-	requestID, err := uuid.ParseNonNil(event.GetRequestId().GetValue())
+	event, corrID, err := decodeEnvelopePayload[useradminv1.UserGdprErasureCompletedEvent]("gdpr erasure", envelopeBytes)
 	if err != nil {
-		return decodedErasureEnvelope{}, fmt.Errorf("%w: invalid gdpr request_id: %w", domain.ErrInvalidArgument, err)
+		return decodedErasureEnvelope{}, err
 	}
-	erasedUserID, err := uuid.ParseNonNil(event.GetUserId().GetValue())
+	requestID, err := parseEnvelopeUUID(event.GetRequestId().GetValue(), "gdpr request_id")
 	if err != nil {
-		return decodedErasureEnvelope{}, fmt.Errorf("%w: invalid gdpr user_id: %w", domain.ErrInvalidArgument, err)
+		return decodedErasureEnvelope{}, err
 	}
-	corrID, corrErr := resolveEventCorrelationID(envelope.GetCorrelationId().GetValue())
-	if corrErr != nil {
-		return decodedErasureEnvelope{}, corrErr
+	erasedUserID, err := parseEnvelopeUUID(event.GetUserId().GetValue(), "gdpr user_id")
+	if err != nil {
+		return decodedErasureEnvelope{}, err
 	}
 	return decodedErasureEnvelope{
 		requestID:     requestID,
 		erasedUserID:  erasedUserID,
 		correlationID: corrID,
 	}, nil
-}
-
-func resolveEventCorrelationID(raw string) (uuid.CorrelationID, error) {
-	if parsed, err := uuid.ParseCorrelationID(raw); err == nil {
-		return parsed, nil
-	}
-	fresh, err := uuid.NewCorrelationID()
-	if err != nil {
-		return uuid.CorrelationID{}, fmt.Errorf("generate fallback correlation_id: %w", err)
-	}
-	return fresh, nil
 }
 
 // processEnvelopeBytes decodes a [commonv1.EventEnvelope] carrying

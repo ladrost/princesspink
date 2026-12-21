@@ -358,7 +358,7 @@ flowchart TB
 - **Core Deliverables:**
   - **Gestation, Prenatal Loss, Health & Natural Lifecycle Services:**
     - `services/sim-prenatal-loss` (natural non-graphic prenatal loss evaluation across implantation/gestation, GM-configurable per Group, automatic `CLOSED_PRENATAL_LOSS` ownership cleanup, maternal recovery).
-    - `services/sim-birth-date` (LMP/conception gestational duration & Rh/hemodynamic modifiers) and `services/sim-gestation` (trimesters, Rh sensitization, `recovery_end_sim`, pregnancy breast size trajectory & mastalgia [`#78`], and resimulation pregnancy consistency per [`#65`](https://github.com/ladrost/princesspink/issues/65) & [`#78`](https://github.com/ladrost/princesspink/issues/78)).
+    - `services/sim-birth-date` (LMP/conception gestational duration & Rh/hemodynamic modifiers) and `services/sim-gestation` (trimesters, Rh sensitization, `recovery_end_sim`, pregnancy breast size trajectory & mastalgia [`#78`], and resimulation pregnancy consistency per [`#65`](https://github.com/ladrost/princesspink/issues/65) & [`#78`](https://github.com/ladrost/princesspink/issues/78), including reconciling active reappearance pregnancies on Group archival via `services/character-registry`'s `GovernanceEventConsumer` once `sim-gestation` attaches).
     - `services/sim-health` (continuous lifecycle `waking_heart_rate_bpm`, `heart_health`, `muscle_condition`, blood pressure, respiratory/metabolic/immune/sleep/stress dynamics, gestational breast ache/mastalgia [`#78`], & role-play adaptation).
     - `services/sim-mortality` (health-adjusted actuarial natural mortality, epidemiologically grounded breast-cancer natural mortality modeling [`#78`](https://github.com/ladrost/princesspink/issues/78), & conditional survival for founders) and `services/sim-lifecycle` (growth, pigmentation maturation, death sealing & `REPLAY_IMMUTABLE` participation lifecycle).
   - **Scientific Gamification, Biology-Scientist Statistics & Population Features:**
@@ -1324,6 +1324,7 @@ flowchart TB
 - **Status:** Open | **Wave:** `2C` | **GitHub Issue:** **[`#185`](https://github.com/ladrost/princesspink/issues/185)** (`Phase2 - Character Sheet, Chat, Static Website & Frontend MVP`) | **Depends On:** `P2-01`, `P2-10` | **Governing Specs:** [`ADR-0014`](architecture/ADR-0014-compulsory-go-and-open-source-source-code-documentation.md), [`ADR-0023`](architecture/ADR-0023-linux-binaries-only-for-dev-test-and-prod.md), [`docs/Concept.md` §2.4, §4.3](Concept.md)
 - **Description (What to Do):**
   Implement `services/attr-stress-level` (`snet-character-sheet`, Tier `2A`) computing `stress_level` (`LOW` | `MODERATE` | `ELEVATED` | `HIGH`) reflecting role-play events, lifestyle load, and post-loss recovery strain.
+  - **Deferred Cross-Service Hook (from `services/character-registry/internal/service/governance_consumer.go`):** Reconcile active reappearance pregnancies on Group archival (`group.archived` in `GovernanceEventConsumer`) once `sim-gestation` attaches (also tracked under [Phase 4 `sim-gestation`](#phase-4--full-lifecycle-gamification--population-features)).
 - **Acceptance Criteria:**
   - [ ] `-race` tests verify all four stress tiers and deterministic calculation outputs; `make check`, `make doc`, `make qodana`, and `make docker-scan` pass cleanly.
 

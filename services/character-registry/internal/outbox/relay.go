@@ -38,10 +38,9 @@ type Relay struct {
 	errorCounter     metric.Int64Counter
 	wakeCh           chan struct{}
 	cancel           context.CancelFunc
-	wg               sync.WaitGroup
+	doneCh           chan struct{}
 	cfg              svccfg.OutboxConfig
 	mu               sync.Mutex
-	started          bool
 }
 
 // NewRelay constructs an outbox [Relay] polling store and publishing via
@@ -53,10 +52,10 @@ func NewRelay(
 	logger *slog.Logger,
 	rt *telemetry.Runtime,
 ) (*Relay, error) {
-	if store == nil {
+	switch {
+	case store == nil:
 		return nil, fmt.Errorf("%w: outbox store is nil", domain.ErrInvalidArgument)
-	}
-	if publisher == nil {
+	case publisher == nil:
 		return nil, fmt.Errorf("%w: outbox publisher is nil", domain.ErrInvalidArgument)
 	}
 	if err := cfg.Validate(); err != nil {
@@ -106,21 +105,24 @@ func (r *Relay) initMetrics(rt *telemetry.Runtime) error {
 // Start launches the background polling goroutine tied to a derived cancellable
 // context. Call [Relay.Shutdown] on SIGTERM to drain the active batch cleanly.
 func (r *Relay) Start(ctx context.Context) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.cancel != nil {
+		return fmt.Errorf("%w: outbox relay is already running", domain.ErrFailedPrecondition)
+	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if r.started {
-		return fmt.Errorf("%w: outbox relay is already running", domain.ErrFailedPrecondition)
-	}
 
 	runCtx, cancel := context.WithCancel(ctx)
-	r.started = true
+	doneCh := make(chan struct{})
 	r.cancel = cancel
-	r.wg.Go(func() {
+	r.doneCh = doneCh
+	go func() {
+		defer cancel()
+		defer close(doneCh)
 		r.loop(runCtx)
-	})
+	}()
 	return nil
 }
 
@@ -164,50 +166,50 @@ func (r *Relay) recordFlushMetrics(ctx context.Context, count int, err error) {
 // Shutdown stops the polling loop, attempts a bounded best-effort flush using
 // shutdownCtx, and waits for the worker goroutine to exit cleanly.
 func (r *Relay) Shutdown(shutdownCtx context.Context) error {
+	cancel, doneCh := r.claimStopHandle()
+	if cancel == nil {
+		return nil
+	}
 	if shutdownCtx == nil {
 		shutdownCtx = context.Background()
 	}
-	if !r.stopWorker() {
-		return nil
-	}
-	if err := waitWithContext(shutdownCtx, &r.wg); err != nil {
+
+	cancel()
+	if err := awaitSignal(shutdownCtx, doneCh); err != nil {
 		return fmt.Errorf("wait for outbox relay stop: %w", err)
 	}
-	if err := r.drainBatches(shutdownCtx); err != nil {
-		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-			return fmt.Errorf("final outbox drain: %w", err)
-		}
-		r.logger.WarnContext(shutdownCtx, "final outbox drain encountered error", slog.String("error", err.Error()))
-		return err
-	}
-	return nil
+	return r.drainShutdownBatches(shutdownCtx)
 }
 
-func (r *Relay) stopWorker() bool {
+func (r *Relay) claimStopHandle() (context.CancelFunc, <-chan struct{}) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if !r.started {
-		return false
-	}
 	cancel := r.cancel
-	r.started = false
+	doneCh := r.doneCh
 	r.cancel = nil
-	cancel()
-	return true
+	r.doneCh = nil
+	return cancel, doneCh
 }
 
-func waitWithContext(ctx context.Context, wg *sync.WaitGroup) error {
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		wg.Wait()
-	}()
+func awaitSignal(ctx context.Context, doneCh <-chan struct{}) error {
 	select {
-	case <-done:
+	case <-doneCh:
 		return nil
 	case <-ctx.Done():
 		return ctx.Err()
 	}
+}
+
+func (r *Relay) drainShutdownBatches(ctx context.Context) error {
+	err := r.drainBatches(ctx)
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return fmt.Errorf("final outbox drain: %w", err)
+	}
+	r.logger.WarnContext(ctx, "final outbox drain encountered error", slog.String("error", err.Error()))
+	return err
 }
 
 func (r *Relay) loop(ctx context.Context) {

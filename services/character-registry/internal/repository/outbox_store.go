@@ -56,47 +56,68 @@ func (s *OutboxStore) enqueue(ctx context.Context, db DBTX, event domain.OutboxE
 	if s == nil || s.keyRing == nil {
 		return uuid.Nil, fmt.Errorf("%w: outbox store is not initialized", domain.ErrFailedPrecondition)
 	}
-	if db == nil {
-		return uuid.Nil, fmt.Errorf("%w: database handle is nil", domain.ErrInvalidArgument)
-	}
-	if strings.TrimSpace(event.Subject) == "" {
-		return uuid.Nil, fmt.Errorf("%w: outbox subject must not be empty", domain.ErrInvalidArgument)
-	}
-	if len(event.Payload) == 0 {
-		return uuid.Nil, fmt.Errorf("%w: outbox payload must not be empty", domain.ErrInvalidArgument)
+	if err := validateOutboxWriteArgs(db, event); err != nil {
+		return uuid.Nil, err
 	}
 
-	eventID := event.ID
-	if eventID.IsNil() {
-		genID, err := uuid.NewV7()
-		if err != nil {
-			return uuid.Nil, fmt.Errorf("generate character_registry.outbox_events uuidv7: %w", err)
-		}
-		eventID = genID
-	}
-
-	headersJSON := []byte("{}")
-	if len(event.Headers) > 0 {
-		var err error
-		if headersJSON, err = json.Marshal(event.Headers); err != nil {
-			return uuid.Nil, fmt.Errorf("marshal outbox headers: %w", err)
-		}
-	}
-
-	aad := crypto.ColumnAAD(schemaName, outboxTableName, outboxPayloadCol, eventID.String())
-	sealed, err := s.keyRing.Seal(ctx, aad, event.Payload)
+	eventID, err := ensureEventUUIDv7(event.ID)
 	if err != nil {
-		return uuid.Nil, fmt.Errorf("seal outbox payload_enc: %w", err)
+		return uuid.Nil, err
+	}
+	sealedPayload, headersRaw, err := s.sealOutboxFields(ctx, eventID, event)
+	if err != nil {
+		return uuid.Nil, err
 	}
 
 	const insertSQL = `
 		INSERT INTO character_registry.outbox_events (id, subject, payload_enc, headers)
 		VALUES ($1, $2, $3, $4)
 	`
-	if _, err := db.Exec(ctx, insertSQL, eventID, strings.TrimSpace(event.Subject), sealed, headersJSON); err != nil {
+	if _, err := db.Exec(ctx, insertSQL, eventID, strings.TrimSpace(event.Subject), sealedPayload, headersRaw); err != nil {
 		return uuid.Nil, fmt.Errorf("insert character_registry.outbox_events: %w", mapPGError(err))
 	}
 	return eventID, nil
+}
+
+func validateOutboxWriteArgs(db DBTX, event domain.OutboxEvent) error {
+	if db == nil {
+		return fmt.Errorf("%w: database handle is nil", domain.ErrInvalidArgument)
+	}
+	if strings.TrimSpace(event.Subject) == "" {
+		return fmt.Errorf("%w: outbox subject must not be empty", domain.ErrInvalidArgument)
+	}
+	if len(event.Payload) == 0 {
+		return fmt.Errorf("%w: outbox payload must not be empty", domain.ErrInvalidArgument)
+	}
+	return nil
+}
+
+func ensureEventUUIDv7(id uuid.UUID) (uuid.UUID, error) {
+	if !id.IsNil() {
+		return id, nil
+	}
+	generated, err := uuid.NewV7()
+	if err != nil {
+		return uuid.Nil, fmt.Errorf("generate character_registry.outbox_events uuidv7: %w", err)
+	}
+	return generated, nil
+}
+
+func (s *OutboxStore) sealOutboxFields(ctx context.Context, eventID uuid.UUID, event domain.OutboxEvent) ([]byte, []byte, error) {
+	headersRaw := []byte("{}")
+	if len(event.Headers) > 0 {
+		encoded, err := json.Marshal(event.Headers)
+		if err != nil {
+			return nil, nil, fmt.Errorf("marshal outbox headers: %w", err)
+		}
+		headersRaw = encoded
+	}
+	aad := crypto.ColumnAAD(schemaName, outboxTableName, outboxPayloadCol, eventID.String())
+	sealed, err := s.keyRing.Seal(ctx, aad, event.Payload)
+	if err != nil {
+		return nil, nil, fmt.Errorf("seal outbox payload_enc: %w", err)
+	}
+	return sealed, headersRaw, nil
 }
 
 type claimedOutboxRow struct {
@@ -120,54 +141,63 @@ func (s *OutboxStore) RelayBatch(
 	if s == nil || s.pool == nil || s.keyRing == nil {
 		return 0, fmt.Errorf("%w: outbox store is not initialized", domain.ErrFailedPrecondition)
 	}
-	if limit < 1 {
-		return 0, fmt.Errorf("%w: outbox batch limit must be >= 1 (got %d)", domain.ErrInvalidArgument, limit)
-	}
-	if publishFn == nil {
-		return 0, fmt.Errorf("%w: publish callback must not be nil", domain.ErrInvalidArgument)
+	if limit < 1 || publishFn == nil {
+		return 0, fmt.Errorf("%w: invalid relay batch parameters (limit=%d, hasPublish=%t)", domain.ErrInvalidArgument, limit, publishFn != nil)
 	}
 
-	var (
-		publishedCount int
-		publishErr     error
-	)
-
-	txErr := withTx(ctx, s.pool, pgx.ReadCommitted, func(txCtx context.Context, tx pgx.Tx) error {
-		claimed, err := claimPendingOutboxBatch(txCtx, tx, limit)
-		if err != nil || len(claimed) == 0 {
+	var delivered int
+	var deliveryErr error
+	if txErr := withTx(ctx, s.pool, pgx.ReadCommitted, func(txCtx context.Context, tx pgx.Tx) error {
+		rows, err := claimPendingOutboxBatch(txCtx, tx, limit)
+		if err != nil || len(rows) == 0 {
 			return err
 		}
-
-		publishedIDs := make([]uuid.UUID, 0, len(claimed))
-		for _, row := range claimed {
-			event, openErr := s.openClaimedOutboxEvent(txCtx, row)
-			if openErr != nil {
-				publishErr = openErr
+		sentIDs := make([]uuid.UUID, 0, len(rows))
+		for _, row := range rows {
+			if err := s.deliverSingleOutboxRow(txCtx, row, publishFn); err != nil {
+				deliveryErr = err
 				break
 			}
-			if err := publishFn(txCtx, event); err != nil {
-				publishErr = fmt.Errorf("publish outbox event %s (%s): %w", row.id, row.subject, err)
-				break
-			}
-			publishedIDs = append(publishedIDs, row.id)
+			sentIDs = append(sentIDs, row.id)
 		}
-
-		if len(publishedIDs) > 0 {
-			if _, markErr := tx.Exec(txCtx, `
-				UPDATE character_registry.outbox_events
-				SET published_at = now()
-				WHERE id = ANY($1) AND published_at IS NULL
-			`, publishedIDs); markErr != nil {
-				return fmt.Errorf("mark character_registry.outbox_events published: %w", mapPGError(markErr))
+		if len(sentIDs) > 0 {
+			if markErr := markOutboxEventsPublished(txCtx, tx, sentIDs); markErr != nil {
+				return markErr
 			}
 		}
-		publishedCount = len(publishedIDs)
+		delivered = len(sentIDs)
 		return nil
-	})
-	if txErr != nil {
+	}); txErr != nil {
 		return 0, txErr
 	}
-	return publishedCount, publishErr
+	return delivered, deliveryErr
+}
+
+func (s *OutboxStore) deliverSingleOutboxRow(
+	ctx context.Context,
+	row claimedOutboxRow,
+	publishFn func(ctx context.Context, event domain.OutboxEvent) error,
+) error {
+	ev, err := s.openClaimedOutboxEvent(ctx, row)
+	if err != nil {
+		return err
+	}
+	if err := publishFn(ctx, ev); err != nil {
+		return fmt.Errorf("publish outbox event %s (%s): %w", row.id, row.subject, err)
+	}
+	return nil
+}
+
+func markOutboxEventsPublished(ctx context.Context, tx pgx.Tx, ids []uuid.UUID) error {
+	const markSQL = `
+		UPDATE character_registry.outbox_events
+		SET published_at = now()
+		WHERE id = ANY($1) AND published_at IS NULL
+	`
+	if _, err := tx.Exec(ctx, markSQL, ids); err != nil {
+		return fmt.Errorf("mark character_registry.outbox_events published: %w", mapPGError(err))
+	}
+	return nil
 }
 
 func claimPendingOutboxBatch(ctx context.Context, tx pgx.Tx, limit int) ([]claimedOutboxRow, error) {
@@ -185,15 +215,16 @@ func claimPendingOutboxBatch(ctx context.Context, tx pgx.Tx, limit int) ([]claim
 	}
 	defer rows.Close()
 
-	claimed, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (claimedOutboxRow, error) {
+	claimed := make([]claimedOutboxRow, 0, limit)
+	for rows.Next() {
 		var row claimedOutboxRow
-		if scanErr := r.Scan(&row.id, &row.subject, &row.payloadEnc, &row.headersRaw, &row.createdAt); scanErr != nil {
-			return claimedOutboxRow{}, fmt.Errorf("scan outbox event row: %w", scanErr)
+		if scanErr := rows.Scan(&row.id, &row.subject, &row.payloadEnc, &row.headersRaw, &row.createdAt); scanErr != nil {
+			return nil, fmt.Errorf("scan outbox event row: %w", scanErr)
 		}
-		return row, nil
-	})
-	if err != nil {
-		return nil, fmt.Errorf("collect outbox event rows: %w", err)
+		claimed = append(claimed, row)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate outbox event rows: %w", err)
 	}
 	return claimed, nil
 }

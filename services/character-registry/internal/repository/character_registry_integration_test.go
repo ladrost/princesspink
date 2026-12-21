@@ -11,8 +11,8 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"net"
 	"slices"
-	"strconv"
 	"testing"
 	"time"
 
@@ -85,70 +85,71 @@ func randHexSecret(t *testing.T, nBytes int) string {
 	return hex.EncodeToString(b)
 }
 
-func containerEndpoint(ctx context.Context, t *testing.T, ctr testcontainers.Container, containerPort string) (string, int) {
+func launchMappedContainer(
+	ctx context.Context,
+	t *testing.T,
+	req testcontainers.ContainerRequest,
+	exposedPort string,
+) (string, int) {
 	t.Helper()
+
+	ctr, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
+		ContainerRequest: req,
+		Started:          true,
+	})
+	if err != nil {
+		t.Fatalf("start container %s: %v", req.Image, err)
+	}
 	testcontainers.CleanupContainer(t, ctr)
 
-	host, err := ctr.Host(ctx)
+	endpoint, err := ctr.PortEndpoint(ctx, exposedPort, "")
 	if err != nil {
-		t.Fatalf("container host: %v", err)
+		t.Fatalf("resolve port endpoint %s on %s: %v", exposedPort, req.Image, err)
 	}
-	mapped, err := ctr.MappedPort(ctx, containerPort)
+	host, portText, err := net.SplitHostPort(endpoint)
 	if err != nil {
-		t.Fatalf("container port %s: %v", containerPort, err)
+		t.Fatalf("split container endpoint %q: %v", endpoint, err)
 	}
-	port, err := strconv.Atoi(mapped.Port())
-	if err != nil {
-		t.Fatalf("parse mapped port %q: %v", mapped.Port(), err)
+	var portNum int
+	if _, scanErr := fmt.Sscanf(portText, "%d", &portNum); scanErr != nil {
+		t.Fatalf("parse port %q: %v", portText, scanErr)
 	}
-	return host, port
+	return host, portNum
 }
 
 func startPostgres19(ctx context.Context, t *testing.T, superPass string) (string, int) {
 	t.Helper()
 
-	ctr, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
-		ContainerRequest: testcontainers.ContainerRequest{
-			Image:        "postgres:19-alpine",
-			ExposedPorts: []string{"5432/tcp"},
-			Env: map[string]string{
-				"POSTGRES_DB":          intPGDBName,
-				"POSTGRES_USER":        "postgres",
-				"POSTGRES_PASSWORD":    superPass,
-				"POSTGRES_INITDB_ARGS": "--data-checksums --encoding=UTF8 --locale=C.UTF-8",
-			},
-			Cmd: []string{
-				"postgres",
-				"-c", "io_method=worker",
-				"-c", "io_min_workers=2",
-				"-c", "io_max_workers=4",
-			},
-			WaitingFor: wait.ForLog("database system is ready to accept connections").
-				WithOccurrence(2).
-				WithStartupTimeout(90 * time.Second),
+	return launchMappedContainer(ctx, t, testcontainers.ContainerRequest{
+		Image:        "postgres:19-alpine",
+		ExposedPorts: []string{"5432/tcp"},
+		Env: map[string]string{
+			"POSTGRES_DB":          intPGDBName,
+			"POSTGRES_USER":        "postgres",
+			"POSTGRES_PASSWORD":    superPass,
+			"POSTGRES_INITDB_ARGS": "--data-checksums --encoding=UTF8 --locale=C.UTF-8",
 		},
-		Started: true,
-	})
-	if err != nil {
-		t.Fatalf("start postgres:19-alpine container: %v", err)
-	}
-	return containerEndpoint(ctx, t, ctr, "5432/tcp")
+		Cmd: []string{
+			"postgres",
+			"-c", "io_method=worker",
+			"-c", "io_min_workers=2",
+			"-c", "io_max_workers=4",
+		},
+		WaitingFor: wait.ForLog("database system is ready to accept connections").
+			WithOccurrence(2).
+			WithStartupTimeout(90 * time.Second),
+	}, "5432/tcp")
 }
 
 func startNATSJetStream(ctx context.Context, t *testing.T) string {
 	t.Helper()
 
-	ctr, err := testcontainers.Run(
-		ctx,
-		"nats:2-alpine",
-		testcontainers.WithExposedPorts("4222/tcp"),
-		testcontainers.WithCmd("-js", "-sd", "/tmp/jetstream"),
-		testcontainers.WithWaitStrategy(wait.ForLog("Server is ready").WithStartupTimeout(60*time.Second)),
-	)
-	if err != nil {
-		t.Fatalf("start nats:2-alpine container: %v", err)
-	}
-	host, port := containerEndpoint(ctx, t, ctr, "4222/tcp")
+	host, port := launchMappedContainer(ctx, t, testcontainers.ContainerRequest{
+		Image:        "nats:2-alpine",
+		ExposedPorts: []string{"4222/tcp"},
+		Cmd:          []string{"-js", "-sd", "/tmp/jetstream"},
+		WaitingFor:   wait.ForLog("Server is ready").WithStartupTimeout(60 * time.Second),
+	}, "4222/tcp")
 	return fmt.Sprintf("nats://%s:%d", host, port)
 }
 

@@ -3,7 +3,6 @@
 package service
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -34,25 +33,31 @@ func BuildClientTLSConfig(
 	serverCfg sharedcfg.ServerConfig,
 	encCfg sharedcfg.EncryptionConfig,
 ) grpcutil.TLSConfig {
-	base := grpcutil.TLSConfigFromServerConfig(serverCfg)
-	base.Enabled = pickBoolOverride(cfg.ClientTLSEnabled, base.Enabled)
-	base.MTLSEnabled = pickBoolOverride(cfg.ClientMTLSEnabled, base.MTLSEnabled)
-	base.MinVersion = cmp.Or(strings.TrimSpace(cfg.ClientTLSMinVersion), base.MinVersion)
-	base.CertFile = cmp.Or(strings.TrimSpace(cfg.ClientTLSCertFile), base.CertFile)
-	base.KeyFile = cmp.Or(strings.TrimSpace(cfg.ClientTLSKeyFile), base.KeyFile)
-	base.CAFile = cmp.Or(strings.TrimSpace(cfg.ClientTLSCAFile), base.CAFile)
-	base.ServerName = cmp.Or(strings.TrimSpace(cfg.ClientTLSServerName), base.ServerName)
-	pqPolicy := encCfg.TLSRequirePQ
-	base.RequirePQ = &pqPolicy
-	base.AllowPureMLKEM1024 = encCfg.TLSAllowPureMLKEM1024
-	return base
-}
-
-func pickBoolOverride(override *bool, fallback bool) bool {
-	if override == nil {
-		return fallback
+	tlsCfg := grpcutil.TLSConfigFromServerConfig(serverCfg)
+	if cfg.ClientTLSEnabled != nil {
+		tlsCfg.Enabled = *cfg.ClientTLSEnabled
 	}
-	return *override
+	if cfg.ClientMTLSEnabled != nil {
+		tlsCfg.MTLSEnabled = *cfg.ClientMTLSEnabled
+	}
+	for _, pair := range []struct {
+		raw string
+		dst *string
+	}{
+		{raw: cfg.ClientTLSMinVersion, dst: &tlsCfg.MinVersion},
+		{raw: cfg.ClientTLSCertFile, dst: &tlsCfg.CertFile},
+		{raw: cfg.ClientTLSKeyFile, dst: &tlsCfg.KeyFile},
+		{raw: cfg.ClientTLSCAFile, dst: &tlsCfg.CAFile},
+		{raw: cfg.ClientTLSServerName, dst: &tlsCfg.ServerName},
+	} {
+		if trimmed := strings.TrimSpace(pair.raw); trimmed != "" {
+			*pair.dst = trimmed
+		}
+	}
+	requirePQ := encCfg.TLSRequirePQ
+	tlsCfg.RequirePQ = &requirePQ
+	tlsCfg.AllowPureMLKEM1024 = encCfg.TLSAllowPureMLKEM1024
+	return tlsCfg
 }
 
 // DialGRPCClient dials an internal mTLS gRPC target via [grpcutil.NewClient].

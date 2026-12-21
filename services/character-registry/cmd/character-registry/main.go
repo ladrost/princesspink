@@ -126,33 +126,39 @@ func parseHealthcheckFlags(args []string) (string, time.Duration, error) {
 }
 
 func probeReadyzEndpoint(ctx context.Context, endpointURL string, timeout time.Duration) error {
-	probeCtx, cancel := context.WithTimeout(ctx, timeout)
+	reqCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	req, err := http.NewRequestWithContext(probeCtx, http.MethodGet, endpointURL, http.NoBody)
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, endpointURL, http.NoBody)
 	if err != nil {
 		return fmt.Errorf("build healthcheck request: %w", err)
 	}
+	client := http.Client{Timeout: timeout}
+	defer client.CloseIdleConnections()
 
-	httpClient := &http.Client{Timeout: timeout}
-	defer httpClient.CloseIdleConnections()
-
-	resp, err := httpClient.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		return fmt.Errorf("probe %s: %w", endpointURL, err)
 	}
-	snippet, readErr := io.ReadAll(io.LimitReader(resp.Body, 4096))
+	snippet, readErr := readHealthcheckBody(resp.StatusCode, resp.Body)
 	closeErr := resp.Body.Close()
-	if readErr != nil {
-		return fmt.Errorf("read healthcheck response body: %w", readErr)
-	}
-	if closeErr != nil {
-		return fmt.Errorf("close healthcheck response body: %w", closeErr)
+	if err := errors.Join(readErr, closeErr); err != nil {
+		return fmt.Errorf("consume healthcheck response %s: %w", endpointURL, err)
 	}
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("healthcheck %s returned status %d (%s)", endpointURL, resp.StatusCode, strings.TrimSpace(string(snippet)))
+		return fmt.Errorf("healthcheck %s returned status %d (%s)", endpointURL, resp.StatusCode, snippet)
 	}
 	return nil
+}
+
+func readHealthcheckBody(statusCode int, body io.Reader) (string, error) {
+	limited := io.LimitReader(body, 4096)
+	if statusCode == http.StatusOK {
+		_, err := io.Copy(io.Discard, limited)
+		return "", err
+	}
+	raw, err := io.ReadAll(limited)
+	return strings.TrimSpace(string(raw)), err
 }
 
 func newCommandLogger(logCfg sharedcfg.LogConfig, svcInfo sharedcfg.ServiceInfo, buildInfo sharedcfg.BuildInfo) (*slog.Logger, error) {
@@ -589,9 +595,52 @@ type registryApp struct {
 	shutdownTimeout    time.Duration
 }
 
-type drainStep struct {
-	label string
-	stop  func(context.Context) error
+type namedWorker struct {
+	label  string
+	worker lifecycleWorker
+}
+
+func (a *registryApp) namedWorkers() []namedWorker {
+	return []namedWorker{
+		{label: "outbox relay", worker: a.outboxRelay},
+		{label: "gdpr erasure consumer", worker: a.gdprConsumer},
+		{label: "governance consumer", worker: a.governanceConsumer},
+		{label: "transfer expiry sweeper", worker: a.transferSweeper},
+	}
+}
+
+func (a *registryApp) openListeners(ctx context.Context) (net.Listener, net.Listener, error) {
+	var lc net.ListenConfig
+	adminLn, err := lc.Listen(ctx, "tcp", a.adminServer.Addr())
+	if err != nil {
+		return nil, nil, fmt.Errorf("listen internal admin server %s: %w", a.adminServer.Addr(), err)
+	}
+	grpcLn, err := lc.Listen(ctx, "tcp", a.grpcServer.Addr())
+	if err != nil {
+		return nil, nil, errors.Join(fmt.Errorf("listen grpc server %s: %w", a.grpcServer.Addr(), err), adminLn.Close())
+	}
+	return adminLn, grpcLn, nil
+}
+
+func startAppWorkers(ctx context.Context, workers []namedWorker) error {
+	for idx, w := range workers {
+		if w.worker == nil {
+			continue
+		}
+		if err := w.worker.Start(ctx); err != nil {
+			var rollbackErrs []error
+			rollbackErrs = append(rollbackErrs, fmt.Errorf("start %s: %w", w.label, err))
+			for _, prev := range slices.Backward(workers[:idx]) {
+				if prev.worker != nil {
+					if stopErr := prev.worker.Shutdown(ctx); stopErr != nil {
+						rollbackErrs = append(rollbackErrs, fmt.Errorf("rollback %s: %w", prev.label, stopErr))
+					}
+				}
+			}
+			return errors.Join(rollbackErrs...)
+		}
+	}
+	return nil
 }
 
 func (a *registryApp) run(ctx context.Context) error {
@@ -603,35 +652,13 @@ func (a *registryApp) run(ctx context.Context) error {
 		logger = slog.New(slog.DiscardHandler)
 	}
 
-	var lc net.ListenConfig
-	adminLn, err := lc.Listen(ctx, "tcp", a.adminServer.Addr())
+	adminLn, grpcLn, err := a.openListeners(ctx)
 	if err != nil {
-		return fmt.Errorf("listen internal admin server %s: %w", a.adminServer.Addr(), err)
+		return err
 	}
-	grpcLn, err := lc.Listen(ctx, "tcp", a.grpcServer.Addr())
-	if err != nil {
-		return errors.Join(fmt.Errorf("listen grpc server %s: %w", a.grpcServer.Addr(), err), adminLn.Close())
-	}
-
-	if a.outboxRelay != nil {
-		if startErr := a.outboxRelay.Start(ctx); startErr != nil {
-			return errors.Join(fmt.Errorf("start outbox relay: %w", startErr), grpcLn.Close(), adminLn.Close())
-		}
-	}
-	if a.gdprConsumer != nil {
-		if startErr := a.gdprConsumer.Start(ctx); startErr != nil {
-			return errors.Join(fmt.Errorf("start gdpr consumer: %w", startErr), grpcLn.Close(), adminLn.Close())
-		}
-	}
-	if a.governanceConsumer != nil {
-		if startErr := a.governanceConsumer.Start(ctx); startErr != nil {
-			return errors.Join(fmt.Errorf("start governance consumer: %w", startErr), grpcLn.Close(), adminLn.Close())
-		}
-	}
-	if a.transferSweeper != nil {
-		if startErr := a.transferSweeper.Start(ctx); startErr != nil {
-			return errors.Join(fmt.Errorf("start transfer expiry sweeper: %w", startErr), grpcLn.Close(), adminLn.Close())
-		}
+	workers := a.namedWorkers()
+	if startErr := startAppWorkers(ctx, workers); startErr != nil {
+		return errors.Join(startErr, grpcLn.Close(), adminLn.Close())
 	}
 
 	errCh := make(chan error, 2)
@@ -651,6 +678,16 @@ func (a *registryApp) run(ctx context.Context) error {
 	case serveErr = <-errCh:
 	}
 
+	errs := a.gracefulDrain(serveErr, workers)
+	wg.Wait()
+	close(errCh)
+	for srvErr := range errCh {
+		errs = append(errs, srvErr)
+	}
+	return errors.Join(errs...)
+}
+
+func (a *registryApp) gracefulDrain(serveErr error, workers []namedWorker) []error {
 	timeout := a.shutdownTimeout
 	if timeout <= 0 {
 		timeout = 30 * time.Second
@@ -663,51 +700,25 @@ func (a *registryApp) run(ctx context.Context) error {
 	}
 	a.grpcServer.MarkNotServing()
 
-	steps := []drainStep{
-		{label: "grpc server", stop: a.grpcServer.Shutdown},
-		{label: "gdpr erasure consumer", stop: func(c context.Context) error {
-			if a.gdprConsumer == nil {
-				return nil
-			}
-			return a.gdprConsumer.Shutdown(c)
-		}},
-		{label: "governance consumer", stop: func(c context.Context) error {
-			if a.governanceConsumer == nil {
-				return nil
-			}
-			return a.governanceConsumer.Shutdown(c)
-		}},
-		{label: "transfer expiry sweeper", stop: func(c context.Context) error {
-			if a.transferSweeper == nil {
-				return nil
-			}
-			return a.transferSweeper.Shutdown(c)
-		}},
-		{label: "outbox relay", stop: func(c context.Context) error {
-			if a.outboxRelay == nil {
-				return nil
-			}
-			return a.outboxRelay.Shutdown(c)
-		}},
-		{label: "nats drain", stop: func(_ context.Context) error {
-			if a.drainNATS == nil {
-				return nil
-			}
-			return a.drainNATS()
-		}},
-		{label: "admin server", stop: a.adminServer.Shutdown},
-	}
-
 	errs := []error{serveErr}
-	for _, s := range steps {
-		if err := s.stop(drainCtx); err != nil {
-			errs = append(errs, fmt.Errorf("shutdown %s: %w", s.label, err))
+	if err := a.grpcServer.Shutdown(drainCtx); err != nil {
+		errs = append(errs, fmt.Errorf("shutdown grpc server: %w", err))
+	}
+	for _, w := range slices.Backward(workers) {
+		if w.worker == nil {
+			continue
+		}
+		if err := w.worker.Shutdown(drainCtx); err != nil {
+			errs = append(errs, fmt.Errorf("shutdown %s: %w", w.label, err))
 		}
 	}
-	wg.Wait()
-	close(errCh)
-	for err := range errCh {
-		errs = append(errs, err)
+	if a.drainNATS != nil {
+		if err := a.drainNATS(); err != nil {
+			errs = append(errs, fmt.Errorf("shutdown nats drain: %w", err))
+		}
 	}
-	return errors.Join(errs...)
+	if err := a.adminServer.Shutdown(drainCtx); err != nil {
+		errs = append(errs, fmt.Errorf("shutdown admin server: %w", err))
+	}
+	return errs
 }

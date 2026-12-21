@@ -521,7 +521,6 @@ func TestGovernanceConsumerAndTransferSweeper(t *testing.T) {
 		outbox:         notifier,
 		clock:          fixedClock{now: time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)},
 		serviceVersion: "0.1.0",
-		logger:         slog.New(slog.DiscardHandler),
 	}
 
 	wrap := func(subj string, msg proto.Message) []byte {

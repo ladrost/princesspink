@@ -10,7 +10,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
-	"path/filepath"
+	"path"
 	"slices"
 	"strconv"
 	"strings"
@@ -92,30 +92,34 @@ func VerifyPostgresBaseline(ctx context.Context, db DBTX) (PostgresBaseline, err
 }
 
 func validateClusterBaselineProbe(probe clusterBaselineProbe) (PostgresBaseline, error) {
-	switch {
-	case probe.versionNum < minPostgresVersionNum:
-		return PostgresBaseline{}, fmt.Errorf(
+	var violations []error
+	if probe.versionNum < minPostgresVersionNum {
+		violations = append(violations, fmt.Errorf(
 			"%w: PostgreSQL 19+ (server_version_num >= %d) is required, got %d (ADR-0001)",
 			domain.ErrFailedPrecondition, minPostgresVersionNum, probe.versionNum,
-		)
-	case !strings.EqualFold(strings.TrimSpace(probe.checksums), "on"):
-		return PostgresBaseline{}, fmt.Errorf(
+		))
+	}
+	if !strings.EqualFold(strings.TrimSpace(probe.checksums), "on") {
+		violations = append(violations, fmt.Errorf(
 			"%w: PostgreSQL data_checksums must be 'on', got %q (ADR-0001, ADR-0017)",
 			domain.ErrFailedPrecondition, probe.checksums,
-		)
-	case strings.EqualFold(strings.TrimSpace(probe.ioMethod), "io_uring"):
-		return PostgresBaseline{}, fmt.Errorf(
+		))
+	}
+	if strings.EqualFold(strings.TrimSpace(probe.ioMethod), "io_uring") {
+		violations = append(violations, fmt.Errorf(
 			"%w: PostgreSQL io_method='io_uring' is forbidden (Azure Database for PostgreSQL Flexible Server requires worker I/O; ADR-0001)",
 			domain.ErrFailedPrecondition,
-		)
+		))
 	}
-
 	parsedUUID, err := uuid.ParseNonNil(probe.rawUUID)
 	if err != nil || !parsedUUID.IsV7() {
-		return PostgresBaseline{}, fmt.Errorf(
+		violations = append(violations, fmt.Errorf(
 			"%w: native PostgreSQL uuidv7() returned invalid UUIDv7 %q",
 			domain.ErrFailedPrecondition, probe.rawUUID,
-		)
+		))
+	}
+	if len(violations) > 0 {
+		return PostgresBaseline{}, errors.Join(violations...)
 	}
 
 	return PostgresBaseline{
@@ -177,11 +181,21 @@ func runMigrate(
 
 	var report MigrationReport
 	lockErr := withLock(ctx, logger, func(conn txBeginner) error {
-		baseline, applied, prepErr := prepareMigrationSession(ctx, conn, logger)
-		if prepErr != nil {
-			return prepErr
+		baseline, err := VerifyPostgresBaseline(ctx, conn)
+		if err != nil {
+			return err
 		}
+		logger.InfoContext(ctx, "verified postgresql 19+ baseline",
+			slog.Int("server_version_num", baseline.ServerVersionNum),
+			slog.String("data_checksums", baseline.DataChecksums),
+			slog.String("io_method", baseline.IOMethod),
+		)
 		report.Baseline = baseline
+
+		applied, err := ensureAndLoadAppliedMigrations(ctx, conn)
+		if err != nil {
+			return err
+		}
 
 		for _, m := range migrations {
 			if applied[m.version] {
@@ -217,54 +231,43 @@ func runMigrate(
 	return report, nil
 }
 
+type migrationLock struct {
+	conn   *pgxpool.Conn
+	logger *slog.Logger
+}
+
+func (l migrationLock) release(ctx context.Context) {
+	unlockCtx := context.WithoutCancel(ctx)
+	if _, unlockErr := l.conn.Exec(unlockCtx, `SELECT pg_advisory_unlock($1)`, migrateAdvisoryLockKey); unlockErr != nil {
+		l.logger.WarnContext(unlockCtx, "failed to release migration advisory lock", slog.String("error", unlockErr.Error()))
+	}
+	l.conn.Release()
+}
+
 func withMigrationAdvisoryLock(
 	ctx context.Context,
 	pool *pgxpool.Pool,
 	logger *slog.Logger,
 	fn func(conn *pgxpool.Conn) error,
-) (retErr error) {
+) error {
 	conn, err := pool.Acquire(ctx)
 	if err != nil {
 		return fmt.Errorf("acquire connection for migration lock: %w", mapPGError(err))
 	}
-	defer conn.Release()
-
 	if _, lockErr := conn.Exec(ctx, `SELECT pg_advisory_lock($1)`, migrateAdvisoryLockKey); lockErr != nil {
+		conn.Release()
 		return fmt.Errorf("acquire migration advisory lock: %w", lockErr)
 	}
-	defer func() {
-		unlockCtx := context.WithoutCancel(ctx)
-		if _, unlockErr := conn.Exec(unlockCtx, `SELECT pg_advisory_unlock($1)`, migrateAdvisoryLockKey); unlockErr != nil {
-			logger.WarnContext(unlockCtx, "failed to release migration advisory lock", slog.String("error", unlockErr.Error()))
-		}
-	}()
-
+	lock := migrationLock{conn: conn, logger: logger}
+	defer lock.release(ctx)
 	return fn(conn)
 }
 
-func prepareMigrationSession(
-	ctx context.Context,
-	conn DBTX,
-	logger *slog.Logger,
-) (PostgresBaseline, map[int64]bool, error) {
-	baseline, err := VerifyPostgresBaseline(ctx, conn)
-	if err != nil {
-		return PostgresBaseline{}, nil, err
+func ensureAndLoadAppliedMigrations(ctx context.Context, conn DBTX) (map[int64]bool, error) {
+	if err := ensureMigrationLedger(ctx, conn); err != nil {
+		return nil, err
 	}
-	logger.InfoContext(ctx, "verified postgresql 19+ baseline",
-		slog.Int("server_version_num", baseline.ServerVersionNum),
-		slog.String("data_checksums", baseline.DataChecksums),
-		slog.String("io_method", baseline.IOMethod),
-	)
-
-	if ledgerErr := ensureMigrationLedger(ctx, conn); ledgerErr != nil {
-		return PostgresBaseline{}, nil, ledgerErr
-	}
-	applied, err := loadAppliedMigrations(ctx, conn)
-	if err != nil {
-		return PostgresBaseline{}, nil, err
-	}
-	return baseline, applied, nil
+	return loadAppliedMigrations(ctx, conn)
 }
 
 func applySingleMigration(ctx context.Context, conn txBeginner, m migrationFile) error {
@@ -328,34 +331,36 @@ func loadAppliedMigrations(ctx context.Context, db DBTX) (map[int64]bool, error)
 }
 
 func loadEmbeddedMigrations() ([]migrationFile, error) {
-	paths, err := fs.Glob(migrationFS, "migrations/*.sql")
+	entries, err := fs.ReadDir(migrationFS, "migrations")
 	if err != nil {
-		return nil, fmt.Errorf("glob embedded migrations directory: %w", err)
+		return nil, fmt.Errorf("read embedded migrations directory: %w", err)
 	}
 
-	migrations := make([]migrationFile, 0, len(paths))
-	seen := make(map[int64]string, len(paths))
-
-	for _, filePath := range paths {
-		m, readErr := readEmbeddedMigration(filePath)
+	migrations := make([]migrationFile, 0, len(entries))
+	versionsSeen := make(map[int64]string, len(entries))
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".sql") {
+			continue
+		}
+		m, readErr := readEmbeddedMigration(path.Join("migrations", entry.Name()))
 		if readErr != nil {
 			return nil, readErr
 		}
-		if prev, dup := seen[m.version]; dup {
-			return nil, fmt.Errorf("%w: duplicate migration version %d (%s and %s)", domain.ErrInvalidArgument, m.version, prev, m.name)
+		if existing, exists := versionsSeen[m.version]; exists {
+			return nil, fmt.Errorf("%w: duplicate migration version %d (%s and %s)", domain.ErrInvalidArgument, m.version, existing, m.name)
 		}
-		seen[m.version] = m.name
+		versionsSeen[m.version] = m.name
 		migrations = append(migrations, m)
 	}
 
-	slices.SortFunc(migrations, func(a, b migrationFile) int {
-		return cmp.Compare(a.version, b.version)
+	slices.SortFunc(migrations, func(left, right migrationFile) int {
+		return cmp.Compare(left.version, right.version)
 	})
 	return migrations, nil
 }
 
 func readEmbeddedMigration(filePath string) (migrationFile, error) {
-	base := filepath.Base(filePath)
+	base := path.Base(filePath)
 	prefix, _, found := strings.Cut(base, "_")
 	if !found {
 		return migrationFile{}, fmt.Errorf("%w: migration file %q must start with <version>_", domain.ErrInvalidArgument, base)

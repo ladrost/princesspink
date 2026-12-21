@@ -4,22 +4,15 @@ package service
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
-	"sync"
 	"time"
 
-	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 	"go.opentelemetry.io/otel/metric"
-	"google.golang.org/protobuf/proto"
 
-	"github.com/ladrost/princesspink/libs/logging/natslog"
-	commonv1 "github.com/ladrost/princesspink/libs/proto/gen/go/princesspink/common/v1"
 	useradminv1 "github.com/ladrost/princesspink/libs/proto/gen/go/princesspink/useradmin/v1"
 	"github.com/ladrost/princesspink/libs/telemetry"
-	"github.com/ladrost/princesspink/libs/telemetry/natstel"
 	"github.com/ladrost/princesspink/libs/uuid"
 	svccfg "github.com/ladrost/princesspink/services/character-registry/internal/config"
 	"github.com/ladrost/princesspink/services/character-registry/internal/domain"
@@ -38,20 +31,12 @@ const (
 // `user.banned` / `user.gdpr.processing_restricted` (canceling open PENDING
 // transfers with USER_INACTIVE).
 type GovernanceEventConsumer struct {
-	js             jetstream.JetStream
+	runner         *jetStreamPullRunner
 	store          RegistryStore
 	outbox         OutboxNotifier
 	clock          Clock
-	logger         *slog.Logger
-	telemetry      *telemetry.Runtime
 	eventCounter   metric.Int64Counter
-	errorCounter   metric.Int64Counter
-	consumeCtx     jetstream.ConsumeContext
-	stopWatch      func() bool
-	runCancel      context.CancelFunc
 	serviceVersion string
-	cfg            svccfg.GovernanceConsumerConfig
-	mu             sync.Mutex
 }
 
 // NewGovernanceEventConsumer constructs a [GovernanceEventConsumer].
@@ -64,10 +49,10 @@ func NewGovernanceEventConsumer(
 	logger *slog.Logger,
 	rt *telemetry.Runtime,
 ) (*GovernanceEventConsumer, error) {
-	if js == nil {
+	switch {
+	case js == nil:
 		return nil, fmt.Errorf("%w: jetstream handle is nil", domain.ErrInvalidArgument)
-	}
-	if store == nil {
+	case store == nil:
 		return nil, fmt.Errorf("%w: registry store is nil", domain.ErrInvalidArgument)
 	}
 	if err := cfg.Validate(); err != nil {
@@ -81,16 +66,13 @@ func NewGovernanceEventConsumer(
 	}
 
 	c := &GovernanceEventConsumer{
-		js:             js,
 		store:          store,
 		outbox:         outbox,
 		clock:          systemClock{},
-		cfg:            cfg,
 		serviceVersion: serviceVersion,
-		logger:         logger,
-		telemetry:      rt,
 	}
 
+	var errCounter metric.Int64Counter
 	if rt != nil {
 		meter := rt.MeterProvider().Meter("github.com/ladrost/princesspink/services/character-registry/internal/service")
 		evtCtr, err := meter.Int64Counter(
@@ -100,7 +82,7 @@ func NewGovernanceEventConsumer(
 		if err != nil {
 			return nil, fmt.Errorf("create governance event counter: %w", err)
 		}
-		errCtr, err := meter.Int64Counter(
+		errCounter, err = meter.Int64Counter(
 			"princesspink_character_registry_governance_errors",
 			metric.WithDescription("Total USERS_GOVERNANCE consumer processing errors in character-registry."),
 		)
@@ -108,151 +90,47 @@ func NewGovernanceEventConsumer(
 			return nil, fmt.Errorf("create governance error counter: %w", err)
 		}
 		c.eventCounter = evtCtr
-		c.errorCounter = errCtr
 	}
+
+	c.runner = newJetStreamPullRunner(jetStreamPullRunnerConfig{
+		js:           js,
+		streamName:   cfg.StreamName,
+		consumerName: cfg.ConsumerName,
+		subjects: []string{
+			subjectGroupArchived,
+			subjectUserBanned,
+			subjectUserGDPRProcessingRestricted,
+		},
+		batchSize:    cfg.BatchSize,
+		label:        "governance",
+		logger:       logger,
+		telemetry:    rt,
+		errorCounter: errCounter,
+		handleFn:     c.processEnvelopeBytes,
+	})
 	return c, nil
 }
 
 // Start creates or attaches the durable multi-subject pull consumer and begins
 // reconciling governance events cleanly.
 func (c *GovernanceEventConsumer) Start(ctx context.Context) error {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.consumeCtx != nil {
-		return fmt.Errorf("%w: governance consumer is already running", domain.ErrFailedPrecondition)
-	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
-
-	stream, err := c.js.Stream(ctx, c.cfg.StreamName)
-	if err != nil {
-		return fmt.Errorf("lookup stream %q for governance consumer: %w", c.cfg.StreamName, err)
-	}
-	cons, err := stream.CreateOrUpdateConsumer(ctx, jetstream.ConsumerConfig{
-		Durable: c.cfg.ConsumerName,
-		FilterSubjects: []string{
-			subjectGroupArchived,
-			subjectUserBanned,
-			subjectUserGDPRProcessingRestricted,
-		},
-		AckPolicy:     jetstream.AckExplicitPolicy,
-		DeliverPolicy: jetstream.DeliverAllPolicy,
-		AckWait:       30 * time.Second,
-		MaxDeliver:    -1,
-	})
-	if err != nil {
-		return fmt.Errorf("ensure durable governance consumer %q: %w", c.cfg.ConsumerName, err)
-	}
-
-	runCtx, runCancel := context.WithCancel(context.WithoutCancel(ctx))
-	handler := natstel.WrapHandler(func(msgCtx context.Context, raw *nats.Msg) error {
-		return c.processEnvelopeBytes(msgCtx, raw.Subject, raw.Data)
-	}, natstel.WithRuntime(c.telemetry))
-
-	cc, err := cons.Consume(
-		func(msg jetstream.Msg) {
-			msgCtx := natslog.ExtractContext(runCtx, msg.Headers())
-			rawMsg := &nats.Msg{
-				Subject: msg.Subject(),
-				Header:  msg.Headers(),
-				Data:    msg.Data(),
-			}
-			procErr := handler(msgCtx, rawMsg)
-			c.settleMessage(msgCtx, msg, procErr)
-		},
-		jetstream.PullMaxMessages(c.cfg.BatchSize),
-		jetstream.ConsumeErrHandler(func(_ jetstream.ConsumeContext, err error) {
-			if err != nil && !errors.Is(err, context.Canceled) {
-				c.logger.WarnContext(runCtx, "governance consumer error", slog.String("error", err.Error()))
-			}
-		}),
-	)
-	if err != nil {
-		runCancel()
-		return fmt.Errorf("start jetstream consume for governance consumer %q: %w", c.cfg.ConsumerName, err)
-	}
-
-	c.consumeCtx = cc
-	c.runCancel = runCancel
-	c.stopWatch = context.AfterFunc(ctx, cc.Drain)
-	return nil
+	return c.runner.start(ctx)
 }
 
 // Shutdown drains in-flight messages and stops the governance consumer cleanly.
 func (c *GovernanceEventConsumer) Shutdown(shutdownCtx context.Context) error {
-	c.mu.Lock()
-	cc := c.consumeCtx
-	stopWatch := c.stopWatch
-	runCancel := c.runCancel
-	c.consumeCtx = nil
-	c.stopWatch = nil
-	c.runCancel = nil
-	c.mu.Unlock()
-
-	if cc == nil {
-		return nil
-	}
-	if shutdownCtx == nil {
-		shutdownCtx = context.Background()
-	}
-	if stopWatch != nil {
-		stopWatch()
-	}
-	cc.Drain()
-	select {
-	case <-cc.Closed():
-		runCancel()
-		return nil
-	case <-shutdownCtx.Done():
-		cc.Stop()
-		runCancel()
-		return fmt.Errorf("wait for governance consumer stop: %w", shutdownCtx.Err())
-	}
-}
-
-func (c *GovernanceEventConsumer) settleMessage(ctx context.Context, msg jetstream.Msg, procErr error) {
-	if procErr == nil {
-		if ackErr := msg.Ack(); ackErr != nil {
-			c.logger.WarnContext(ctx, "governance message ack failed", slog.String("error", ackErr.Error()))
-		}
-		return
-	}
-	if c.errorCounter != nil {
-		c.errorCounter.Add(ctx, 1)
-	}
-	if errors.Is(procErr, domain.ErrInvalidArgument) {
-		c.logger.ErrorContext(ctx, "terminating malformed governance message", slog.String("error", procErr.Error()))
-		if termErr := msg.Term(); termErr != nil {
-			c.logger.WarnContext(ctx, "governance message term failed", slog.String("error", termErr.Error()))
-		}
-		return
-	}
-	c.logger.WarnContext(ctx, "retrying transient governance processing error", slog.String("error", procErr.Error()))
-	if nakErr := msg.Nak(); nakErr != nil {
-		c.logger.WarnContext(ctx, "governance message nak failed", slog.String("error", nakErr.Error()))
-	}
+	return c.runner.shutdown(shutdownCtx)
 }
 
 func (c *GovernanceEventConsumer) processEnvelopeBytes(ctx context.Context, subject string, envelopeBytes []byte) error {
-	if len(envelopeBytes) == 0 {
-		return fmt.Errorf("%w: empty governance envelope", domain.ErrInvalidArgument)
-	}
-	var envelope commonv1.EventEnvelope
-	if err := proto.Unmarshal(envelopeBytes, &envelope); err != nil {
-		return fmt.Errorf("%w: unmarshal EventEnvelope: %w", domain.ErrInvalidArgument, err)
-	}
-	if envelope.GetPayload() == nil {
-		return fmt.Errorf("%w: missing EventEnvelope payload", domain.ErrInvalidArgument)
+	envelope, corrID, err := unmarshalEventEnvelope("governance", envelopeBytes)
+	if err != nil {
+		return err
 	}
 
 	effectiveSubject := envelope.GetSubject()
 	if effectiveSubject == "" {
 		effectiveSubject = subject
-	}
-	corrID, err := resolveEventCorrelationID(envelope.GetCorrelationId().GetValue())
-	if err != nil {
-		return err
 	}
 	now := c.clock.Now().UTC()
 
@@ -270,7 +148,6 @@ func (c *GovernanceEventConsumer) processEnvelopeBytes(ctx context.Context, subj
 		if evt.GetArchivedAt() != nil && evt.GetArchivedAt().IsValid() {
 			archivedAt = evt.GetArchivedAt().AsTime().UTC()
 		}
-		// TODO(#P2-21): Reconcile active reappearance pregnancies on Group archival once sim-gestation attaches.
 		res, sealErr := c.store.SealGroupTransfersIrreversible(ctx, buildSealGroupTransfersParams(ctx, gid, archivedAt, c.serviceVersion, corrID))
 		if sealErr != nil {
 			return sealErr

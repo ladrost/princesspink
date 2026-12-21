@@ -86,19 +86,25 @@ func assignRowValues(src, dest []any) error {
 	if len(src) != len(dest) {
 		return fmt.Errorf("column count mismatch: have %d, want %d", len(src), len(dest))
 	}
-	for i := range src {
-		dv := reflect.ValueOf(dest[i])
-		if dv.Kind() != reflect.Pointer || dv.IsNil() {
-			return fmt.Errorf("dest[%d] is not a non-nil pointer (%T)", i, dest[i])
+	for idx, srcVal := range src {
+		if err := assignSingleCell(idx, srcVal, dest[idx]); err != nil {
+			return err
 		}
-		target := dv.Elem()
-		val := src[i]
-		if val == nil {
-			target.Set(reflect.Zero(target.Type()))
-			continue
-		}
-		assignScalarValue(target, val)
 	}
+	return nil
+}
+
+func assignSingleCell(colIdx int, srcVal, destPtr any) error {
+	ptrVal := reflect.ValueOf(destPtr)
+	if ptrVal.Kind() != reflect.Pointer || ptrVal.IsNil() {
+		return fmt.Errorf("dest[%d] is not a non-nil pointer (%T)", colIdx, destPtr)
+	}
+	slot := ptrVal.Elem()
+	if srcVal == nil {
+		slot.SetZero()
+		return nil
+	}
+	assignScalarValue(slot, srcVal)
 	return nil
 }
 
@@ -677,7 +683,7 @@ func TestLoadEmbeddedMigrationsPoolConfigAndPGErrorMapping(t *testing.T) {
 	}
 
 	// Verify pool config tuning and cloud TLS enforcement.
-	poolCfg, err := buildPoolConfig(sharedcfg.PostgresConfig{
+	poolCfg, err := createPoolConfig(sharedcfg.PostgresConfig{
 		Host:            "127.0.0.1",
 		Port:            5432,
 		Database:        "princesspink",
@@ -690,9 +696,9 @@ func TestLoadEmbeddedMigrationsPoolConfigAndPGErrorMapping(t *testing.T) {
 		ApplicationName: "character-registry",
 	}, sharedcfg.EnvironmentLocal, sharedcfg.EncryptionConfig{})
 	if err != nil || poolCfg.ConnConfig.RuntimeParams["search_path"] != schemaName {
-		t.Fatalf("unexpected buildPoolConfig result: cfg=%+v err=%v", poolCfg, err)
+		t.Fatalf("unexpected createPoolConfig result: cfg=%+v err=%v", poolCfg, err)
 	}
-	if _, tlsErr := configurePostgresTLS(sharedcfg.PostgresConfig{
+	if _, tlsErr := resolvePostgresTLSConfig(sharedcfg.PostgresConfig{
 		SSLMode:       "verify-full",
 		TLSMinVersion: "1.2",
 	}, sharedcfg.EnvironmentProd, sharedcfg.EncryptionConfig{TLSRequirePQ: true}, "pg.internal"); tlsErr == nil {
@@ -738,12 +744,12 @@ func TestLoadEmbeddedMigrationsPoolConfigAndPGErrorMapping(t *testing.T) {
 		t.Fatalf("unexpected male LoadCharacterStateInput: %+v err=%v", maleIn, lErr)
 	}
 
-	// Cover parseBasePoolConfig with DSN and syncFrontierAfterAppend baseline weight/rh branches.
-	dsnCfg, dsnErr := parseBasePoolConfig(sharedcfg.PostgresConfig{
+	// Cover initBasePoolConfig with DSN and syncFrontierAfterAppend baseline weight/rh branches.
+	dsnCfg, dsnErr := initBasePoolConfig(sharedcfg.PostgresConfig{
 		DSN: sharedcfg.NewSecret("postgres://character_registry_app:pass@127.0.0.1:5432/princesspink?sslmode=disable"),
 	})
 	if dsnErr != nil || dsnCfg.ConnConfig.Database != "princesspink" {
-		t.Fatalf("parseBasePoolConfig(DSN): cfg=%+v err=%v", dsnCfg, dsnErr)
+		t.Fatalf("initBasePoolConfig(DSN): cfg=%+v err=%v", dsnCfg, dsnErr)
 	}
 	if syncErr := syncFrontierAfterAppend(
 		context.Background(),
