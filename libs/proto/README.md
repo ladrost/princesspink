@@ -1,7 +1,7 @@
 # `libs/proto` — Shared Protobuf Contracts, Generated Go Bindings & gRPC Runtime Helpers
 
 - **Module Path:** `github.com/ladrost/princesspink/libs/proto`
-- **Module Version:** [`VERSION`](VERSION) (`0.2.2`, Go module tag format `libs/proto/v<VERSION>`)
+- **Module Version:** [`VERSION`](VERSION) (`0.2.3`, Go module tag format `libs/proto/v<VERSION>`)
 - **Changelog:** [`CHANGELOG.md`](CHANGELOG.md)
 - **Go Baseline:** Go 1.27.5+ (standalone Go module verified with `GOWORK=off` in CI; optional local gitignored `go.work`; Linux-only per [`ADR-0023`](../../docs/architecture/ADR-0023-linux-binaries-only-for-dev-test-and-prod.md))
 - **License:** [BSD-3-Clause](LICENSE)
@@ -90,7 +90,7 @@ make proto-gen-check
 # Check backward compatibility against main
 make proto-breaking
 
-# Full CI quality gate for libs/proto (fmt-check, vet, lint, test-race, vuln)
+# Full CI quality gate for libs/proto (fmt-check, goimports-check, vet, lint, gosec, test-race, vuln)
 make check MODULE=libs/proto
 
 # Render Go package documentation and verified executable examples
