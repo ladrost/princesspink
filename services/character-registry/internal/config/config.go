@@ -33,8 +33,18 @@ const (
 	// manifest filename inside RefDataConfig.Dir.
 	DefaultRefDataManifestFile = "manifest.json"
 
-	maxOutboxBatchSize = 1000
-	maxPublishTimeout  = 60 * time.Second
+	// DefaultGDPRStreamName is the NATS JetStream stream publishing user-admin
+	// GDPR Art. 17 completion events consumed by character-registry (ADR-0025).
+	DefaultGDPRStreamName = "USERS_GOVERNANCE"
+
+	// DefaultGDPRConsumerName is the durable pull consumer name for GDPR erasure
+	// Art. 19 acknowledgments in character-registry.
+	DefaultGDPRConsumerName = "character-registry-gdpr-erasure"
+
+	maxOutboxBatchSize   = 1000
+	maxPublishTimeout    = 60 * time.Second
+	maxCallTimeout       = 60 * time.Second
+	maxGDPRConsumerBatch = 500
 )
 
 // RefDataConfig locates and governs cryptographic verification of the read-only
@@ -213,6 +223,132 @@ type Config struct {
 
 	// Outbox configures the transactional SIMULATION_LIFECYCLE outbox relay.
 	Outbox OutboxConfig
+
+	// Upstreams configures authenticated mTLS gRPC connections to user-admin
+	// for synchronous RBAC, Group simulation_config lookup, and GDPR Art. 19
+	// erasure acknowledgments (ADR-0010, ADR-0012, ADR-0024, ADR-0025).
+	Upstreams UpstreamClientsConfig
+
+	// GDPRConsumer configures the durable NATS JetStream consumer handling
+	// user.gdpr.erasure.completed events on USERS_GOVERNANCE (ADR-0025).
+	GDPRConsumer GDPRConsumerConfig
+}
+
+// UpstreamClientsConfig configures mTLS gRPC calls from character-registry to
+// user-admin (ADR-0010, ADR-0012, ADR-0024).
+type UpstreamClientsConfig struct {
+	// UserAdminTarget is the host:port of user-admin's internal gRPC endpoint.
+	UserAdminTarget string `env:"USER_ADMIN_GRPC_TARGET"`
+
+	// RequireGMMFA enforces verified MFA for GAME_MASTER supervisory actions
+	// when delegating synchronous checks to user-admin.
+	RequireGMMFA *bool `env:"REQUIRE_GM_MFA" default:"false"`
+
+	// ClientTLSEnabled overrides client TLS transport for upstream calls
+	// (defaults to true in cloud environments).
+	ClientTLSEnabled *bool `env:"GRPC_CLIENT_TLS_ENABLED"`
+
+	// ClientMTLSEnabled overrides client mutual TLS authentication (defaults to
+	// true in cloud environments).
+	ClientMTLSEnabled *bool `env:"GRPC_CLIENT_MTLS_ENABLED"`
+
+	// ClientTLSMinVersion sets minimum TLS protocol version ("1.3" enforced in cloud).
+	ClientTLSMinVersion string `env:"GRPC_CLIENT_TLS_MIN_VERSION"`
+
+	// ClientTLSCertFile is the PEM client certificate path for mTLS.
+	ClientTLSCertFile string `env:"GRPC_CLIENT_TLS_CERT_FILE"`
+
+	// ClientTLSKeyFile is the PEM client private key path for mTLS.
+	ClientTLSKeyFile string `env:"GRPC_CLIENT_TLS_KEY_FILE"`
+
+	// ClientTLSCAFile is the PEM root CA certificate path verifying user-admin.
+	ClientTLSCAFile string `env:"GRPC_CLIENT_TLS_CA_FILE"`
+
+	// ClientTLSServerName optionally overrides the TLS ServerName for SAN verification.
+	ClientTLSServerName string `env:"GRPC_CLIENT_TLS_SERVER_NAME"`
+
+	// CallTimeout bounds individual outbound user-admin gRPC calls (default 5s).
+	CallTimeout time.Duration `env:"USER_ADMIN_CALL_TIMEOUT" default:"5s"`
+}
+
+// RequireGMMFABool reports whether GM MFA enforcement is enabled.
+func (c UpstreamClientsConfig) RequireGMMFABool() bool {
+	return c.RequireGMMFA != nil && *c.RequireGMMFA
+}
+
+// Validate verifies bounded upstream timeouts and clean TLS credential pairing.
+func (c UpstreamClientsConfig) Validate() error {
+	var errs []error
+	if err := checkDurationRange("USER_ADMIN_CALL_TIMEOUT", c.CallTimeout, time.Nanosecond, maxCallTimeout); err != nil {
+		errs = append(errs, err)
+	}
+	if strings.ContainsRune(c.UserAdminTarget, 0) {
+		errs = append(errs, fmt.Errorf("%w: USER_ADMIN_GRPC_TARGET must not contain NUL bytes", sharedcfg.ErrInvalidValue))
+	}
+	hasCert := strings.TrimSpace(c.ClientTLSCertFile) != ""
+	hasKey := strings.TrimSpace(c.ClientTLSKeyFile) != ""
+	if hasCert != hasKey {
+		errs = append(errs, fmt.Errorf("%w: GRPC_CLIENT_TLS_CERT_FILE and GRPC_CLIENT_TLS_KEY_FILE must both be set when enabling mTLS client certs", sharedcfg.ErrInvalidValue))
+	}
+	return errors.Join(errs...)
+}
+
+// ValidateForEnvironment enforces mandatory user-admin target and mTLS
+// transport security in cloud environments (dev, staging, prod).
+func (c UpstreamClientsConfig) ValidateForEnvironment(env sharedcfg.Environment) error {
+	if !env.IsCloud() {
+		return nil
+	}
+	var errs []error
+	if strings.TrimSpace(c.UserAdminTarget) == "" {
+		errs = append(errs, fmt.Errorf("%w: USER_ADMIN_GRPC_TARGET is required in cloud environment %q", sharedcfg.ErrMissingRequired, env))
+	}
+	if c.ClientTLSEnabled != nil && !*c.ClientTLSEnabled {
+		errs = append(errs, fmt.Errorf("%w: GRPC_CLIENT_TLS_ENABLED cannot be false in cloud environment %q (ADR-0012)", sharedcfg.ErrInsecureCloudConfig, env))
+	}
+	if c.ClientMTLSEnabled != nil && !*c.ClientMTLSEnabled {
+		errs = append(errs, fmt.Errorf("%w: GRPC_CLIENT_MTLS_ENABLED cannot be false in cloud environment %q (ADR-0012)", sharedcfg.ErrInsecureCloudConfig, env))
+	}
+	if strings.TrimSpace(c.ClientTLSMinVersion) != "" && strings.TrimSpace(c.ClientTLSMinVersion) != "1.3" {
+		errs = append(errs, fmt.Errorf("%w: GRPC_CLIENT_TLS_MIN_VERSION must be 1.3 in cloud environment %q", sharedcfg.ErrInsecureCloudConfig, env))
+	}
+	return errors.Join(errs...)
+}
+
+// GDPRConsumerConfig configures character-registry's durable JetStream pull
+// consumer reacting to user.gdpr.erasure.completed events (ADR-0025).
+type GDPRConsumerConfig struct {
+	// Enabled toggles starting the background GDPR erasure consumer (default true).
+	Enabled *bool `env:"CHARACTER_REGISTRY_GDPR_CONSUMER_ENABLED" default:"true"`
+
+	// StreamName names the JetStream stream publishing user governance events
+	// (default USERS_GOVERNANCE).
+	StreamName string `env:"CHARACTER_REGISTRY_GDPR_STREAM_NAME" default:"USERS_GOVERNANCE"`
+
+	// ConsumerName names the durable JetStream pull consumer
+	// (default character-registry-gdpr-erasure).
+	ConsumerName string `env:"CHARACTER_REGISTRY_GDPR_CONSUMER_NAME" default:"character-registry-gdpr-erasure"`
+
+	// PollTimeout bounds each Fetch batch wait interval (default 2s).
+	PollTimeout time.Duration `env:"CHARACTER_REGISTRY_GDPR_POLL_TIMEOUT" default:"2s"`
+
+	// BatchSize caps how many erasure events are fetched per cycle (default 32).
+	BatchSize int `env:"CHARACTER_REGISTRY_GDPR_BATCH_SIZE" default:"32"`
+}
+
+// IsEnabled reports whether the durable GDPR consumer should start.
+func (c GDPRConsumerConfig) IsEnabled() bool {
+	return c.Enabled == nil || *c.Enabled
+}
+
+// Validate checks positive timeouts, stream/consumer names, and batch limits.
+func (c GDPRConsumerConfig) Validate() error {
+	return errors.Join(
+		checkNonBlankString("CHARACTER_REGISTRY_GDPR_STREAM_NAME", c.StreamName),
+		checkNonBlankString("CHARACTER_REGISTRY_GDPR_CONSUMER_NAME", c.ConsumerName),
+		checkDurationRange("CHARACTER_REGISTRY_GDPR_POLL_TIMEOUT", c.PollTimeout, time.Nanosecond, maxCallTimeout),
+		checkIntRange("CHARACTER_REGISTRY_GDPR_BATCH_SIZE", c.BatchSize, 1, maxGDPRConsumerBatch),
+	)
 }
 
 // Validate enforces cross-field security invariants across Config, including

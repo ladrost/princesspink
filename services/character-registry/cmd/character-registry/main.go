@@ -44,6 +44,7 @@ import (
 	sharedcfg "github.com/ladrost/princesspink/libs/config"
 	sharedcrypto "github.com/ladrost/princesspink/libs/crypto"
 	"github.com/ladrost/princesspink/libs/logging"
+	useradminv1 "github.com/ladrost/princesspink/libs/proto/gen/go/princesspink/useradmin/v1"
 	"github.com/ladrost/princesspink/libs/telemetry"
 	svccfg "github.com/ladrost/princesspink/services/character-registry/internal/config"
 	"github.com/ladrost/princesspink/services/character-registry/internal/outbox"
@@ -290,9 +291,11 @@ func buildServeApp(
 	}
 
 	var (
-		relay     *outbox.Relay
-		nc        *nats.Conn
-		drainNATS func() error
+		relay        *outbox.Relay
+		gdprConsumer *service.GDPRErasureConsumer
+		nc           *nats.Conn
+		js           jetstream.JetStream
+		drainNATS    func() error
 	)
 	if strings.TrimSpace(cfg.NATS.URL) != "" {
 		outboxStore, storeErr := repository.NewOutboxStore(pool, keyRing)
@@ -301,7 +304,6 @@ func buildServeApp(
 			return nil, nil, storeErr
 		}
 		var jsConnErr error
-		var js jetstream.JetStream
 		nc, js, jsConnErr = outbox.ConnectNATS(cfg.Service.Environment, cfg.NATS, cfg.Encryption, logger)
 		if jsConnErr != nil {
 			runCleanups()
@@ -330,14 +332,38 @@ func buildServeApp(
 		}
 	}
 
+	authzClient, groupClient, gdprAckClient, err := openUpstreamClients(ctx, cfg, buildInfo.Version, rt, logger, &cleanups)
+	if err != nil {
+		runCleanups()
+		return nil, nil, err
+	}
+
 	var notifier service.OutboxNotifier
 	if relay != nil {
 		notifier = relay
 	}
-	regSvc, err := service.NewRegistryService(repo, loadedRefData, notifier, buildInfo.Version)
+	regSvc, err := service.NewRegistryService(
+		repo,
+		loadedRefData,
+		notifier,
+		buildInfo.Version,
+		service.WithAuthorizer(authzClient),
+		service.WithGroupPolicyClient(groupClient),
+		service.WithRequireGMMFA(cfg.Upstreams.RequireGMMFABool()),
+	)
 	if err != nil {
 		runCleanups()
 		return nil, nil, fmt.Errorf("initialize registry service: %w", err)
+	}
+
+	if js != nil && cfg.GDPRConsumer.IsEnabled() {
+		gdprConsumer, err = service.NewGDPRErasureConsumer(
+			js, repo, gdprAckClient, notifier, cfg.GDPRConsumer, buildInfo.Version, logger, rt,
+		)
+		if err != nil {
+			runCleanups()
+			return nil, nil, fmt.Errorf("initialize gdpr erasure consumer: %w", err)
+		}
 	}
 
 	if readyErr := registerReadinessChecks(rt, pool, nc, keyRing); readyErr != nil {
@@ -361,11 +387,52 @@ func buildServeApp(
 		adminServer:     adminSrv,
 		grpcServer:      grpcSrv,
 		outboxRelay:     relay,
+		gdprConsumer:    gdprConsumer,
 		drainNATS:       drainNATS,
 		logger:          logger,
 		shutdownTimeout: cfg.Server.ShutdownTimeout,
 	}
 	return app, runCleanups, nil
+}
+
+func openUpstreamClients(
+	ctx context.Context,
+	cfg svccfg.Config,
+	serviceVersion string,
+	rt *telemetry.Runtime,
+	logger *slog.Logger,
+	cleanups *[]func(),
+) (service.Authorizer, service.GroupPolicyClient, service.GdprAckClient, error) {
+	uaTarget := strings.TrimSpace(cfg.Upstreams.UserAdminTarget)
+	if uaTarget == "" {
+		logger.WarnContext(ctx, "USER_ADMIN_GRPC_TARGET unset in local mode; synchronous user-admin authorization and Art. 19 acks will fail closed")
+		return service.FailClosedAuthorizer{}, service.DefaultGroupPolicyClient{}, service.UnconfiguredGdprAckClient{}, nil
+	}
+
+	clientTLS := service.BuildClientTLSConfig(cfg.Upstreams, cfg.Server, cfg.Encryption)
+	uaConn, err := service.DialGRPCClient(uaTarget, cfg.Service.Environment, serviceVersion, cfg.Upstreams.CallTimeout, clientTLS, rt)
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("dial user-admin gRPC target %q: %w", uaTarget, err)
+	}
+	*cleanups = append(*cleanups, func() {
+		if closeErr := uaConn.Close(); closeErr != nil {
+			logger.WarnContext(context.Background(), "failed to close user-admin gRPC connection", slog.String("error", closeErr.Error()))
+		}
+	})
+
+	authz, err := service.NewUserAdminAuthorizer(useradminv1.NewAuthorizationServiceClient(uaConn))
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	groupClient, err := service.NewUserAdminGroupClient(useradminv1.NewGroupServiceClient(uaConn))
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	gdprAck, err := service.NewUserAdminGdprAckClient(useradminv1.NewGdprServiceClient(uaConn))
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	return authz, groupClient, gdprAck, nil
 }
 
 func openPoolAndKeys(
@@ -452,6 +519,7 @@ type registryApp struct {
 	adminServer     serveRuntimeServer
 	grpcServer      serveGRPCServer
 	outboxRelay     lifecycleWorker
+	gdprConsumer    lifecycleWorker
 	drainNATS       func() error
 	logger          *slog.Logger
 	shutdownTimeout time.Duration
@@ -486,6 +554,11 @@ func (a *registryApp) run(ctx context.Context) error {
 			return errors.Join(fmt.Errorf("start outbox relay: %w", startErr), grpcLn.Close(), adminLn.Close())
 		}
 	}
+	if a.gdprConsumer != nil {
+		if startErr := a.gdprConsumer.Start(ctx); startErr != nil {
+			return errors.Join(fmt.Errorf("start gdpr consumer: %w", startErr), grpcLn.Close(), adminLn.Close())
+		}
+	}
 
 	errCh := make(chan error, 2)
 	var wg sync.WaitGroup
@@ -518,6 +591,12 @@ func (a *registryApp) run(ctx context.Context) error {
 
 	steps := []drainStep{
 		{label: "grpc server", stop: a.grpcServer.Shutdown},
+		{label: "gdpr erasure consumer", stop: func(c context.Context) error {
+			if a.gdprConsumer == nil {
+				return nil
+			}
+			return a.gdprConsumer.Shutdown(c)
+		}},
 		{label: "outbox relay", stop: func(c context.Context) error {
 			if a.outboxRelay == nil {
 				return nil

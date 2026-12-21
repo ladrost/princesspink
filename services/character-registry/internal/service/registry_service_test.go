@@ -65,6 +65,62 @@ func (s *stubStore) AppendAttributeHistory(_ context.Context, p repository.Appen
 	return entry, nil
 }
 
+func (s *stubStore) LoadAndVerifyEraAlive(_ context.Context, _, _, _ uuid.UUID, _ domain.SimDate) (domain.EligibilityVerdict, error) {
+	return domain.EligibilityVerdict{Eligible: true}, nil
+}
+
+func (s *stubStore) LoadAndVerifyUnownedNPC(_ context.Context, _, _ uuid.UUID, _ domain.SimDate, _ *uuid.UUID, _ bool, _ int) (domain.EligibilityVerdict, error) {
+	return domain.EligibilityVerdict{Eligible: true}, nil
+}
+
+func (s *stubStore) ListOwnedCharacters(_ context.Context, _ uuid.UUID, _ *domain.SimDate, _ *uuid.UUID, _ bool, _ string, _ int) ([]domain.PlayerCharacterListItem, string, bool, error) {
+	return nil, "", false, nil
+}
+
+func (s *stubStore) ValidateFemaleWindowLocked(_ context.Context, _ repository.ValidateFemaleWindowParams) (domain.ValidateFemaleWindowResult, error) {
+	return domain.ValidateFemaleWindowResult{Eligible: true}, nil
+}
+
+func (s *stubStore) ValidateSimulationPairLocked(_ context.Context, _ repository.ValidatePairParams, _ *refdata.LoadedDatasets) (domain.ValidateSimulationPairResult, error) {
+	return domain.ValidateSimulationPairResult{Valid: true}, nil
+}
+
+func (s *stubStore) LoadDesireEvaluationPair(_ context.Context, _ repository.LoadStateParams, _ *uuid.UUID) (repository.DesirePairInputs, error) {
+	return repository.DesirePairInputs{Character: s.stateInput}, nil
+}
+
+func (s *stubStore) ApplyWeightAdjustment(_ context.Context, _ repository.ApplyWeightParams) (repository.ApplyWeightResult, error) {
+	return repository.ApplyWeightResult{}, nil
+}
+
+func (s *stubStore) ApplyHealthAdjustment(_ context.Context, _ repository.ApplyHealthParams) (repository.ApplyHealthResult, error) {
+	return repository.ApplyHealthResult{}, nil
+}
+
+func (s *stubStore) ToggleMedicalDrug(_ context.Context, _ repository.ToggleDrugParams) (repository.ToggleDrugResult, error) {
+	return repository.ToggleDrugResult{}, nil
+}
+
+func (s *stubStore) ClaimUnownedNPC(_ context.Context, _ repository.ClaimNPCParams) (repository.ClaimNPCResult, error) {
+	return repository.ClaimNPCResult{}, nil
+}
+
+func (s *stubStore) ResolveOwnershipAgreement(_ context.Context, _ repository.ResolveAgreementParams) (repository.ResolveAgreementResult, error) {
+	return repository.ResolveAgreementResult{}, nil
+}
+
+func (s *stubStore) ListOwnershipAgreements(_ context.Context, _ uuid.UUID, _ *domain.OwnershipAgreementStatus, _ string, _ int) ([]domain.OwnershipAgreement, string, bool, error) {
+	return nil, "", false, nil
+}
+
+func (s *stubStore) CollectUserDataExport(_ context.Context, userID uuid.UUID, now time.Time) (domain.UserDataExport, error) {
+	return domain.UserDataExport{UserID: userID.String(), GeneratedAt: now.UTC().Format(time.RFC3339)}, nil
+}
+
+func (s *stubStore) ApplyUserErasure(_ context.Context, _ uuid.UUID, _ time.Time, _ func(repository.CancelledTransferRef) (*domain.OutboxEvent, error)) (domain.ErasureResult, error) {
+	return domain.ErasureResult{}, nil
+}
+
 type stubNotifier struct {
 	notified int
 }
@@ -225,7 +281,7 @@ func TestRegistryServiceRBACComfortCurveAndOutboxEnvelope(t *testing.T) {
 		domain.AttributeDomainLifecycle,
 		domain.AttributeDomain("OTHER"),
 	} {
-		_ = toProtoAttributeDomain(dom)
+		_ = ToProtoAttributeDomain(dom)
 	}
 	for _, src := range []domain.HistoryChangeSource{
 		domain.HistorySourceSimTick,
@@ -241,6 +297,6 @@ func TestRegistryServiceRBACComfortCurveAndOutboxEnvelope(t *testing.T) {
 		domain.HistorySourceLifecycle,
 		domain.HistoryChangeSource("OTHER"),
 	} {
-		_ = toProtoHistoryChangeSource(src)
+		_ = ToProtoHistoryChangeSource(src)
 	}
 }

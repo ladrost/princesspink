@@ -219,31 +219,13 @@ func TestCharacterRegistryMigrationsConstraintsTemporalLedgerAndOutbox(t *testin
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 	defer cancel()
 
-	superPass := randHexSecret(t, 16)
-	migPass := randHexSecret(t, 16)
-	appPass := randHexSecret(t, 16)
+	env := startIntegrationEnv(ctx, t)
+	natsURL := env.natsURL
+	regEncCfg := env.regEncCfg
+	gamEncCfg := env.gamEncCfg
 
-	pgHost, pgPort := startPostgres19(ctx, t, superPass)
-	natsURL := startNATSJetStream(ctx, t)
-
-	superPool := poolForRole(ctx, t, pgHost, pgPort, "postgres", superPass)
-	defer superPool.Close()
-
-	provisionCharacterRegistryRoles(ctx, t, superPool, migPass, appPass)
-
-	migPool := poolForRole(ctx, t, pgHost, pgPort, "character_registry_migrator", migPass)
+	migPool := poolForRole(ctx, t, env.pgHost, env.pgPort, "character_registry_migrator", env.migPass)
 	defer migPool.Close()
-
-	regEncCfg := sharedcfg.EncryptionConfig{
-		KEK:           sharedcfg.NewSecret(intRegKEK),
-		AEADAlgorithm: sharedcfg.AEADAlgorithmAES256GCM,
-		TLSRequirePQ:  true,
-	}
-	gamEncCfg := sharedcfg.EncryptionConfig{
-		KEK:           sharedcfg.NewSecret(intGametesKEK),
-		AEADAlgorithm: sharedcfg.AEADAlgorithmAES256GCM,
-		TLSRequirePQ:  true,
-	}
 
 	// 1. Run Migrate twice for strict idempotency + verify all 30 tables exist.
 	rep1, err := repository.Migrate(ctx, migPool, regEncCfg, gamEncCfg, nil)
@@ -284,29 +266,7 @@ func TestCharacterRegistryMigrationsConstraintsTemporalLedgerAndOutbox(t *testin
 	}
 
 	// 2. Connect as least-privilege runtime character_registry_app and load keys.
-	appPool := poolForRole(ctx, t, pgHost, pgPort, "character_registry_app", appPass)
-	defer appPool.Close()
-
-	regKEK, err := repository.DeriveRegistryKEK(regEncCfg)
-	if err != nil {
-		t.Fatalf("DeriveRegistryKEK: %v", err)
-	}
-
-	gamKEK, err := repository.DeriveGametesKEK(gamEncCfg)
-	if err != nil {
-		t.Fatalf("DeriveGametesKEK: %v", err)
-	}
-
-	keyRing, err := repository.VerifyEncryptionReady(ctx, appPool, regKEK)
-	if err != nil {
-		t.Fatalf("VerifyEncryptionReady: %v", err)
-	}
-	defer keyRing.Zeroize()
-
-	repo, err := repository.NewRegistryRepo(appPool, keyRing, gamKEK)
-	if err != nil {
-		t.Fatalf("NewRegistryRepo: %v", err)
-	}
+	appPool, keyRing, gamKEK, repo := openVerifiedAppRepo(ctx, t, env)
 
 	// Verify seeded medical_drug_catalog is readable and write-protected for app role.
 	var drugCount int

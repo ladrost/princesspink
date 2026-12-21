@@ -121,15 +121,20 @@ func (m Manifest) verifierForKey(signingKeyID string) (*ppcrypto.MLDSAVerifier, 
 // DesireBounds holds the versioned adult Desire Points configuration bounds
 // loaded from desire_reference_curves.sqlite (ADR-0020).
 type DesireBounds struct {
-	AdultAgeFloorYears int
-	MinAdultDP         int32
-	MaxAdultDPCap      int32
-	MinMultiplier      float64
-	MaxMultiplier      float64
-	PeakDesirePctMin   float64
-	HighDesirePctMin   float64
-	ReceptivePctMin    float64
-	LowDesirePctMin    float64
+	AdultAgeFloorYears         int
+	MinAdultDP                 int32
+	MaxAdultDPCap              int32
+	MinMultiplier              float64
+	MaxMultiplier              float64
+	PeakDesirePctMin           float64
+	HighDesirePctMin           float64
+	ReceptivePctMin            float64
+	LowDesirePctMin            float64
+	ViagraRefractoryTailMin    float64
+	ViagraRefractoryTailMax    float64
+	StandalonePartnerBondBase  float64
+	PartnerVisualMinMultiplier float64
+	PartnerVisualMaxMultiplier float64
 }
 
 // MastalgiaComfortBand maps clinical breast-ache score ranges loaded from
@@ -145,10 +150,19 @@ type MastalgiaComfortBand struct {
 // LoadedDatasets caches verified semantic versions and curve bounds read from
 // desire_reference_curves.sqlite and mammary_reference_curves.sqlite in memory.
 type LoadedDatasets struct {
-	DesireVersion    string
-	MammaryVersion   string
-	DesireBounds     DesireBounds
-	MastalgiaComfort []MastalgiaComfortBand
+	DesireVersion          string
+	MammaryVersion         string
+	DesireBounds           DesireBounds
+	BaseDPCurves           []BaseDPCurve
+	BaseRecoveryCurves     []BaseRecoveryCurve
+	BiologicalModifiers    map[modifierKey]BiologicalModifier
+	DiurnalCircadianCurves []DiurnalCircadianBand
+	EncounterDPCosts       map[costKey]EncounterDPCost
+	MammaryBounds          MammaryBounds
+	MastalgiaComfort       []MastalgiaComfortBand
+	SizeBandIndices        map[string]int
+	FirmnessVisualCurves   []FirmnessVisualCurve
+	MaleAgeReactivity      []MaleAgeReactivityCurve
 }
 
 // ComfortFactorForAcheScore interpolates the monotone ADR-0020/ADR-0021 comfort
@@ -254,12 +268,19 @@ func LoadAndVerify(ctx context.Context, manifestPath, desirePath, mammaryPath st
 		return nil, err
 	}
 
-	return &LoadedDatasets{
+	out := &LoadedDatasets{
 		DesireVersion:    desireRec.SemanticVersion,
 		MammaryVersion:   mammaryRec.SemanticVersion,
 		DesireBounds:     bounds,
 		MastalgiaComfort: comfortBands,
-	}, nil
+	}
+	if err := loadExtendedDesireCurves(ctx, desireDB, out); err != nil {
+		return nil, err
+	}
+	if err := loadExtendedMammaryCurves(ctx, mammaryDB, out); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 func verifyAndOpenSQLite(ctx context.Context, manifest Manifest, rec Record, sqlitePath string) (*sql.DB, error) {
@@ -390,6 +411,11 @@ func loadDesireBounds(ctx context.Context, db *sql.DB) (_ DesireBounds, retErr e
 		"high_desire_pct_min",
 		"receptive_pct_min",
 		"low_desire_pct_min",
+		"viagra_refractory_tail_min_mult",
+		"viagra_refractory_tail_max_mult",
+		"standalone_partner_bond_baseline",
+		"partner_visual_min_mult",
+		"partner_visual_max_mult",
 	}
 	for _, key := range required {
 		if _, ok := vals[key]; !ok {
@@ -398,15 +424,20 @@ func loadDesireBounds(ctx context.Context, db *sql.DB) (_ DesireBounds, retErr e
 	}
 
 	return DesireBounds{
-		AdultAgeFloorYears: int(math.Round(vals["adult_age_floor_years"])),
-		MinAdultDP:         int32(math.Round(vals["dp_min_adult"])),
-		MaxAdultDPCap:      int32(math.Round(vals["dp_max_cap"])),
-		MinMultiplier:      vals["min_multiplier"],
-		MaxMultiplier:      vals["max_multiplier"],
-		PeakDesirePctMin:   vals["peak_desire_pct_min"],
-		HighDesirePctMin:   vals["high_desire_pct_min"],
-		ReceptivePctMin:    vals["receptive_pct_min"],
-		LowDesirePctMin:    vals["low_desire_pct_min"],
+		AdultAgeFloorYears:         int(math.Round(vals["adult_age_floor_years"])),
+		MinAdultDP:                 int32(math.Round(vals["dp_min_adult"])),
+		MaxAdultDPCap:              int32(math.Round(vals["dp_max_cap"])),
+		MinMultiplier:              vals["min_multiplier"],
+		MaxMultiplier:              vals["max_multiplier"],
+		PeakDesirePctMin:           vals["peak_desire_pct_min"],
+		HighDesirePctMin:           vals["high_desire_pct_min"],
+		ReceptivePctMin:            vals["receptive_pct_min"],
+		LowDesirePctMin:            vals["low_desire_pct_min"],
+		ViagraRefractoryTailMin:    vals["viagra_refractory_tail_min_mult"],
+		ViagraRefractoryTailMax:    vals["viagra_refractory_tail_max_mult"],
+		StandalonePartnerBondBase:  vals["standalone_partner_bond_baseline"],
+		PartnerVisualMinMultiplier: vals["partner_visual_min_mult"],
+		PartnerVisualMaxMultiplier: vals["partner_visual_max_mult"],
 	}, nil
 }
 

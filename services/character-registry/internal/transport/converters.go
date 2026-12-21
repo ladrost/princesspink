@@ -13,6 +13,7 @@ import (
 	commonv1 "github.com/ladrost/princesspink/libs/proto/gen/go/princesspink/common/v1"
 	"github.com/ladrost/princesspink/libs/uuid"
 	"github.com/ladrost/princesspink/services/character-registry/internal/domain"
+	"github.com/ladrost/princesspink/services/character-registry/internal/service"
 )
 
 func parseRequiredUUID(field string, raw *commonv1.Uuid) (uuid.UUID, error) {
@@ -69,6 +70,47 @@ func parseActor(raw *commonv1.ActorContext) (*domain.Actor, error) {
 	}, nil
 }
 
+func parseRequiredActor(raw *commonv1.ActorContext) (domain.Actor, error) {
+	if raw == nil {
+		return domain.Actor{}, fmt.Errorf("%w: actor context is required", domain.ErrUnauthenticated)
+	}
+	actor, err := parseActor(raw)
+	if err != nil {
+		return domain.Actor{}, err
+	}
+	return *actor, nil
+}
+
+func parseSimDate(field string, raw *commonv1.SimDate) (domain.SimDate, error) {
+	if raw == nil {
+		return domain.SimDate{}, fmt.Errorf("%w: %s is required", domain.ErrInvalidArgument, field)
+	}
+	d := domain.SimDate{
+		Year:  int(raw.GetYear()),
+		Month: int(raw.GetMonth()),
+		Day:   int(raw.GetDay()),
+	}
+	if d.Year < 1 || d.Year > 9999 || d.Month < 1 || d.Month > 12 || d.Day < 1 || d.Day > 31 {
+		return domain.SimDate{}, fmt.Errorf("%w: invalid %s", domain.ErrInvalidArgument, field)
+	}
+	t := d.ToTimeUTC()
+	if t.Year() != d.Year || int(t.Month()) != d.Month || t.Day() != d.Day {
+		return domain.SimDate{}, fmt.Errorf("%w: non-existent calendar date in %s", domain.ErrInvalidArgument, field)
+	}
+	return d, nil
+}
+
+func parseOptionalSimDate(field string, raw *commonv1.SimDate) (*domain.SimDate, error) {
+	if raw == nil {
+		return nil, nil
+	}
+	d, err := parseSimDate(field, raw)
+	if err != nil {
+		return nil, err
+	}
+	return &d, nil
+}
+
 func fromProtoRole(r commonv1.Role) (domain.Role, error) {
 	switch r {
 	case commonv1.Role_ROLE_PLAYER:
@@ -90,6 +132,67 @@ func fromProtoDiscoveryMode(m characterv1.DiscoveryMode) domain.DiscoveryMode {
 		return domain.DiscoveryModeClinicalTransparent
 	default:
 		return domain.DiscoveryModeRealisticFog
+	}
+}
+
+func fromProtoSimulationScope(s commonv1.SimulationScope) (domain.SimulationScope, error) {
+	switch s {
+	case commonv1.SimulationScope_SIMULATION_SCOPE_GROUP:
+		return domain.SimulationScopeGroup, nil
+	case commonv1.SimulationScope_SIMULATION_SCOPE_PLAYER_STANDALONE:
+		return domain.SimulationScopePlayerStandalone, nil
+	default:
+		return "", fmt.Errorf("%w: unsupported simulation scope %s", domain.ErrInvalidArgument, s)
+	}
+}
+
+func fromProtoEncounterProtection(p characterv1.EncounterProtection) (domain.EncounterProtection, error) {
+	switch p {
+	case characterv1.EncounterProtection_ENCOUNTER_PROTECTION_UNSPECIFIED,
+		characterv1.EncounterProtection_ENCOUNTER_PROTECTION_NONE:
+		return domain.EncounterProtectionNone, nil
+	case characterv1.EncounterProtection_ENCOUNTER_PROTECTION_CONDOM:
+		return domain.EncounterProtectionCondom, nil
+	case characterv1.EncounterProtection_ENCOUNTER_PROTECTION_WITHDRAWAL:
+		return domain.EncounterProtectionWithdrawal, nil
+	case characterv1.EncounterProtection_ENCOUNTER_PROTECTION_DUAL_METHOD:
+		return domain.EncounterProtectionDualMethod, nil
+	default:
+		return "", fmt.Errorf("%w: unsupported encounter protection %s", domain.ErrInvalidArgument, p)
+	}
+}
+
+func fromProtoHealthIndicatorCode(c characterv1.HealthIndicatorCode) (domain.HealthIndicatorCode, error) {
+	switch c {
+	case characterv1.HealthIndicatorCode_HEALTH_INDICATOR_CODE_HEART_HEALTH:
+		return domain.HealthIndicatorHeart, nil
+	case characterv1.HealthIndicatorCode_HEALTH_INDICATOR_CODE_MUSCLE_CONDITION:
+		return domain.HealthIndicatorMuscle, nil
+	case characterv1.HealthIndicatorCode_HEALTH_INDICATOR_CODE_RESPIRATORY_HEALTH:
+		return domain.HealthIndicatorRespiratory, nil
+	case characterv1.HealthIndicatorCode_HEALTH_INDICATOR_CODE_METABOLIC_HEALTH:
+		return domain.HealthIndicatorMetabolic, nil
+	case characterv1.HealthIndicatorCode_HEALTH_INDICATOR_CODE_IMMUNE_HEALTH:
+		return domain.HealthIndicatorImmune, nil
+	case characterv1.HealthIndicatorCode_HEALTH_INDICATOR_CODE_SLEEP_RECOVERY_QUALITY:
+		return domain.HealthIndicatorSleep, nil
+	case characterv1.HealthIndicatorCode_HEALTH_INDICATOR_CODE_STRESS_LEVEL:
+		return domain.HealthIndicatorStress, nil
+	case characterv1.HealthIndicatorCode_HEALTH_INDICATOR_CODE_VAGINISMUS:
+		return domain.HealthIndicatorVaginismus, nil
+	default:
+		return "", fmt.Errorf("%w: unsupported health indicator_code %s", domain.ErrInvalidArgument, c)
+	}
+}
+
+func fromProtoDrugCode(c characterv1.MedicalDrugCode) (domain.MedicalDrugCode, error) {
+	switch c {
+	case characterv1.MedicalDrugCode_MEDICAL_DRUG_CODE_VIAGRA:
+		return domain.MedicalDrugViagra, nil
+	case characterv1.MedicalDrugCode_MEDICAL_DRUG_CODE_CONTRACEPTION_PILL:
+		return domain.MedicalDrugContraceptionPill, nil
+	default:
+		return "", fmt.Errorf("%w: unsupported medical drug_code %s", domain.ErrInvalidArgument, c)
 	}
 }
 
@@ -370,4 +473,97 @@ func toProtoPregnancy(p domain.PregnancyRecord) *characterv1.PregnancyRecord {
 		out.ResolvedAtSim = timestamppb.New(p.ResolvedAtSim.UTC())
 	}
 	return out
+}
+
+func toProtoDesireEvaluation(res domain.DesireEvaluationResult) (*characterv1.DesirePointsSnapshot, *characterv1.PartnerVisualAffinity) {
+	ds := toProtoDesire(&res.Snapshot)
+	if res.ETAToWillingSim != nil {
+		ds.EtaToWillingSim = timestamppb.New(res.ETAToWillingSim.UTC())
+	}
+	var affPB *characterv1.PartnerVisualAffinity
+	if res.PartnerAffinity != nil {
+		eff := res.EffectiveEncounterDP
+		ds.EffectiveEncounterDp = &eff
+		affVal := res.PartnerAffinity.AffinityScore
+		ds.PartnerBreastAffinity = &affVal
+		affPB = toProtoPartnerVisualAffinity(res.PartnerAffinity)
+	}
+	return ds, affPB
+}
+
+func toProtoPartnerVisualAffinity(a *domain.PartnerVisualAffinity) *characterv1.PartnerVisualAffinity {
+	if a == nil {
+		return nil
+	}
+	return &characterv1.PartnerVisualAffinity{
+		MaleCharacterId:            toProtoUUID(a.MaleCharacterID),
+		FemaleCharacterId:          toProtoUUID(a.FemaleCharacterID),
+		AtSim:                      timestamppb.New(a.AtSim.UTC()),
+		AffinityScore:              a.AffinityScore,
+		DeltaDpPartner:             a.DeltaDPPartner,
+		ErectionArousalDelta:       a.ErectionArousalDelta,
+		RecoveryVisualMultiplier:   a.RecoveryVisualMultiplier,
+		MaleUnwillingLowAttraction: a.MaleUnwillingLowAttraction,
+		MammaryCurveVersion:        a.MammaryCurveVersion,
+	}
+}
+
+func toProtoHistoryEntry(e domain.AttributeHistoryEntry) *characterv1.AttributeHistoryEntry {
+	out := &characterv1.AttributeHistoryEntry{
+		HistoryId:                    toProtoUUID(e.ID),
+		CharacterId:                  toProtoUUID(e.CharacterID),
+		SourceGroupId:                toProtoUUIDPtr(e.SourceGroupID),
+		PregnancyId:                  toProtoUUIDPtr(e.PregnancyID),
+		EffectiveAtSim:               timestamppb.New(e.EffectiveAtSim.UTC()),
+		AttributeDomain:              service.ToProtoAttributeDomain(e.AttributeDomain),
+		AttributeKey:                 e.AttributeKey,
+		NewValueJson:                 e.NewValueJSON,
+		ChangeSource:                 service.ToProtoHistoryChangeSource(e.ChangeSource),
+		IsReappearancePregnancyWrite: e.IsReappearancePregnancyWrite,
+		ServiceVersion:               e.ServiceVersion,
+		RecordedAt:                   timestamppb.New(e.RecordedAt.UTC()),
+	}
+	if len(e.PreviousValueJSON) > 0 {
+		out.PreviousValueJson = e.PreviousValueJSON
+	}
+	return out
+}
+
+func toProtoActiveDrug(d domain.MedicalDrugInterval) *characterv1.ActiveMedicalDrug {
+	out := &characterv1.ActiveMedicalDrug{
+		DrugCode:                toProtoDrugCode(d.DrugCode),
+		IsActive:                d.IsActive,
+		StartedAtSim:            timestamppb.New(d.StartedAtSim.UTC()),
+		ContraceptionPillLapsed: d.ContraceptionPillLapsed,
+	}
+	if d.StoppedAtSim != nil {
+		out.StoppedAtSim = timestamppb.New(d.StoppedAtSim.UTC())
+	}
+	return out
+}
+
+func toProtoOwnershipAgreement(a domain.OwnershipAgreement) *characterv1.OwnershipAgreement {
+	out := &characterv1.OwnershipAgreement{
+		AgreementId:         toProtoUUID(a.ID),
+		ChildCharacterId:    toProtoUUID(a.ChildCharacterID),
+		OriginGroupId:       toProtoUUIDPtr(a.OriginGroupID),
+		MotherOwnerUserId:   toProtoUUIDPtr(a.MotherOwnerUserID),
+		FatherOwnerUserId:   toProtoUUIDPtr(a.FatherOwnerUserID),
+		ProposedOwnerUserId: toProtoUUIDPtr(a.ProposedOwnerUserID),
+		Status:              toProtoAgreementStatus(a.Status),
+		MotherOwnerAccepted: a.MotherOwnerAccepted,
+		FatherOwnerAccepted: a.FatherOwnerAccepted,
+		CreatedAt:           timestamppb.New(a.CreatedAt.UTC()),
+	}
+	if a.ResolvedAt != nil {
+		out.ResolvedAt = timestamppb.New(a.ResolvedAt.UTC())
+	}
+	return out
+}
+
+func toProtoPageInfo(nextCursor string, hasMore bool) *commonv1.PageInfo {
+	return &commonv1.PageInfo{
+		NextCursor: nextCursor,
+		HasMore:    hasMore,
+	}
 }

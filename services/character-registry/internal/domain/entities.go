@@ -313,3 +313,257 @@ type OutboxEvent struct {
 	Headers   map[string]string
 	CreatedAt time.Time
 }
+
+// GroupParticipation represents a character's point-in-time campaign timeline
+// inside character_registry.group_character_participations.
+type GroupParticipation struct {
+	ID                uuid.UUID
+	GroupID           uuid.UUID
+	CharacterID       uuid.UUID
+	ParticipationRole ParticipationRole
+	SimulationMode    SimulationMode
+	ActivatedByUserID uuid.UUID
+	EntrySimDate      time.Time
+	ExitSimDate       *time.Time
+	Status            ParticipationStatus
+	CreatedAt         time.Time
+}
+
+// EggReserveRef carries retained/archived per-female Egg-Reserve metadata from
+// character_registry.character_egg_reserves (never deleted on menopause/death).
+type EggReserveRef struct {
+	CharacterID        uuid.UUID
+	InitialEggCount    int32
+	RemainingEggCount  int32
+	SQLiteArtifactURI  string
+	ArtifactDEKWrapped []byte
+	ArchiveTier        string
+}
+
+// OwnershipAgreement represents a parental custody agreement in
+// character_registry.ownership_agreements.
+type OwnershipAgreement struct {
+	ID                  uuid.UUID
+	ChildCharacterID    uuid.UUID
+	OriginGroupID       *uuid.UUID
+	MotherOwnerUserID   *uuid.UUID
+	FatherOwnerUserID   *uuid.UUID
+	ProposedOwnerUserID *uuid.UUID
+	Status              OwnershipAgreementStatus
+	MotherOwnerAccepted bool
+	FatherOwnerAccepted bool
+	CreatedAt           time.Time
+	ResolvedAt          *time.Time
+}
+
+// NPCOwnershipClaim records an atomic Player NPC takeover in
+// character_registry.npc_ownership_claims.
+type NPCOwnershipClaim struct {
+	ID                     uuid.UUID
+	CharacterID            uuid.UUID
+	ClaimingUserID         uuid.UUID
+	TargetGroupID          uuid.UUID
+	ReferenceSimDate       SimDate
+	PreviousCreationSource CreationSource
+	ApprovedByGMID         *uuid.UUID
+	Status                 string
+	ClaimedAt              time.Time
+}
+
+// WeightAdjustmentConfig holds bounded GM weight adjustment rules resolved
+// from GROUP.simulation_config.
+type WeightAdjustmentConfig struct {
+	Enabled         bool
+	MinBMI          float64
+	MaxBMI          float64
+	MaxDeltaKg      float64
+	MaxDeltaPct     float64
+	CooldownSimDays int
+}
+
+// DefaultWeightAdjustmentConfig returns conservative platform defaults aligned
+// with user-admin's DefaultSimulationConfig().
+func DefaultWeightAdjustmentConfig() WeightAdjustmentConfig {
+	return WeightAdjustmentConfig{
+		Enabled:         true,
+		MinBMI:          15.0,
+		MaxBMI:          45.0,
+		MaxDeltaKg:      8.0,
+		MaxDeltaPct:     12.0,
+		CooldownSimDays: 30,
+	}
+}
+
+// HealthAdjustmentConfig holds bounded health adjustment rules resolved from
+// GROUP.simulation_config.
+type HealthAdjustmentConfig struct {
+	MaxTierShiftPerAdjustment int
+	CooldownSimDays           int
+}
+
+// DefaultHealthAdjustmentConfig returns conservative platform defaults aligned
+// with user-admin's DefaultSimulationConfig().
+func DefaultHealthAdjustmentConfig() HealthAdjustmentConfig {
+	return HealthAdjustmentConfig{
+		MaxTierShiftPerAdjustment: 1,
+		CooldownSimDays:           14,
+	}
+}
+
+// NPCOwnershipClaimConfig holds Group policy rules governing Player NPC claims.
+type NPCOwnershipClaimConfig struct {
+	Enabled                bool
+	AllowSameGroupGMNPC    bool
+	RequiresGMApproval     bool
+	MinPlayableAgeYears    int
+	MaxPlayableAgeYears    int
+	AllowedCreationSources []CreationSource
+}
+
+// DefaultNPCOwnershipClaimConfig returns default NPC takeover eligibility rules.
+func DefaultNPCOwnershipClaimConfig() NPCOwnershipClaimConfig {
+	return NPCOwnershipClaimConfig{
+		Enabled:             true,
+		AllowSameGroupGMNPC: false,
+		RequiresGMApproval:  false,
+		MinPlayableAgeYears: 18,
+		MaxPlayableAgeYears: 100,
+		AllowedCreationSources: []CreationSource{
+			CreationSourceSystemSeed,
+			CreationSourceGMNPC,
+			CreationSourceConception,
+		},
+	}
+}
+
+// PlayerCharacterListItem pairs CharacterIdentity with computed Group and era
+// eligibility indicators.
+type PlayerCharacterListItem struct {
+	Identity              CharacterIdentity
+	EraEligible           bool
+	ActiveGroupID         *uuid.UUID
+	CurrentSimulationMode SimulationMode
+}
+
+// PartnerVisualAffinity captures dual-age-modulated male visual willingness for
+// an adult 1 MALE + 1 FEMALE pair (ADR-0021).
+type PartnerVisualAffinity struct {
+	MaleCharacterID            uuid.UUID
+	FemaleCharacterID          uuid.UUID
+	AtSim                      time.Time
+	AffinityScore              float32
+	DeltaDPPartner             int32
+	ErectionArousalDelta       float32
+	RecoveryVisualMultiplier   float32
+	MaleUnwillingLowAttraction bool
+	MammaryCurveVersion        string
+}
+
+// DesireEvaluationResult packages the lazy Desire Points snapshot, optional
+// pair visual affinity, effective encounter DP, and willingness ETA.
+type DesireEvaluationResult struct {
+	Snapshot             DesireSnapshot
+	PartnerAffinity      *PartnerVisualAffinity
+	EffectiveEncounterDP int32
+	ETAToWillingSim      *time.Time
+}
+
+// UserDataExport models the strictly non-third-party GDPR Art. 15/20 JSON export
+// section produced by character-registry (ADR-0025).
+type UserDataExport struct {
+	SchemaVersion       string                     `json:"schema_version"`
+	UserID              string                     `json:"user_id"`
+	GeneratedAt         string                     `json:"generated_at"`
+	OwnedCharacters     []ExportOwnedCharacter     `json:"owned_characters"`
+	NPCClaims           []ExportNPCClaim           `json:"npc_ownership_claims"`
+	OwnershipAgreements []ExportOwnershipAgreement `json:"ownership_agreements"`
+	Transfers           []ExportTransferRecord     `json:"character_transfers"`
+	GroupActivations    []ExportGroupParticipation `json:"group_participations_activated"`
+}
+
+// ExportOwnedCharacter summarizes one character currently owned by the user.
+type ExportOwnedCharacter struct {
+	CharacterID          string  `json:"character_id"`
+	Name                 string  `json:"name"`
+	Gender               string  `json:"gender"`
+	BloodType            string  `json:"blood_type"`
+	CreationSource       string  `json:"creation_source"`
+	LifecycleState       string  `json:"lifecycle_state"`
+	LifeSimulationStatus string  `json:"life_simulation_status"`
+	DateOfBirth          *string `json:"date_of_birth,omitempty"`
+	DateOfDeath          *string `json:"date_of_death,omitempty"`
+	OriginGroupID        *string `json:"origin_group_id,omitempty"`
+	CreatedAt            string  `json:"created_at"`
+}
+
+// ExportNPCClaim summarizes an NPC ownership claim submitted by the user.
+type ExportNPCClaim struct {
+	ClaimID          string `json:"claim_id"`
+	CharacterID      string `json:"character_id"`
+	TargetGroupID    string `json:"target_group_id"`
+	ReferenceSimDate string `json:"reference_sim_date"`
+	Status           string `json:"status"`
+	ClaimedAt        string `json:"claimed_at"`
+}
+
+// ExportOwnershipAgreement summarizes a parental custody agreement involving the
+// user without leaking third-party user identifiers.
+type ExportOwnershipAgreement struct {
+	AgreementID         string  `json:"agreement_id"`
+	CharacterID         string  `json:"character_id"`
+	SubjectParentRole   string  `json:"subject_parent_role"`
+	ProposedOwnerIsSelf bool    `json:"proposed_owner_is_self"`
+	Status              string  `json:"status"`
+	CreatedAt           string  `json:"created_at"`
+	ResolvedAt          *string `json:"resolved_at,omitempty"`
+}
+
+// ExportTransferRecord summarizes a character transfer involving the user
+// without leaking counterparty notes or private GM reasons.
+type ExportTransferRecord struct {
+	ExpiresAt         string  `json:"expires_at"`
+	CreatedAt         string  `json:"created_at"`
+	TransferID        string  `json:"transfer_id"`
+	CharacterID       string  `json:"character_id"`
+	TransferType      string  `json:"transfer_type"`
+	TransferScope     string  `json:"transfer_scope"`
+	SubjectDirection  string  `json:"subject_direction"`
+	Status            string  `json:"status"`
+	InitiatorNote     string  `json:"initiator_note,omitempty"`
+	GroupID           *string `json:"group_id,omitempty"`
+	CancellationCode  *string `json:"cancellation_reason,omitempty"`
+	CompletedAt       *string `json:"completed_at,omitempty"`
+	ProlongationCount int32   `json:"prolongation_count"`
+	IsReversible      bool    `json:"is_reversible"`
+}
+
+// ExportGroupParticipation summarizes Group character participations activated
+// by the user.
+type ExportGroupParticipation struct {
+	ParticipationID   string  `json:"participation_id"`
+	GroupID           string  `json:"group_id"`
+	CharacterID       string  `json:"character_id"`
+	ParticipationRole string  `json:"participation_role"`
+	SimulationMode    string  `json:"simulation_mode"`
+	EntrySimDate      string  `json:"entry_sim_date"`
+	ExitSimDate       *string `json:"exit_sim_date,omitempty"`
+	Status            string  `json:"status"`
+}
+
+// HasData reports whether the export contains any records belonging to the user.
+func (e UserDataExport) HasData() bool {
+	return len(e.OwnedCharacters) > 0 ||
+		len(e.NPCClaims) > 0 ||
+		len(e.OwnershipAgreements) > 0 ||
+		len(e.Transfers) > 0 ||
+		len(e.GroupActivations) > 0
+}
+
+// ErasureResult summarizes idempotent character-registry changes applied upon
+// GDPR Art. 17 erasure completion (ADR-0025).
+type ErasureResult struct {
+	DetachedCharacterCount    int
+	CancelledPendingTransfers int
+	ClosedPendingAgreements   int
+	RejectedPendingClaims     int
+}

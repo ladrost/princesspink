@@ -451,3 +451,35 @@ func toProtoClinicalRiskBand(s string) characterv1.ClinicalRiskBand {
 		return characterv1.ClinicalRiskBand_CLINICAL_RISK_BAND_UNSPECIFIED
 	}
 }
+
+func toProtoAgreementStatus(s domain.OwnershipAgreementStatus) characterv1.OwnershipAgreementStatus {
+	switch s {
+	case domain.AgreementStatusPending:
+		return characterv1.OwnershipAgreementStatus_OWNERSHIP_AGREEMENT_STATUS_PENDING
+	case domain.AgreementStatusAgreed:
+		return characterv1.OwnershipAgreementStatus_OWNERSHIP_AGREEMENT_STATUS_AGREED
+	case domain.AgreementStatusContested:
+		return characterv1.OwnershipAgreementStatus_OWNERSHIP_AGREEMENT_STATUS_CONTESTED
+	case domain.AgreementStatusClosedPrenatalLoss:
+		return characterv1.OwnershipAgreementStatus_OWNERSHIP_AGREEMENT_STATUS_CLOSED_PRENATAL_LOSS
+	default:
+		return characterv1.OwnershipAgreementStatus_OWNERSHIP_AGREEMENT_STATUS_UNSPECIFIED
+	}
+}
+
+func fromProtoAgreementStatus(s characterv1.OwnershipAgreementStatus) *domain.OwnershipAgreementStatus {
+	var out domain.OwnershipAgreementStatus
+	switch s {
+	case characterv1.OwnershipAgreementStatus_OWNERSHIP_AGREEMENT_STATUS_PENDING:
+		out = domain.AgreementStatusPending
+	case characterv1.OwnershipAgreementStatus_OWNERSHIP_AGREEMENT_STATUS_AGREED:
+		out = domain.AgreementStatusAgreed
+	case characterv1.OwnershipAgreementStatus_OWNERSHIP_AGREEMENT_STATUS_CONTESTED:
+		out = domain.AgreementStatusContested
+	case characterv1.OwnershipAgreementStatus_OWNERSHIP_AGREEMENT_STATUS_CLOSED_PRENATAL_LOSS:
+		out = domain.AgreementStatusClosedPrenatalLoss
+	default:
+		return nil
+	}
+	return &out
+}

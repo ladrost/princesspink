@@ -53,17 +53,20 @@
 ## Network, RPC, HTTP, WebSocket & NATS Interfaces
 
 - **gRPC Services (`SERVER_GRPC_PORT`, default `50051`):**
-  - `princesspink.character.v1.CharacterRegistryService` (`GetCharacterStateAtSimTick` implemented in Wave 2B `P2-06`; remaining pair/desire/claim/transfer/lineage RPCs added in `P2-07`–`P2-08`) over mandatory cloud PQ Hybrid mTLS (`libs/proto/grpcutil`), plus `grpc.health.v1.Health` and `local`/`dev`-only `grpc.reflection.v1.ServerReflection`.
+  - `princesspink.character.v1.CharacterRegistryService` (`GetCharacterStateAtSimTick`, `ListPlayerCharacters`, `ValidateSimulationPairAndTimelines`, `ValidateFemaleBiologicalWindow`, `EvaluateDesireState`, `VerifyEraAliveOwnedCharacter`, `VerifyUnownedNpcEligible`, `ApplyWeightAdjustment`, `ApplyHealthAdjustment`, `ToggleMedicalDrug`, `ClaimUnownedNpc`, `ResolveOwnershipAgreement`, `ListOwnershipAgreements`, `CollectUserDataExport`; remaining `CHARACTER_TRANSFER` & `LineageService` RPCs follow in `P2-08`) over mandatory cloud PQ Hybrid mTLS (`libs/proto/grpcutil`), plus `grpc.health.v1.Health` and `local`/`dev`-only `grpc.reflection.v1.ServerReflection`.
+  - **Outbound mTLS gRPC Dependencies:** Dials `user-admin` (`USER_ADMIN_GRPC_TARGET`) for synchronous RBAC/Group checks (`AuthorizationService`, `GroupService`) and GDPR Art. 19 downstream acknowledgments (`GdprService.RecordRecipientErasureAck`).
 - **HTTP & Browser Routes (`SERVER_ADMIN_PORT`, default `9090`):**
   - **Public / Edge Browser Routes (`ADR-0013`):** `None` — internal backend microservice; zero public HTTP routes.
   - **Internal Management Probes (`:9090`):** `/healthz`, `/readyz`, and `/metrics` (Post-Quantum Hybrid HTTPS mTLS in cloud).
 - **WebSocket Endpoints (`ADR-0022` Classification):** `None`.
 - **NATS JetStream Streams & Subjects (`NATS_URL`):**
-  - **Published Subjects (Stream `SIMULATION_LIFECYCLE`):** `character.history.appended` (plus domain lifecycle/update subjects).
-  - **Consumed Subjects:** `None` in `P2-06` (`USERS_GOVERNANCE` GDPR consumer added in `P2-07`).
+  - **Published Subjects (Stream `SIMULATION_LIFECYCLE`):** `character.history.appended`, `character.weight.updated`, `character.health.updated`, `character.medication.updated`, `character.ownership.claimed`, `character.ownership.agreed`, `character.transfer.cancelled`.
+  - **Consumed Subjects (Stream `USERS_GOVERNANCE`):** `user.gdpr.erasure.completed` via durable pull consumer `character-registry-gdpr-erasure` (`DeliverAll`, `AckExplicit`), performing non-destructive `owner_user_id = NULL` detachment preserving shared `REPLAY_IMMUTABLE` lineages (`ADR-0025`).
 - **Low-Cardinality Prometheus Metrics (`ADR-0004`):**
   - `princesspink_character_registry_outbox_published_events`
   - `princesspink_character_registry_outbox_relay_errors`
+  - `princesspink_character_registry_gdpr_erasure_acks`
+  - `princesspink_character_registry_gdpr_erasure_errors`
 
 ---
 
@@ -103,6 +106,8 @@ character-registry version
 | **Quantum-Safe Encryption** | `CHARACTER_REGISTRY_KEK_FILE`, `CHARACTER_REGISTRY_ENCRYPTION_AEAD_ALG`, `CHARACTER_REGISTRY_TLS_PQ_REQUIRED`, `SQLITE_GAMETES_KEK_FILE`, `SQLITE_GAMETES_ENCRYPTION_AEAD_ALG`, `SQLITE_GAMETES_TLS_PQ_REQUIRED` | Dual isolated Root KEKs (`character_registry.*` schema DEKs vs. per-artifact gamete SQLite DEKs; `ADR-0024`). |
 | **Reference Datasets** | `REFDATA_DIR`, `REFDATA_MANIFEST_PATH`, `DESIRE_REFERENCE_CURVES_PATH`, `MAMMARY_REFERENCE_CURVES_PATH`, `REFDATA_VERIFY_ON_STARTUP` | Signed read-only SQLite reference datasets (`?mode=ro&immutable=1`, `ML-DSA-65` + `SHA-384` verified; `ADR-0020`, `ADR-0021`). |
 | **NATS Outbox** | `NATS_URL`, `NATS_TLS_*`, `NATS_MTLS_ENABLED`, `OUTBOX_STREAM_NAME`, `OUTBOX_POLL_INTERVAL`, `OUTBOX_BATCH_SIZE`, `OUTBOX_PUBLISH_TIMEOUT` | Encrypted `SIMULATION_LIFECYCLE` outbox relay (`default: 500ms / 100 / 5s`). |
+| **Upstream Clients** | `USER_ADMIN_GRPC_TARGET`, `REQUIRE_GM_MFA`, `USER_ADMIN_CALL_TIMEOUT`, `GRPC_CLIENT_TLS_*`, `GRPC_CLIENT_MTLS_ENABLED` | Outbound mTLS gRPC target to `user-admin` (`AuthorizationService`, `GroupService`, `GdprService`). |
+| **GDPR Consumer** | `CHARACTER_REGISTRY_GDPR_CONSUMER_ENABLED`, `CHARACTER_REGISTRY_GDPR_STREAM_NAME`, `CHARACTER_REGISTRY_GDPR_CONSUMER_NAME`, `CHARACTER_REGISTRY_GDPR_POLL_TIMEOUT`, `CHARACTER_REGISTRY_GDPR_BATCH_SIZE` | Durable JetStream pull consumer processing `user.gdpr.erasure.completed` (`ADR-0025`). |
 | **Observability & Logging** | `OTEL_EXPORTER_OTLP_*`, `OTEL_TRACE_SAMPLE_RATIO`, `TELEMETRY_*`, `LOG_LEVEL`, `LOG_FORMAT`, `LOG_ADD_SOURCE` | OTel W3C tracing, Prometheus `/metrics`, and `log/slog` JSON stdout logging (`ADR-0003`, `ADR-0004`). |
 | **Eco Modus** | `ECO_MODE_ENABLED`, `ECO_MODE_PROFILE`, `ECO_MODE_IDLE_COOLDOWN`, `ECO_MODE_LOGOUT_COOLDOWN`, `ECO_MODE_WAKE_TIMEOUT`, `ECO_MODE_SHUTDOWN_GRACE_PERIOD` | Scale-to-zero drain, wake SLO, and policy settings (`ADR-0018`). |
 

@@ -432,3 +432,173 @@ const (
 	// PartnerBondCoParent indicates co-parent bond.
 	PartnerBondCoParent PartnerBondType = "CO_PARENT"
 )
+
+// SimulationScope distinguishes GM-initiated Group simulations from mutual-owner
+// off-group Player standalone simulations (Concept §2.10).
+type SimulationScope string
+
+const (
+	// SimulationScopeGroup indicates a simulation started exclusively by a Group's managing GM.
+	SimulationScopeGroup SimulationScope = "GROUP"
+	// SimulationScopePlayerStandalone indicates an off-group simulation started by a mutual owner.
+	SimulationScopePlayerStandalone SimulationScope = "PLAYER_STANDALONE"
+)
+
+// Valid reports whether s is a supported simulation initiation scope.
+func (s SimulationScope) Valid() bool {
+	return s == SimulationScopeGroup || s == SimulationScopePlayerStandalone
+}
+
+// EncounterProtection classifies encounter-level non-pharmacological protection.
+type EncounterProtection string
+
+const (
+	// EncounterProtectionNone indicates unprotected intercourse.
+	EncounterProtectionNone EncounterProtection = "NONE"
+	// EncounterProtectionCondom indicates barrier condom protection.
+	EncounterProtectionCondom EncounterProtection = "CONDOM"
+	// EncounterProtectionWithdrawal indicates coitus interruptus declaration.
+	EncounterProtectionWithdrawal EncounterProtection = "WITHDRAWAL"
+	// EncounterProtectionDualMethod indicates combined condom and active contraception pill.
+	EncounterProtectionDualMethod EncounterProtection = "DUAL_METHOD"
+)
+
+// Valid reports whether p is a valid encounter protection classification.
+func (p EncounterProtection) Valid() bool {
+	switch p {
+	case EncounterProtectionNone, EncounterProtectionCondom,
+		EncounterProtectionWithdrawal, EncounterProtectionDualMethod:
+		return true
+	default:
+		return false
+	}
+}
+
+// ParticipationRole distinguishes Player characters from NPCs inside a Group.
+type ParticipationRole string
+
+const (
+	// ParticipationRolePlayerCharacter indicates a Player-controlled seat.
+	ParticipationRolePlayerCharacter ParticipationRole = "PLAYER_CHARACTER"
+	// ParticipationRoleNPC indicates a GM-activated or origin-group non-player character.
+	ParticipationRoleNPC ParticipationRole = "NPC"
+)
+
+// Valid reports whether r is a recognized Group character participation role.
+func (r ParticipationRole) Valid() bool {
+	return r == ParticipationRolePlayerCharacter || r == ParticipationRoleNPC
+}
+
+// ParticipationStatus tracks whether a character's Group participation timeline is open or closed.
+type ParticipationStatus string
+
+const (
+	// ParticipationStatusActive indicates ongoing participation inside the Group.
+	ParticipationStatusActive ParticipationStatus = "ACTIVE"
+	// ParticipationStatusDeparted indicates the character departed before Group archival.
+	ParticipationStatusDeparted ParticipationStatus = "DEPARTED"
+	// ParticipationStatusEnded indicates participation closed by death or Group archival.
+	ParticipationStatusEnded ParticipationStatus = "ENDED"
+)
+
+// Valid reports whether s is a recognized Group character participation status.
+func (s ParticipationStatus) Valid() bool {
+	return s == ParticipationStatusActive || s == ParticipationStatusDeparted || s == ParticipationStatusEnded
+}
+
+// OwnershipAgreementStatus tracks parental custody agreement resolution for Group-born children.
+type OwnershipAgreementStatus string
+
+const (
+	// AgreementStatusPending indicates awaiting parental custody decision.
+	AgreementStatusPending OwnershipAgreementStatus = "PENDING"
+	// AgreementStatusAgreed indicates required parent Players agreed on permanent owner_user_id.
+	AgreementStatusAgreed OwnershipAgreementStatus = "AGREED"
+	// AgreementStatusContested indicates parental disagreement or erasure closure leaving child as NPC.
+	AgreementStatusContested OwnershipAgreementStatus = "CONTESTED"
+	// AgreementStatusClosedPrenatalLoss indicates automatic closure after natural prenatal loss.
+	AgreementStatusClosedPrenatalLoss OwnershipAgreementStatus = "CLOSED_PRENATAL_LOSS"
+)
+
+// Valid reports whether s is a recognized ownership agreement status.
+func (s OwnershipAgreementStatus) Valid() bool {
+	switch s {
+	case AgreementStatusPending, AgreementStatusAgreed,
+		AgreementStatusContested, AgreementStatusClosedPrenatalLoss:
+		return true
+	default:
+		return false
+	}
+}
+
+// HealthIndicatorCode identifies bounded adjustable fields for ApplyHealthAdjustment.
+type HealthIndicatorCode string
+
+const (
+	// HealthIndicatorHeart adjusts heart_health tier.
+	HealthIndicatorHeart HealthIndicatorCode = "HEART_HEALTH"
+	// HealthIndicatorMuscle adjusts muscle_condition tier.
+	HealthIndicatorMuscle HealthIndicatorCode = "MUSCLE_CONDITION"
+	// HealthIndicatorRespiratory adjusts respiratory_health tier.
+	HealthIndicatorRespiratory HealthIndicatorCode = "RESPIRATORY_HEALTH"
+	// HealthIndicatorMetabolic adjusts metabolic_health tier.
+	HealthIndicatorMetabolic HealthIndicatorCode = "METABOLIC_HEALTH"
+	// HealthIndicatorImmune adjusts immune_health tier.
+	HealthIndicatorImmune HealthIndicatorCode = "IMMUNE_HEALTH"
+	// HealthIndicatorSleep adjusts sleep_recovery_quality tier.
+	HealthIndicatorSleep HealthIndicatorCode = "SLEEP_RECOVERY_QUALITY"
+	// HealthIndicatorStress adjusts stress_level tier.
+	HealthIndicatorStress HealthIndicatorCode = "STRESS_LEVEL"
+	// HealthIndicatorVaginismus adjusts female pelvic-floor vaginismus state in LIVE_PRIMARY mode.
+	HealthIndicatorVaginismus HealthIndicatorCode = "VAGINISMUS"
+)
+
+// Valid reports whether c is a supported adjustable health indicator.
+func (c HealthIndicatorCode) Valid() bool {
+	switch c {
+	case HealthIndicatorHeart, HealthIndicatorMuscle, HealthIndicatorRespiratory,
+		HealthIndicatorMetabolic, HealthIndicatorImmune, HealthIndicatorSleep,
+		HealthIndicatorStress, HealthIndicatorVaginismus:
+		return true
+	default:
+		return false
+	}
+}
+
+// AttributeKey returns the canonical character_attribute_history attribute_key
+// corresponding to c.
+func (c HealthIndicatorCode) AttributeKey() string {
+	switch c {
+	case HealthIndicatorHeart:
+		return "heart_health"
+	case HealthIndicatorMuscle:
+		return "muscle_condition"
+	case HealthIndicatorRespiratory:
+		return "respiratory_health"
+	case HealthIndicatorMetabolic:
+		return "metabolic_health"
+	case HealthIndicatorImmune:
+		return "immune_health"
+	case HealthIndicatorSleep:
+		return "sleep_recovery_quality"
+	case HealthIndicatorStress:
+		return "stress_level"
+	case HealthIndicatorVaginismus:
+		return "vaginismus"
+	default:
+		return ""
+	}
+}
+
+// HealthColumn returns the PostgreSQL column name on character_health_profiles
+// corresponding to non-vaginismus health indicators.
+func (c HealthIndicatorCode) HealthColumn() string {
+	switch c {
+	case HealthIndicatorHeart, HealthIndicatorMuscle, HealthIndicatorRespiratory,
+		HealthIndicatorMetabolic, HealthIndicatorImmune, HealthIndicatorSleep,
+		HealthIndicatorStress:
+		return c.AttributeKey()
+	default:
+		return ""
+	}
+}

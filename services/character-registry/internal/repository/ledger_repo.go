@@ -98,128 +98,143 @@ func (r *RegistryRepo) AppendAttributeHistory(ctx context.Context, p AppendHisto
 		if err != nil {
 			return err
 		}
-		activeLiveGroupID, err := loadActiveLiveGroupID(txCtx, tx, p.CharacterID)
+		entry, err := r.appendAttributeHistoryTx(txCtx, tx, identity, p, effectiveAt)
 		if err != nil {
 			return err
 		}
-
-		var priorRh bool
-		if identity.Gender == domain.GenderFemale {
-			priorRh, err = loadFemaleRhSensitized(txCtx, tx, p.CharacterID)
-			if err != nil {
-				return err
-			}
-		}
-
-		var preg *domain.PregnancyRecord
-		if p.PregnancyID != nil {
-			loadedPreg, loadErr := loadPregnancyByID(txCtx, tx, *p.PregnancyID)
-			if loadErr != nil {
-				return loadErr
-			}
-			preg = &loadedPreg
-		}
-
-		if valErr := domain.ValidateHistoryAppend(domain.AppendHistoryInput{
-			Identity:                     identity,
-			ActiveLiveGroupID:            activeLiveGroupID,
-			PriorRhSensitized:            priorRh,
-			Pregnancy:                    preg,
-			SourceGroupID:                p.SourceGroupID,
-			PregnancyID:                  p.PregnancyID,
-			EffectiveAtSim:               effectiveAt,
-			AttributeDomain:              p.AttributeDomain,
-			AttributeKey:                 p.AttributeKey,
-			PreviousValueJSON:            p.PreviousValueJSON,
-			NewValueJSON:                 p.NewValueJSON,
-			ChangeSource:                 p.ChangeSource,
-			IsReappearancePregnancyWrite: p.IsReappearancePregnancyWrite,
-			ServiceVersion:               p.ServiceVersion,
-		}); valErr != nil {
-			return valErr
-		}
-
-		historyID, err := uuid.NewV7()
-		if err != nil {
-			return fmt.Errorf("generate attribute history uuidv7: %w", err)
-		}
-
-		var prevEnc []byte
-		if len(p.PreviousValueJSON) > 0 {
-			prevEnc, err = r.keyRing.Seal(txCtx, historyValueAAD("previous_value_enc", historyID, p.CharacterID, p.AttributeKey, effectiveAt), p.PreviousValueJSON)
-			if err != nil {
-				return fmt.Errorf("seal previous_value_enc: %w", err)
-			}
-		}
-		newEnc, err := r.keyRing.Seal(txCtx, historyValueAAD("new_value_enc", historyID, p.CharacterID, p.AttributeKey, effectiveAt), p.NewValueJSON)
-		if err != nil {
-			return fmt.Errorf("seal new_value_enc: %w", err)
-		}
-
-		const insertSQL = `
-			INSERT INTO character_registry.character_attribute_history (
-				id, character_id, source_group_id, pregnancy_id, effective_at_sim,
-				attribute_domain, attribute_key, previous_value_enc, new_value_enc,
-				change_source, is_reappearance_pregnancy_write, service_version
-			)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
-			RETURNING recorded_at
-		`
-		var recordedAt time.Time
-		if scanErr := tx.QueryRow(
-			txCtx,
-			insertSQL,
-			historyID,
-			p.CharacterID,
-			p.SourceGroupID,
-			p.PregnancyID,
-			effectiveAt,
-			string(p.AttributeDomain),
-			p.AttributeKey,
-			prevEnc,
-			newEnc,
-			string(p.ChangeSource),
-			p.IsReappearancePregnancyWrite,
-			p.ServiceVersion,
-		).Scan(&recordedAt); scanErr != nil {
-			return fmt.Errorf("insert character_attribute_history: %w", mapPGError(scanErr))
-		}
-
-		if syncErr := syncFrontierAfterAppend(txCtx, tx, identity, p, effectiveAt); syncErr != nil {
-			return syncErr
-		}
-
-		result = domain.AttributeHistoryEntry{
-			ID:                           historyID,
-			CharacterID:                  p.CharacterID,
-			SourceGroupID:                p.SourceGroupID,
-			PregnancyID:                  p.PregnancyID,
-			EffectiveAtSim:               effectiveAt,
-			AttributeDomain:              p.AttributeDomain,
-			AttributeKey:                 p.AttributeKey,
-			PreviousValueJSON:            p.PreviousValueJSON,
-			NewValueJSON:                 p.NewValueJSON,
-			ChangeSource:                 p.ChangeSource,
-			IsReappearancePregnancyWrite: p.IsReappearancePregnancyWrite,
-			ServiceVersion:               p.ServiceVersion,
-			RecordedAt:                   recordedAt.UTC(),
-		}
-
-		if p.OutboxBuilder != nil {
-			evt, buildErr := p.OutboxBuilder(result)
-			if buildErr != nil {
-				return buildErr
-			}
-			if evt != nil {
-				if _, enqErr := r.outbox.enqueue(txCtx, tx, *evt); enqErr != nil {
-					return enqErr
-				}
-			}
-		}
+		result = entry
 		return nil
 	})
 	if err != nil {
 		return domain.AttributeHistoryEntry{}, err
+	}
+	return result, nil
+}
+
+func (r *RegistryRepo) appendAttributeHistoryTx(
+	txCtx context.Context,
+	tx pgx.Tx,
+	identity domain.CharacterIdentity,
+	p AppendHistoryParams,
+	effectiveAt time.Time,
+) (domain.AttributeHistoryEntry, error) {
+	activeLiveGroupID, err := loadActiveLiveGroupID(txCtx, tx, p.CharacterID)
+	if err != nil {
+		return domain.AttributeHistoryEntry{}, err
+	}
+
+	var priorRh bool
+	if identity.Gender == domain.GenderFemale {
+		priorRh, err = loadFemaleRhSensitized(txCtx, tx, p.CharacterID)
+		if err != nil {
+			return domain.AttributeHistoryEntry{}, err
+		}
+	}
+
+	var preg *domain.PregnancyRecord
+	if p.PregnancyID != nil {
+		loadedPreg, loadErr := loadPregnancyByID(txCtx, tx, *p.PregnancyID)
+		if loadErr != nil {
+			return domain.AttributeHistoryEntry{}, loadErr
+		}
+		preg = &loadedPreg
+	}
+
+	if valErr := domain.ValidateHistoryAppend(domain.AppendHistoryInput{
+		Identity:                     identity,
+		ActiveLiveGroupID:            activeLiveGroupID,
+		PriorRhSensitized:            priorRh,
+		Pregnancy:                    preg,
+		SourceGroupID:                p.SourceGroupID,
+		PregnancyID:                  p.PregnancyID,
+		EffectiveAtSim:               effectiveAt,
+		AttributeDomain:              p.AttributeDomain,
+		AttributeKey:                 p.AttributeKey,
+		PreviousValueJSON:            p.PreviousValueJSON,
+		NewValueJSON:                 p.NewValueJSON,
+		ChangeSource:                 p.ChangeSource,
+		IsReappearancePregnancyWrite: p.IsReappearancePregnancyWrite,
+		ServiceVersion:               p.ServiceVersion,
+	}); valErr != nil {
+		return domain.AttributeHistoryEntry{}, valErr
+	}
+
+	historyID, err := uuid.NewV7()
+	if err != nil {
+		return domain.AttributeHistoryEntry{}, fmt.Errorf("generate attribute history uuidv7: %w", err)
+	}
+
+	var prevEnc []byte
+	if len(p.PreviousValueJSON) > 0 {
+		prevEnc, err = r.keyRing.Seal(txCtx, historyValueAAD("previous_value_enc", historyID, p.CharacterID, p.AttributeKey, effectiveAt), p.PreviousValueJSON)
+		if err != nil {
+			return domain.AttributeHistoryEntry{}, fmt.Errorf("seal previous_value_enc: %w", err)
+		}
+	}
+	newEnc, err := r.keyRing.Seal(txCtx, historyValueAAD("new_value_enc", historyID, p.CharacterID, p.AttributeKey, effectiveAt), p.NewValueJSON)
+	if err != nil {
+		return domain.AttributeHistoryEntry{}, fmt.Errorf("seal new_value_enc: %w", err)
+	}
+
+	const insertSQL = `
+		INSERT INTO character_registry.character_attribute_history (
+			id, character_id, source_group_id, pregnancy_id, effective_at_sim,
+			attribute_domain, attribute_key, previous_value_enc, new_value_enc,
+			change_source, is_reappearance_pregnancy_write, service_version
+		)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+		RETURNING recorded_at
+	`
+	var recordedAt time.Time
+	if scanErr := tx.QueryRow(
+		txCtx,
+		insertSQL,
+		historyID,
+		p.CharacterID,
+		p.SourceGroupID,
+		p.PregnancyID,
+		effectiveAt,
+		string(p.AttributeDomain),
+		p.AttributeKey,
+		prevEnc,
+		newEnc,
+		string(p.ChangeSource),
+		p.IsReappearancePregnancyWrite,
+		p.ServiceVersion,
+	).Scan(&recordedAt); scanErr != nil {
+		return domain.AttributeHistoryEntry{}, fmt.Errorf("insert character_attribute_history: %w", mapPGError(scanErr))
+	}
+
+	if syncErr := syncFrontierAfterAppend(txCtx, tx, identity, p, effectiveAt); syncErr != nil {
+		return domain.AttributeHistoryEntry{}, syncErr
+	}
+
+	result := domain.AttributeHistoryEntry{
+		ID:                           historyID,
+		CharacterID:                  p.CharacterID,
+		SourceGroupID:                p.SourceGroupID,
+		PregnancyID:                  p.PregnancyID,
+		EffectiveAtSim:               effectiveAt,
+		AttributeDomain:              p.AttributeDomain,
+		AttributeKey:                 p.AttributeKey,
+		PreviousValueJSON:            p.PreviousValueJSON,
+		NewValueJSON:                 p.NewValueJSON,
+		ChangeSource:                 p.ChangeSource,
+		IsReappearancePregnancyWrite: p.IsReappearancePregnancyWrite,
+		ServiceVersion:               p.ServiceVersion,
+		RecordedAt:                   recordedAt.UTC(),
+	}
+
+	if p.OutboxBuilder != nil {
+		evt, buildErr := p.OutboxBuilder(result)
+		if buildErr != nil {
+			return domain.AttributeHistoryEntry{}, buildErr
+		}
+		if evt != nil {
+			if _, enqErr := r.outbox.enqueue(txCtx, tx, *evt); enqErr != nil {
+				return domain.AttributeHistoryEntry{}, enqErr
+			}
+		}
 	}
 	return result, nil
 }
@@ -249,129 +264,148 @@ func (r *RegistryRepo) LoadCharacterStateInput(ctx context.Context, p LoadStateP
 		return domain.StateReconstructionInput{}, fmt.Errorf("%w: at_sim must be set", domain.ErrInvalidArgument)
 	}
 
-	cutoff := p.AtSim.UTC().Truncate(time.Microsecond)
 	var out domain.StateReconstructionInput
-
 	err := withTx(ctx, r.pool, pgx.RepeatableRead, func(txCtx context.Context, tx pgx.Tx) error {
-		identity, err := r.loadCharacterIdentityTx(txCtx, tx, p.CharacterID, false)
-		if err != nil {
-			return err
-		}
-		if pErr := attachParents(txCtx, tx, &identity); pErr != nil {
-			return pErr
-		}
-
-		activeLiveGroupID, err := loadActiveLiveGroupID(txCtx, tx, p.CharacterID)
-		if err != nil {
-			return err
-		}
-
-		history, err := r.loadHistoryUpTo(txCtx, tx, p.CharacterID, cutoff)
-		if err != nil {
-			return err
-		}
-
-		pregnancies, err := loadPregnanciesUpTo(txCtx, tx, p.CharacterID, cutoff)
-		if err != nil {
-			return err
-		}
-
-		health, err := loadHealthProfile(txCtx, tx, p.CharacterID)
-		if err != nil {
-			return err
-		}
-
-		intercourse, err := loadIntercourseProfile(txCtx, tx, p.CharacterID)
-		if err != nil {
-			return err
-		}
-
-		var (
-			femaleRepro *domain.FemaleReproductiveProfile
-			maleRepro   *domain.MaleReproductiveProfile
-			breastProf  *domain.BreastProfile
-			cycles      []domain.MenstruationCycle
-			ejacs       []time.Time
-		)
-		if identity.Gender == domain.GenderFemale {
-			femaleRepro, err = loadFemaleProfile(txCtx, tx, p.CharacterID)
-			if err != nil {
-				return err
-			}
-			breastProf, err = r.loadBreastProfile(txCtx, tx, p.CharacterID)
-			if err != nil {
-				return err
-			}
-			cycles, err = loadCyclesUpTo(txCtx, tx, p.CharacterID, domain.SimDateFromTimeUTC(cutoff))
-			if err != nil {
-				return err
-			}
-		} else {
-			maleRepro, err = r.loadMaleProfile(txCtx, tx, p.CharacterID)
-			if err != nil {
-				return err
-			}
-			ejacs, err = loadEjaculationsUpTo(txCtx, tx, p.CharacterID, cutoff)
-			if err != nil {
-				return err
-			}
-		}
-
-		drugs, err := loadDrugsUpTo(txCtx, tx, p.CharacterID, cutoff)
-		if err != nil {
-			return err
-		}
-
-		var bonds []domain.PartnerBond
-		var checkpoint *domain.GroupDesireCheckpoint
-		if p.GroupID != nil {
-			bonds, err = loadPartnerBondsUpTo(txCtx, tx, *p.GroupID, p.CharacterID, cutoff)
-			if err != nil {
-				return err
-			}
-			checkpoint, err = loadGroupDesireCheckpoint(txCtx, tx, *p.GroupID, p.CharacterID)
-			if err != nil {
-				return err
-			}
-		}
-
-		var genome *domain.GenomeSummary
-		if p.IncludeGenomeDigest {
-			genome, err = r.loadGenomeSummary(txCtx, tx, p.CharacterID)
-			if err != nil {
-				return err
-			}
-		}
-
-		out = domain.StateReconstructionInput{
-			Identity:              identity,
-			AtSim:                 cutoff,
-			GroupID:               p.GroupID,
-			ActiveLiveGroupID:     activeLiveGroupID,
-			DiscoveryMode:         p.DiscoveryMode,
-			IncludeGenomeDigest:   p.IncludeGenomeDigest,
-			Genome:                genome,
-			BaselineHealth:        health,
-			BaselineIntercourse:   intercourse,
-			BaselineFemaleRepro:   femaleRepro,
-			BaselineMaleRepro:     maleRepro,
-			BaselineBreast:        breastProf,
-			History:               history,
-			Pregnancies:           pregnancies,
-			MenstruationCycles:    cycles,
-			MedicalDrugs:          drugs,
-			PartnerBonds:          bonds,
-			GroupDesireCheckpoint: checkpoint,
-			EjaculationTimestamps: ejacs,
-			DesireCurveVersion:    p.DesireCurveVersion,
-			MammaryCurveVersion:   p.MammaryCurveVersion,
-		}
-		return nil
+		var loadErr error
+		out, loadErr = r.loadCharacterStateInputTx(txCtx, tx, p, false, false)
+		return loadErr
 	})
 	if err != nil {
 		return domain.StateReconstructionInput{}, err
 	}
 	return out, nil
+}
+
+func (r *RegistryRepo) loadCharacterStateInputTx(
+	txCtx context.Context,
+	tx pgx.Tx,
+	p LoadStateParams,
+	forUpdate bool,
+	includeFutureObstetrics bool,
+) (domain.StateReconstructionInput, error) {
+	cutoff := p.AtSim.UTC().Truncate(time.Microsecond)
+	identity, err := r.loadCharacterIdentityTx(txCtx, tx, p.CharacterID, forUpdate)
+	if err != nil {
+		return domain.StateReconstructionInput{}, err
+	}
+	if pErr := attachParents(txCtx, tx, &identity); pErr != nil {
+		return domain.StateReconstructionInput{}, pErr
+	}
+
+	activeLiveGroupID, err := loadActiveLiveGroupID(txCtx, tx, p.CharacterID)
+	if err != nil {
+		return domain.StateReconstructionInput{}, err
+	}
+
+	history, err := r.loadHistoryUpTo(txCtx, tx, p.CharacterID, cutoff)
+	if err != nil {
+		return domain.StateReconstructionInput{}, err
+	}
+
+	var pregnancies []domain.PregnancyRecord
+	if includeFutureObstetrics {
+		pregnancies, err = loadAllPregnancies(txCtx, tx, p.CharacterID)
+	} else {
+		pregnancies, err = loadPregnanciesUpTo(txCtx, tx, p.CharacterID, cutoff)
+	}
+	if err != nil {
+		return domain.StateReconstructionInput{}, err
+	}
+
+	health, err := loadHealthProfile(txCtx, tx, p.CharacterID)
+	if err != nil {
+		return domain.StateReconstructionInput{}, err
+	}
+
+	intercourse, err := loadIntercourseProfile(txCtx, tx, p.CharacterID)
+	if err != nil {
+		return domain.StateReconstructionInput{}, err
+	}
+
+	var (
+		femaleRepro *domain.FemaleReproductiveProfile
+		maleRepro   *domain.MaleReproductiveProfile
+		breastProf  *domain.BreastProfile
+		cycles      []domain.MenstruationCycle
+		ejacs       []time.Time
+	)
+	if identity.Gender == domain.GenderFemale {
+		femaleRepro, err = loadFemaleProfile(txCtx, tx, p.CharacterID)
+		if err != nil {
+			return domain.StateReconstructionInput{}, err
+		}
+		breastProf, err = r.loadBreastProfile(txCtx, tx, p.CharacterID)
+		if err != nil {
+			return domain.StateReconstructionInput{}, err
+		}
+		if includeFutureObstetrics {
+			cycles, err = loadAllCycles(txCtx, tx, p.CharacterID)
+		} else {
+			cycles, err = loadCyclesUpTo(txCtx, tx, p.CharacterID, domain.SimDateFromTimeUTC(cutoff))
+		}
+		if err != nil {
+			return domain.StateReconstructionInput{}, err
+		}
+	} else {
+		maleRepro, err = r.loadMaleProfile(txCtx, tx, p.CharacterID)
+		if err != nil {
+			return domain.StateReconstructionInput{}, err
+		}
+		ejacs, err = loadEjaculationsUpTo(txCtx, tx, p.CharacterID, cutoff)
+		if err != nil {
+			return domain.StateReconstructionInput{}, err
+		}
+	}
+
+	drugs, err := loadDrugsUpTo(txCtx, tx, p.CharacterID, cutoff)
+	if err != nil {
+		return domain.StateReconstructionInput{}, err
+	}
+
+	var bonds []domain.PartnerBond
+	var checkpoint *domain.GroupDesireCheckpoint
+	if p.GroupID != nil {
+		bonds, err = loadPartnerBondsUpTo(txCtx, tx, *p.GroupID, p.CharacterID, cutoff)
+		if err != nil {
+			return domain.StateReconstructionInput{}, err
+		}
+		checkpoint, err = loadGroupDesireCheckpoint(txCtx, tx, *p.GroupID, p.CharacterID)
+		if err != nil {
+			return domain.StateReconstructionInput{}, err
+		}
+	}
+
+	var genome *domain.GenomeSummary
+	if p.IncludeGenomeDigest {
+		genome, err = r.loadGenomeSummary(txCtx, tx, p.CharacterID)
+		if err != nil {
+			return domain.StateReconstructionInput{}, err
+		}
+	}
+
+	return domain.StateReconstructionInput{
+		Identity:              identity,
+		AtSim:                 cutoff,
+		GroupID:               p.GroupID,
+		ActiveLiveGroupID:     activeLiveGroupID,
+		DiscoveryMode:         p.DiscoveryMode,
+		IncludeGenomeDigest:   p.IncludeGenomeDigest,
+		Genome:                genome,
+		BaselineHealth:        health,
+		BaselineIntercourse:   intercourse,
+		BaselineFemaleRepro:   femaleRepro,
+		BaselineMaleRepro:     maleRepro,
+		BaselineBreast:        breastProf,
+		History:               history,
+		Pregnancies:           pregnancies,
+		MenstruationCycles:    cycles,
+		MedicalDrugs:          drugs,
+		PartnerBonds:          bonds,
+		GroupDesireCheckpoint: checkpoint,
+		EjaculationTimestamps: ejacs,
+		DesireCurveVersion:    p.DesireCurveVersion,
+		MammaryCurveVersion:   p.MammaryCurveVersion,
+	}, nil
 }
 
 // CreateCharacterParams carries typed initial identity and profile data for
@@ -900,7 +934,7 @@ func (r *RegistryRepo) loadHistoryUpTo(ctx context.Context, tx pgx.Tx, charID uu
 }
 
 func loadPregnanciesUpTo(ctx context.Context, tx pgx.Tx, motherID uuid.UUID, cutoff time.Time) ([]domain.PregnancyRecord, error) {
-	rows, err := tx.Query(ctx, `
+	return queryPregnancies(ctx, tx, `
 		SELECT p.id, p.child_character_id, p.mother_id, sr.male_character_id, p.group_id,
 		       p.simulation_run_id, p.gestation_cohort_id, p.outcome, p.loss_stage,
 		       p.gestational_age_days, p.is_clinically_recognized, p.risk_band,
@@ -911,6 +945,24 @@ func loadPregnanciesUpTo(ctx context.Context, tx pgx.Tx, motherID uuid.UUID, cut
 		WHERE p.mother_id = $1 AND p.started_at_sim <= $2
 		ORDER BY p.started_at_sim ASC, p.id ASC
 	`, motherID, cutoff)
+}
+
+func loadAllPregnancies(ctx context.Context, tx pgx.Tx, motherID uuid.UUID) ([]domain.PregnancyRecord, error) {
+	return queryPregnancies(ctx, tx, `
+		SELECT p.id, p.child_character_id, p.mother_id, sr.male_character_id, p.group_id,
+		       p.simulation_run_id, p.gestation_cohort_id, p.outcome, p.loss_stage,
+		       p.gestational_age_days, p.is_clinically_recognized, p.risk_band,
+		       p.primary_cause_category, p.started_at_sim, p.resolved_at_sim,
+		       p.recovery_end_sim, p.is_reappearance_pregnancy, p.service_version
+		FROM character_registry.pregnancies p
+		JOIN character_registry.simulation_runs sr ON sr.id = p.simulation_run_id
+		WHERE p.mother_id = $1
+		ORDER BY p.started_at_sim ASC, p.id ASC
+	`, motherID)
+}
+
+func queryPregnancies(ctx context.Context, tx pgx.Tx, sqlQuery string, args ...any) ([]domain.PregnancyRecord, error) {
+	rows, err := tx.Query(ctx, sqlQuery, args...)
 	if err != nil {
 		return nil, fmt.Errorf("query pregnancies: %w", mapPGError(err))
 	}
@@ -1119,12 +1171,25 @@ func (r *RegistryRepo) loadBreastProfile(ctx context.Context, tx pgx.Tx, charID 
 }
 
 func loadCyclesUpTo(ctx context.Context, tx pgx.Tx, charID uuid.UUID, atDate domain.SimDate) ([]domain.MenstruationCycle, error) {
-	rows, err := tx.Query(ctx, `
+	return queryCycles(ctx, tx, `
 		SELECT id, character_id, start_date, end_date, ovulation_date, ovulated_egg_cell_id, cycle_source
 		FROM character_registry.menstruation_cycles
 		WHERE character_id = $1 AND start_date <= $2
 		ORDER BY start_date ASC
 	`, charID, atDate.ToTimeUTC())
+}
+
+func loadAllCycles(ctx context.Context, tx pgx.Tx, charID uuid.UUID) ([]domain.MenstruationCycle, error) {
+	return queryCycles(ctx, tx, `
+		SELECT id, character_id, start_date, end_date, ovulation_date, ovulated_egg_cell_id, cycle_source
+		FROM character_registry.menstruation_cycles
+		WHERE character_id = $1
+		ORDER BY start_date ASC
+	`, charID)
+}
+
+func queryCycles(ctx context.Context, tx pgx.Tx, sqlQuery string, args ...any) ([]domain.MenstruationCycle, error) {
+	rows, err := tx.Query(ctx, sqlQuery, args...)
 	if err != nil {
 		return nil, fmt.Errorf("query menstruation_cycles: %w", mapPGError(err))
 	}

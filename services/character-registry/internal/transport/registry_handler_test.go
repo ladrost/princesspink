@@ -5,6 +5,7 @@ package transport
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -18,6 +19,7 @@ import (
 	"github.com/ladrost/princesspink/libs/uuid"
 	svccfg "github.com/ladrost/princesspink/services/character-registry/internal/config"
 	"github.com/ladrost/princesspink/services/character-registry/internal/domain"
+	"github.com/ladrost/princesspink/services/character-registry/internal/refdata"
 	"github.com/ladrost/princesspink/services/character-registry/internal/repository"
 	"github.com/ladrost/princesspink/services/character-registry/internal/service"
 )
@@ -36,6 +38,65 @@ func (f *fakeRegistryStore) LoadCharacterStateInput(_ context.Context, _ reposit
 
 func (f *fakeRegistryStore) AppendAttributeHistory(_ context.Context, _ repository.AppendHistoryParams) (domain.AttributeHistoryEntry, error) {
 	return domain.AttributeHistoryEntry{}, nil
+}
+
+func (f *fakeRegistryStore) LoadAndVerifyEraAlive(_ context.Context, _, _, _ uuid.UUID, _ domain.SimDate) (domain.EligibilityVerdict, error) {
+	return domain.EligibilityVerdict{Eligible: true}, f.err
+}
+
+func (f *fakeRegistryStore) LoadAndVerifyUnownedNPC(_ context.Context, _, _ uuid.UUID, _ domain.SimDate, _ *uuid.UUID, _ bool, _ int) (domain.EligibilityVerdict, error) {
+	return domain.EligibilityVerdict{Eligible: true}, f.err
+}
+
+func (f *fakeRegistryStore) ListOwnedCharacters(_ context.Context, _ uuid.UUID, _ *domain.SimDate, _ *uuid.UUID, _ bool, _ string, _ int) ([]domain.PlayerCharacterListItem, string, bool, error) {
+	return []domain.PlayerCharacterListItem{{Identity: f.input.Identity, EraEligible: true}}, "", false, f.err
+}
+
+func (f *fakeRegistryStore) ValidateFemaleWindowLocked(_ context.Context, _ repository.ValidateFemaleWindowParams) (domain.ValidateFemaleWindowResult, error) {
+	return domain.ValidateFemaleWindowResult{Eligible: true, AvailableEggCount: 50}, f.err
+}
+
+func (f *fakeRegistryStore) ValidateSimulationPairLocked(_ context.Context, _ repository.ValidatePairParams, _ *refdata.LoadedDatasets) (domain.ValidateSimulationPairResult, error) {
+	return domain.ValidateSimulationPairResult{Valid: true, FemaleBiologicalWindowEligible: true}, f.err
+}
+
+func (f *fakeRegistryStore) LoadDesireEvaluationPair(_ context.Context, _ repository.LoadStateParams, _ *uuid.UUID) (repository.DesirePairInputs, error) {
+	return repository.DesirePairInputs{Character: f.input}, f.err
+}
+
+func (f *fakeRegistryStore) ApplyWeightAdjustment(_ context.Context, p repository.ApplyWeightParams) (repository.ApplyWeightResult, error) {
+	return repository.ApplyWeightResult{WeightKG: p.NewWeightKG, UpdatedAtSim: p.AtSim}, f.err
+}
+
+func (f *fakeRegistryStore) ApplyHealthAdjustment(_ context.Context, _ repository.ApplyHealthParams) (repository.ApplyHealthResult, error) {
+	return repository.ApplyHealthResult{Health: domain.HealthProfile{HeartHealth: "HEALTHY_SPORTY"}}, f.err
+}
+
+func (f *fakeRegistryStore) ToggleMedicalDrug(_ context.Context, p repository.ToggleDrugParams) (repository.ToggleDrugResult, error) {
+	return repository.ToggleDrugResult{Drug: domain.MedicalDrugInterval{DrugCode: p.DrugCode, IsActive: p.Active, StartedAtSim: p.AtSim}}, f.err
+}
+
+func (f *fakeRegistryStore) ClaimUnownedNPC(_ context.Context, _ repository.ClaimNPCParams) (repository.ClaimNPCResult, error) {
+	return repository.ClaimNPCResult{Character: f.input.Identity, ClaimStatus: "CLAIMED"}, f.err
+}
+
+func (f *fakeRegistryStore) ResolveOwnershipAgreement(_ context.Context, p repository.ResolveAgreementParams) (repository.ResolveAgreementResult, error) {
+	return repository.ResolveAgreementResult{
+		Agreement: domain.OwnershipAgreement{ID: p.AgreementID, ChildCharacterID: f.input.Identity.ID, Status: domain.AgreementStatusAgreed},
+		Child:     f.input.Identity,
+	}, f.err
+}
+
+func (f *fakeRegistryStore) ListOwnershipAgreements(_ context.Context, _ uuid.UUID, _ *domain.OwnershipAgreementStatus, _ string, _ int) ([]domain.OwnershipAgreement, string, bool, error) {
+	return []domain.OwnershipAgreement{{ChildCharacterID: f.input.Identity.ID, Status: domain.AgreementStatusPending}}, "", false, f.err
+}
+
+func (f *fakeRegistryStore) CollectUserDataExport(_ context.Context, userID uuid.UUID, _ time.Time) (domain.UserDataExport, error) {
+	return domain.UserDataExport{UserID: userID.String(), OwnedCharacters: []domain.ExportOwnedCharacter{{CharacterID: f.input.Identity.ID.String()}}}, f.err
+}
+
+func (f *fakeRegistryStore) ApplyUserErasure(_ context.Context, _ uuid.UUID, _ time.Time, _ func(repository.CancelledTransferRef) (*domain.OutboxEvent, error)) (domain.ErasureResult, error) {
+	return domain.ErasureResult{}, f.err
 }
 
 func mustTestUUID(t *testing.T) uuid.UUID {
@@ -417,6 +478,144 @@ func TestConverterFullSnapshotAndErrorMapping(t *testing.T) {
 	_ = toProtoCreationSource(domain.CreationSourcePlayerGroupJoin)
 	_ = toProtoLifecycleState(domain.LifecycleConceived)
 	_ = toProtoLifecycleState(domain.LifecycleDeceased)
+}
+
+func TestRegistryHandlerPhase2RPCs(t *testing.T) {
+	t.Parallel()
+
+	refDir := filepath.Join("..", "..", "..", "..", "data", "refdata")
+	ds, err := refdata.LoadAndVerify(context.Background(), filepath.Join(refDir, "manifest.json"), filepath.Join(refDir, "desire_reference_curves.sqlite"), filepath.Join(refDir, "mammary_reference_curves.sqlite"))
+	if err != nil {
+		t.Fatalf("LoadAndVerify: %v", err)
+	}
+
+	charID := mustTestUUID(t)
+	partnerID := mustTestUUID(t)
+	groupID := mustTestUUID(t)
+	userID := mustTestUUID(t)
+	agrID := mustTestUUID(t)
+	corrID := mustTestUUID(t)
+	atSim := time.Date(1955, 6, 1, 14, 0, 0, 0, time.UTC)
+
+	store := &fakeRegistryStore{
+		input: domain.StateReconstructionInput{
+			Identity: domain.CharacterIdentity{
+				ID:                   charID,
+				OwnerUserID:          &userID,
+				CreationSource:       domain.CreationSourceSystemSeed,
+				Name:                 "Arthur",
+				Gender:               domain.GenderMale,
+				BloodType:            domain.BloodTypeAPos,
+				LifecycleState:       domain.LifecycleAlive,
+				LifeSimulationStatus: domain.LifeSimulationStatusLiveSimulating,
+				DateOfBirth:          &domain.SimDate{Year: 1930, Month: 1, Day: 1},
+			},
+			AtSim: atSim,
+			BaselineIntercourse: &domain.IntercourseProfile{
+				FertilityScore:           85,
+				DesirePointsMax:          40,
+				DesirePointsCurrent:      20,
+				DesireGeneticTemperament: 1.0,
+				LastDesireUpdatedAtSim:   atSim.Add(-time.Hour),
+			},
+			BaselineMaleRepro: &domain.MaleReproductiveProfile{
+				DateOfFirstFertility: &domain.SimDate{Year: 1944, Month: 1, Day: 1},
+				ErectionQuality:      85,
+			},
+		},
+	}
+
+	svc, err := service.NewRegistryService(store, ds, nil, "0.2.0")
+	if err != nil {
+		t.Fatalf("NewRegistryService: %v", err)
+	}
+	handler, err := newRegistryHandler(svc)
+	if err != nil {
+		t.Fatalf("newRegistryHandler: %v", err)
+	}
+
+	gmActor := &commonv1.ActorContext{UserId: &commonv1.Uuid{Value: userID.String()}, Role: commonv1.Role_ROLE_GAME_MASTER, CorrelationId: &commonv1.Uuid{Value: corrID.String()}}
+	playerActor := &commonv1.ActorContext{UserId: &commonv1.Uuid{Value: userID.String()}, Role: commonv1.Role_ROLE_PLAYER, CorrelationId: &commonv1.Uuid{Value: corrID.String()}}
+	simDatePB := &commonv1.SimDate{Year: 1955, Month: 6, Day: 1}
+
+	if r, rErr := handler.ListPlayerCharacters(context.Background(), &characterv1.ListPlayerCharactersRequest{Actor: playerActor, ReferenceSimDate: simDatePB}); rErr != nil || len(r.GetCharacters()) != 1 {
+		t.Fatalf("ListPlayerCharacters: r=%+v err=%v", r, rErr)
+	}
+	if r, rErr := handler.VerifyEraAliveOwnedCharacter(context.Background(), &characterv1.VerifyEraAliveOwnedCharacterRequest{
+		GroupId: &commonv1.Uuid{Value: groupID.String()}, OwnerUserId: &commonv1.Uuid{Value: userID.String()}, CharacterId: &commonv1.Uuid{Value: charID.String()}, ReferenceSimDate: simDatePB,
+	}); rErr != nil || !r.GetEligible() {
+		t.Fatalf("VerifyEraAliveOwnedCharacter: r=%+v err=%v", r, rErr)
+	}
+	if r, rErr := handler.VerifyUnownedNpcEligible(context.Background(), &characterv1.VerifyUnownedNpcEligibleRequest{
+		GroupId: &commonv1.Uuid{Value: groupID.String()}, CharacterId: &commonv1.Uuid{Value: charID.String()}, ReferenceSimDate: simDatePB,
+	}); rErr != nil || !r.GetEligible() {
+		t.Fatalf("VerifyUnownedNpcEligible: r=%+v err=%v", r, rErr)
+	}
+	if r, rErr := handler.ValidateSimulationPairAndTimelines(context.Background(), &characterv1.ValidateSimulationPairAndTimelinesRequest{
+		Actor: gmActor, Scope: commonv1.SimulationScope_SIMULATION_SCOPE_GROUP, GroupId: &commonv1.Uuid{Value: groupID.String()},
+		MaleCharacterId: &commonv1.Uuid{Value: charID.String()}, FemaleCharacterId: &commonv1.Uuid{Value: partnerID.String()},
+		SimulatedAtSim: timestamppb.New(atSim), Protection: characterv1.EncounterProtection_ENCOUNTER_PROTECTION_NONE,
+	}); rErr != nil || !r.GetValid() {
+		t.Fatalf("ValidateSimulationPairAndTimelines: r=%+v err=%v", r, rErr)
+	}
+	if r, rErr := handler.ValidateFemaleBiologicalWindow(context.Background(), &characterv1.ValidateFemaleBiologicalWindowRequest{
+		MotherId: &commonv1.Uuid{Value: charID.String()}, CandidateConceptionSim: timestamppb.New(atSim),
+		ProjectedBirthDate: &commonv1.SimDate{Year: 1956, Month: 3, Day: 1}, ProjectedRecoveryEndSim: timestamppb.New(atSim.Add(320 * 24 * time.Hour)),
+	}); rErr != nil || !r.GetEligible() {
+		t.Fatalf("ValidateFemaleBiologicalWindow: r=%+v err=%v", r, rErr)
+	}
+	if r, rErr := handler.EvaluateDesireState(context.Background(), &characterv1.EvaluateDesireStateRequest{
+		Actor: playerActor, CharacterId: &commonv1.Uuid{Value: charID.String()}, AtSim: timestamppb.New(atSim),
+	}); rErr != nil || r.GetDesireSnapshot().GetCurrentDp() <= 0 {
+		t.Fatalf("EvaluateDesireState: r=%+v err=%v", r, rErr)
+	}
+	if r, rErr := handler.ApplyWeightAdjustment(context.Background(), &characterv1.ApplyWeightAdjustmentRequest{
+		Actor: gmActor, GroupId: &commonv1.Uuid{Value: groupID.String()}, CharacterId: &commonv1.Uuid{Value: charID.String()},
+		NewWeightKg: 75.0, Reason: "Gradual conditioning", AtSim: timestamppb.New(atSim),
+	}); rErr != nil || r.GetAnthropometrics().GetWeightKg() != 75.0 {
+		t.Fatalf("ApplyWeightAdjustment: r=%+v err=%v", r, rErr)
+	}
+	if r, rErr := handler.ApplyHealthAdjustment(context.Background(), &characterv1.ApplyHealthAdjustmentRequest{
+		Actor: playerActor, GroupId: &commonv1.Uuid{Value: groupID.String()}, CharacterId: &commonv1.Uuid{Value: charID.String()},
+		IndicatorCode: characterv1.HealthIndicatorCode_HEALTH_INDICATOR_CODE_HEART_HEALTH, NewValue: "HEALTHY_SPORTY",
+		Reason: "Cardio endurance routine", AtSim: timestamppb.New(atSim),
+	}); rErr != nil || r.GetHealth() == nil {
+		t.Fatalf("ApplyHealthAdjustment: r=%+v err=%v", r, rErr)
+	}
+	if r, rErr := handler.ToggleMedicalDrug(context.Background(), &characterv1.ToggleMedicalDrugRequest{
+		Actor: playerActor, GroupId: &commonv1.Uuid{Value: groupID.String()}, CharacterId: &commonv1.Uuid{Value: charID.String()},
+		DrugCode: characterv1.MedicalDrugCode_MEDICAL_DRUG_CODE_VIAGRA, Active: true, AtSim: timestamppb.New(atSim),
+	}); rErr != nil || !r.GetDrug().GetIsActive() {
+		t.Fatalf("ToggleMedicalDrug: r=%+v err=%v", r, rErr)
+	}
+	if r, rErr := handler.ClaimUnownedNpc(context.Background(), &characterv1.ClaimUnownedNpcRequest{
+		Actor: playerActor, TargetGroupId: &commonv1.Uuid{Value: groupID.String()}, CharacterId: &commonv1.Uuid{Value: charID.String()}, ReferenceSimDate: simDatePB,
+	}); rErr != nil || r.GetClaimStatus() != "CLAIMED" {
+		t.Fatalf("ClaimUnownedNpc: r=%+v err=%v", r, rErr)
+	}
+	if r, rErr := handler.ResolveOwnershipAgreement(context.Background(), &characterv1.ResolveOwnershipAgreementRequest{
+		Actor: playerActor, AgreementId: &commonv1.Uuid{Value: agrID.String()}, Accept: true,
+	}); rErr != nil || r.GetAgreement().GetStatus() != characterv1.OwnershipAgreementStatus_OWNERSHIP_AGREEMENT_STATUS_AGREED {
+		t.Fatalf("ResolveOwnershipAgreement: r=%+v err=%v", r, rErr)
+	}
+	if r, rErr := handler.ListOwnershipAgreements(context.Background(), &characterv1.ListOwnershipAgreementsRequest{
+		Actor: playerActor, StatusFilter: characterv1.OwnershipAgreementStatus_OWNERSHIP_AGREEMENT_STATUS_PENDING,
+	}); rErr != nil || len(r.GetAgreements()) != 1 {
+		t.Fatalf("ListOwnershipAgreements: r=%+v err=%v", r, rErr)
+	}
+	if r, rErr := handler.CollectUserDataExport(context.Background(), &characterv1.CollectUserDataExportRequest{
+		UserId: &commonv1.Uuid{Value: userID.String()}, Role: commonv1.Role_ROLE_PLAYER,
+	}); rErr != nil || !r.GetHasData() {
+		t.Fatalf("CollectUserDataExport: r=%+v err=%v", r, rErr)
+	}
+
+	// Nil request guard coverage.
+	if _, err := handler.ValidateSimulationPairAndTimelines(context.Background(), nil); status.Code(err) != codes.InvalidArgument {
+		t.Fatalf("expected InvalidArgument on nil request, got %v", err)
+	}
+	if _, err := handler.CollectUserDataExport(context.Background(), nil); status.Code(err) != codes.InvalidArgument {
+		t.Fatalf("expected InvalidArgument on nil CollectUserDataExport, got %v", err)
+	}
 }
 
 func assertProtoEnumAll[In any, Out comparable](t *testing.T, fn func(In) Out, vals []In) {

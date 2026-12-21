@@ -12,24 +12,31 @@ import (
 	"github.com/ladrost/princesspink/services/character-registry/internal/repository"
 )
 
-// RegistryService coordinates canonical character point-in-time reconstruction
-// and append-only temporal ledger mutations with transactional
+// RegistryService coordinates canonical character point-in-time reconstruction,
+// Phase 2 biological window & simulation pair validators, lazy Desire Points +
+// breast visual affinity evaluation, LIVE_PRIMARY adjustments, NPC/custody
+// ownership workflows, GDPR Art. 15/20 exports, and transactional
 // SIMULATION_LIFECYCLE outbox emission.
 type RegistryService struct {
 	store          RegistryStore
 	refData        *refdata.LoadedDatasets
 	notifier       OutboxNotifier
+	authz          Authorizer
+	groupPolicy    GroupPolicyClient
+	clock          Clock
+	requireGMMFA   bool
 	serviceVersion string
 }
 
 // NewRegistryService constructs a [RegistryService] backed by store, verified
-// read-only SQLite reference datasets (optional for unit tests), optional
-// outbox relay notifier, and embedded serviceVersion.
+// read-only SQLite reference datasets (optional for baseline unit tests),
+// optional outbox relay notifier, embedded serviceVersion, and optional [Option]s.
 func NewRegistryService(
 	store RegistryStore,
 	datasets *refdata.LoadedDatasets,
 	notifier OutboxNotifier,
 	serviceVersion string,
+	opts ...Option,
 ) (*RegistryService, error) {
 	if store == nil {
 		return nil, fmt.Errorf("%w: registry store must not be nil", domain.ErrInvalidArgument)
@@ -38,12 +45,21 @@ func NewRegistryService(
 	if ver == "" {
 		ver = "0.1.0-dev"
 	}
-	return &RegistryService{
+	svc := &RegistryService{
 		store:          store,
 		refData:        datasets,
 		notifier:       notifier,
+		authz:          localRBACAuthorizer{},
+		groupPolicy:    DefaultGroupPolicyClient{},
+		clock:          systemClock{},
 		serviceVersion: ver,
-	}, nil
+	}
+	for _, opt := range opts {
+		if opt != nil {
+			opt(svc)
+		}
+	}
+	return svc, nil
 }
 
 // ServiceVersion returns the embedded character-registry SemVer string.
@@ -54,20 +70,18 @@ func (s *RegistryService) ServiceVersion() string {
 // GetCharacterStateAtSimTick reconstructs canonical character state at
 // p.AtSim, enforcing RBAC exclusions (SYSTEM_ADMIN single-role exclusivity and
 // SCIENTIST zero individual-character sheet access), §2.8.3 reappearance
-// pregnancy precedence, zero future-tick leakage, and REALISTIC_FOG masking.
+// pregnancy precedence, zero future-tick leakage, lazy Desire Points recovery
+// when SQLite curves are loaded, and REALISTIC_FOG masking.
 func (s *RegistryService) GetCharacterStateAtSimTick(
 	ctx context.Context,
 	p GetCharacterStateParams,
 ) (domain.CharacterStateSnapshot, error) {
-	if s == nil || s.store == nil {
-		return domain.CharacterStateSnapshot{}, fmt.Errorf("%w: registry service is not initialized", domain.ErrFailedPrecondition)
+	if err := s.ensureReady(); err != nil {
+		return domain.CharacterStateSnapshot{}, err
 	}
 	if p.Actor != nil {
-		switch p.Actor.Role {
-		case domain.RoleSystemAdmin:
-			return domain.CharacterStateSnapshot{}, fmt.Errorf("%w: SYSTEM_ADMIN cannot access character sheets (single-role exclusivity)", domain.ErrPermissionDenied)
-		case domain.RoleScientist:
-			return domain.CharacterStateSnapshot{}, fmt.Errorf("%w: SCIENTIST role is restricted to non-PII aggregate statistics only (ADR-0015)", domain.ErrPermissionDenied)
+		if err := ensureGameplayRole(p.Actor.Role); err != nil {
+			return domain.CharacterStateSnapshot{}, err
 		}
 	}
 	if p.CharacterID.IsNil() {
@@ -109,6 +123,13 @@ func (s *RegistryService) GetCharacterStateAtSimTick(
 	if snap.BreastProfile != nil && s.refData != nil {
 		snap.BreastProfile.DesireComfortFactor = float32(s.refData.ComfortFactorForAcheScore(snap.BreastProfile.BreastAcheScore))
 	}
+	if s.refData != nil && len(s.refData.BaseDPCurves) > 0 {
+		desireRes, dErr := domain.EvaluateDesireState(snap, input, nil, s.refData)
+		if dErr != nil {
+			return domain.CharacterStateSnapshot{}, dErr
+		}
+		snap.Desire = &desireRes.Snapshot
+	}
 	return snap, nil
 }
 
@@ -119,15 +140,12 @@ func (s *RegistryService) AppendAttributeHistory(
 	ctx context.Context,
 	cmd AppendHistoryCommand,
 ) (domain.AttributeHistoryEntry, error) {
-	if s == nil || s.store == nil {
-		return domain.AttributeHistoryEntry{}, fmt.Errorf("%w: registry service is not initialized", domain.ErrFailedPrecondition)
+	if err := s.ensureReady(); err != nil {
+		return domain.AttributeHistoryEntry{}, err
 	}
 	if cmd.Actor != nil {
-		switch cmd.Actor.Role {
-		case domain.RoleSystemAdmin:
-			return domain.AttributeHistoryEntry{}, fmt.Errorf("%w: SYSTEM_ADMIN cannot mutate character history", domain.ErrPermissionDenied)
-		case domain.RoleScientist:
-			return domain.AttributeHistoryEntry{}, fmt.Errorf("%w: SCIENTIST role is strictly read-only", domain.ErrPermissionDenied)
+		if err := ensureGameplayRole(cmd.Actor.Role); err != nil {
+			return domain.AttributeHistoryEntry{}, err
 		}
 	}
 
@@ -151,8 +169,32 @@ func (s *RegistryService) AppendAttributeHistory(
 		return domain.AttributeHistoryEntry{}, err
 	}
 
+	s.notifyOutbox()
+	return entry, nil
+}
+
+func (s *RegistryService) ensureReady() error {
+	if s == nil || s.store == nil {
+		return fmt.Errorf("%w: registry service is not initialized", domain.ErrFailedPrecondition)
+	}
+	return nil
+}
+
+func (s *RegistryService) notifyOutbox() {
 	if s.notifier != nil {
 		s.notifier.Notify()
 	}
-	return entry, nil
+}
+
+func ensureGameplayRole(role domain.Role) error {
+	switch role {
+	case domain.RolePlayer, domain.RoleGameMaster:
+		return nil
+	case domain.RoleSystemAdmin:
+		return fmt.Errorf("%w: SYSTEM_ADMIN is barred from gameplay and character access (single-role exclusivity)", domain.ErrPermissionDenied)
+	case domain.RoleScientist:
+		return fmt.Errorf("%w: SCIENTIST role is strictly read-only aggregate statistics only (ADR-0015)", domain.ErrPermissionDenied)
+	default:
+		return fmt.Errorf("%w: caller role %q is not authorized for character operations", domain.ErrPermissionDenied, role)
+	}
 }

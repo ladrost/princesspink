@@ -17,12 +17,20 @@ import (
 	commonv1 "github.com/ladrost/princesspink/libs/proto/gen/go/princesspink/common/v1"
 	"github.com/ladrost/princesspink/libs/uuid"
 	"github.com/ladrost/princesspink/services/character-registry/internal/domain"
+	"github.com/ladrost/princesspink/services/character-registry/internal/repository"
 )
 
 const (
-	subjectCharacterHistoryAppended = "character.history.appended"
-	serviceProducerName             = "character-registry"
-	eventSchemaVersion              = "v1"
+	subjectCharacterHistoryAppended   = "character.history.appended"
+	subjectCharacterWeightUpdated     = "character.weight.updated"
+	subjectCharacterHealthUpdated     = "character.health.updated"
+	subjectCharacterMedicationUpdated = "character.medication.updated"
+	subjectCharacterOwnershipClaimed  = "character.ownership.claimed"
+	subjectCharacterOwnershipAgreed   = "character.ownership.agreed"
+	subjectCharacterTransferCancelled = "character.transfer.cancelled"
+
+	serviceProducerName = "character-registry"
+	eventSchemaVersion  = "v1"
 )
 
 func buildHistoryAppendedOutboxEvent(
@@ -30,6 +38,145 @@ func buildHistoryAppendedOutboxEvent(
 	entry domain.AttributeHistoryEntry,
 	correlationID uuid.CorrelationID,
 	serviceVersion string,
+) (*domain.OutboxEvent, error) {
+	payloadMsg := &characterv1.CharacterHistoryAppendedEvent{
+		HistoryId:                    toProtoUUID(entry.ID),
+		CharacterId:                  toProtoUUID(entry.CharacterID),
+		SourceGroupId:                toProtoUUIDPtr(entry.SourceGroupID),
+		PregnancyId:                  toProtoUUIDPtr(entry.PregnancyID),
+		EffectiveAtSim:               timestamppb.New(entry.EffectiveAtSim.UTC()),
+		AttributeDomain:              ToProtoAttributeDomain(entry.AttributeDomain),
+		ChangeSource:                 ToProtoHistoryChangeSource(entry.ChangeSource),
+		IsReappearancePregnancyWrite: entry.IsReappearancePregnancyWrite,
+		RecordedAt:                   timestamppb.New(entry.RecordedAt.UTC()),
+	}
+	return buildEnvelopeEvent(ctx, subjectCharacterHistoryAppended, entry.SourceGroupID, correlationID, entry.RecordedAt.UTC(), serviceVersion, payloadMsg)
+}
+
+func buildWeightUpdatedOutboxEvent(
+	ctx context.Context,
+	groupID, charID uuid.UUID,
+	weightKG float32,
+	atSim time.Time,
+	correlationID uuid.CorrelationID,
+	serviceVersion string,
+) (*domain.OutboxEvent, error) {
+	payloadMsg := &characterv1.CharacterWeightUpdatedEvent{
+		CharacterId:  toProtoUUID(charID),
+		GroupId:      toProtoUUID(groupID),
+		WeightKg:     weightKG,
+		ChangeSource: characterv1.HistoryChangeSource_HISTORY_CHANGE_SOURCE_GM_ADJUSTMENT,
+		AtSim:        timestamppb.New(atSim.UTC()),
+	}
+	return buildEnvelopeEvent(ctx, subjectCharacterWeightUpdated, &groupID, correlationID, time.Now().UTC(), serviceVersion, payloadMsg)
+}
+
+func buildHealthUpdatedOutboxEvent(
+	ctx context.Context,
+	groupID, charID uuid.UUID,
+	code domain.HealthIndicatorCode,
+	actorRole domain.Role,
+	atSim time.Time,
+	correlationID uuid.CorrelationID,
+	serviceVersion string,
+) (*domain.OutboxEvent, error) {
+	changeSrc := characterv1.HistoryChangeSource_HISTORY_CHANGE_SOURCE_RP_LIFESTYLE
+	if actorRole == domain.RoleGameMaster {
+		changeSrc = characterv1.HistoryChangeSource_HISTORY_CHANGE_SOURCE_GM_ADJUSTMENT
+	}
+	payloadMsg := &characterv1.CharacterHealthUpdatedEvent{
+		CharacterId:   toProtoUUID(charID),
+		GroupId:       toProtoUUID(groupID),
+		IndicatorCode: toProtoHealthIndicatorCode(code),
+		ChangeSource:  changeSrc,
+		AtSim:         timestamppb.New(atSim.UTC()),
+	}
+	return buildEnvelopeEvent(ctx, subjectCharacterHealthUpdated, &groupID, correlationID, time.Now().UTC(), serviceVersion, payloadMsg)
+}
+
+func buildMedicationUpdatedOutboxEvent(
+	ctx context.Context,
+	groupID *uuid.UUID,
+	charID uuid.UUID,
+	code domain.MedicalDrugCode,
+	active bool,
+	atSim time.Time,
+	correlationID uuid.CorrelationID,
+	serviceVersion string,
+) (*domain.OutboxEvent, error) {
+	payloadMsg := &characterv1.CharacterMedicationUpdatedEvent{
+		CharacterId: toProtoUUID(charID),
+		GroupId:     toProtoUUIDPtr(groupID),
+		DrugCode:    toProtoMedicalDrugCode(code),
+		Active:      active,
+		AtSim:       timestamppb.New(atSim.UTC()),
+	}
+	return buildEnvelopeEvent(ctx, subjectCharacterMedicationUpdated, groupID, correlationID, time.Now().UTC(), serviceVersion, payloadMsg)
+}
+
+func buildOwnershipClaimedOutboxEvent(
+	ctx context.Context,
+	claimID, charID, claimantID, targetGroupID uuid.UUID,
+	replayImmutable bool,
+	claimedAt time.Time,
+	correlationID uuid.CorrelationID,
+	serviceVersion string,
+) (*domain.OutboxEvent, error) {
+	payloadMsg := &characterv1.CharacterOwnershipClaimedEvent{
+		ClaimId:         toProtoUUID(claimID),
+		CharacterId:     toProtoUUID(charID),
+		ClaimingUserId:  toProtoUUID(claimantID),
+		TargetGroupId:   toProtoUUID(targetGroupID),
+		ReplayImmutable: replayImmutable,
+		ClaimedAt:       timestamppb.New(claimedAt.UTC()),
+	}
+	return buildEnvelopeEvent(ctx, subjectCharacterOwnershipClaimed, &targetGroupID, correlationID, claimedAt.UTC(), serviceVersion, payloadMsg)
+}
+
+func buildOwnershipAgreedOutboxEvent(
+	ctx context.Context,
+	agreementID, charID, ownerUserID uuid.UUID,
+	originGroupID *uuid.UUID,
+	agreedAt time.Time,
+	correlationID uuid.CorrelationID,
+	serviceVersion string,
+) (*domain.OutboxEvent, error) {
+	payloadMsg := &characterv1.CharacterOwnershipAgreedEvent{
+		AgreementId:   toProtoUUID(agreementID),
+		CharacterId:   toProtoUUID(charID),
+		OwnerUserId:   toProtoUUID(ownerUserID),
+		OriginGroupId: toProtoUUIDPtr(originGroupID),
+		AgreedAt:      timestamppb.New(agreedAt.UTC()),
+	}
+	return buildEnvelopeEvent(ctx, subjectCharacterOwnershipAgreed, originGroupID, correlationID, agreedAt.UTC(), serviceVersion, payloadMsg)
+}
+
+func buildTransferCancelledOutboxEvent(
+	ctx context.Context,
+	ref repository.CancelledTransferRef,
+	closedAt time.Time,
+	correlationID uuid.CorrelationID,
+	serviceVersion string,
+) (*domain.OutboxEvent, error) {
+	payloadMsg := &characterv1.CharacterTransferCancelledEvent{
+		TransferId:         toProtoUUID(ref.TransferID),
+		CharacterId:        toProtoUUID(ref.CharacterID),
+		GroupId:            toProtoUUIDPtr(ref.GroupID),
+		FinalStatus:        characterv1.TransferStatus_TRANSFER_STATUS_CANCELLED, //nolint:misspell // Generated Protobuf enum uses double-L spelling.
+		CancellationReason: characterv1.TransferCancellationReason_TRANSFER_CANCELLATION_REASON_USER_INACTIVE,
+		ClosedAt:           timestamppb.New(closedAt.UTC()),
+	}
+	return buildEnvelopeEvent(ctx, subjectCharacterTransferCancelled, ref.GroupID, correlationID, closedAt.UTC(), serviceVersion, payloadMsg)
+}
+
+func buildEnvelopeEvent(
+	ctx context.Context,
+	subject string,
+	groupID *uuid.UUID,
+	correlationID uuid.CorrelationID,
+	occurredAt time.Time,
+	serviceVersion string,
+	payloadMsg proto.Message,
 ) (*domain.OutboxEvent, error) {
 	eventID, err := uuid.NewV7()
 	if err != nil {
@@ -43,42 +190,32 @@ func buildHistoryAppendedOutboxEvent(
 		}
 	}
 
-	payloadMsg := &characterv1.CharacterHistoryAppendedEvent{
-		HistoryId:                    toProtoUUID(entry.ID),
-		CharacterId:                  toProtoUUID(entry.CharacterID),
-		SourceGroupId:                toProtoUUIDPtr(entry.SourceGroupID),
-		PregnancyId:                  toProtoUUIDPtr(entry.PregnancyID),
-		EffectiveAtSim:               timestamppb.New(entry.EffectiveAtSim.UTC()),
-		AttributeDomain:              toProtoAttributeDomain(entry.AttributeDomain),
-		ChangeSource:                 toProtoHistoryChangeSource(entry.ChangeSource),
-		IsReappearancePregnancyWrite: entry.IsReappearancePregnancyWrite,
-		RecordedAt:                   timestamppb.New(entry.RecordedAt.UTC()),
-	}
-
 	anyPayload, err := anypb.New(payloadMsg)
 	if err != nil {
-		return nil, fmt.Errorf("marshal CharacterHistoryAppendedEvent Any: %w", err)
+		return nil, fmt.Errorf("marshal %s Any: %w", subject, err)
 	}
 
 	headers := map[string]string{
 		"X-Correlation-Id": corrID.String(),
 	}
-	otel.GetTextMapPropagator().Inject(ctx, propagation.MapCarrier(headers))
+	if ctx != nil {
+		otel.GetTextMapPropagator().Inject(ctx, propagation.MapCarrier(headers))
+	}
 
-	occurred := entry.RecordedAt.UTC()
+	occurred := occurredAt.UTC()
 	if occurred.IsZero() {
 		occurred = time.Now().UTC()
 	}
 
 	envelope := &commonv1.EventEnvelope{
 		EventId:         toProtoUUID(eventID),
-		Subject:         subjectCharacterHistoryAppended,
+		Subject:         subject,
 		OccurredAt:      timestamppb.New(occurred),
 		CorrelationId:   toProtoUUID(corrID),
 		ProducerService: serviceProducerName,
 		ServiceVersion:  serviceVersion,
 		SchemaVersion:   eventSchemaVersion,
-		GroupId:         toProtoUUIDPtr(entry.SourceGroupID),
+		GroupId:         toProtoUUIDPtr(groupID),
 		Traceparent:     headers["traceparent"],
 		Tracestate:      headers["tracestate"],
 		Payload:         anyPayload,
@@ -91,7 +228,7 @@ func buildHistoryAppendedOutboxEvent(
 
 	return &domain.OutboxEvent{
 		ID:        eventID,
-		Subject:   subjectCharacterHistoryAppended,
+		Subject:   subject,
 		Payload:   wire,
 		Headers:   headers,
 		CreatedAt: occurred,
@@ -109,7 +246,8 @@ func toProtoUUIDPtr(id *uuid.UUID) *commonv1.Uuid {
 	return &commonv1.Uuid{Value: id.String()}
 }
 
-func toProtoAttributeDomain(d domain.AttributeDomain) characterv1.AttributeDomain {
+// ToProtoAttributeDomain maps a domain [domain.AttributeDomain] to its Protobuf enum.
+func ToProtoAttributeDomain(d domain.AttributeDomain) characterv1.AttributeDomain {
 	switch d {
 	case domain.AttributeDomainAppearance:
 		return characterv1.AttributeDomain_ATTRIBUTE_DOMAIN_APPEARANCE
@@ -130,7 +268,8 @@ func toProtoAttributeDomain(d domain.AttributeDomain) characterv1.AttributeDomai
 	}
 }
 
-func toProtoHistoryChangeSource(s domain.HistoryChangeSource) characterv1.HistoryChangeSource {
+// ToProtoHistoryChangeSource maps a domain [domain.HistoryChangeSource] to its Protobuf enum.
+func ToProtoHistoryChangeSource(s domain.HistoryChangeSource) characterv1.HistoryChangeSource {
 	switch s {
 	case domain.HistorySourceSimTick:
 		return characterv1.HistoryChangeSource_HISTORY_CHANGE_SOURCE_SIM_TICK
@@ -156,5 +295,39 @@ func toProtoHistoryChangeSource(s domain.HistoryChangeSource) characterv1.Histor
 		return characterv1.HistoryChangeSource_HISTORY_CHANGE_SOURCE_LIFECYCLE
 	default:
 		return characterv1.HistoryChangeSource_HISTORY_CHANGE_SOURCE_UNSPECIFIED
+	}
+}
+
+func toProtoHealthIndicatorCode(c domain.HealthIndicatorCode) characterv1.HealthIndicatorCode {
+	switch c {
+	case domain.HealthIndicatorHeart:
+		return characterv1.HealthIndicatorCode_HEALTH_INDICATOR_CODE_HEART_HEALTH
+	case domain.HealthIndicatorMuscle:
+		return characterv1.HealthIndicatorCode_HEALTH_INDICATOR_CODE_MUSCLE_CONDITION
+	case domain.HealthIndicatorRespiratory:
+		return characterv1.HealthIndicatorCode_HEALTH_INDICATOR_CODE_RESPIRATORY_HEALTH
+	case domain.HealthIndicatorMetabolic:
+		return characterv1.HealthIndicatorCode_HEALTH_INDICATOR_CODE_METABOLIC_HEALTH
+	case domain.HealthIndicatorImmune:
+		return characterv1.HealthIndicatorCode_HEALTH_INDICATOR_CODE_IMMUNE_HEALTH
+	case domain.HealthIndicatorSleep:
+		return characterv1.HealthIndicatorCode_HEALTH_INDICATOR_CODE_SLEEP_RECOVERY_QUALITY
+	case domain.HealthIndicatorStress:
+		return characterv1.HealthIndicatorCode_HEALTH_INDICATOR_CODE_STRESS_LEVEL
+	case domain.HealthIndicatorVaginismus:
+		return characterv1.HealthIndicatorCode_HEALTH_INDICATOR_CODE_VAGINISMUS
+	default:
+		return characterv1.HealthIndicatorCode_HEALTH_INDICATOR_CODE_UNSPECIFIED
+	}
+}
+
+func toProtoMedicalDrugCode(c domain.MedicalDrugCode) characterv1.MedicalDrugCode {
+	switch c {
+	case domain.MedicalDrugViagra:
+		return characterv1.MedicalDrugCode_MEDICAL_DRUG_CODE_VIAGRA
+	case domain.MedicalDrugContraceptionPill:
+		return characterv1.MedicalDrugCode_MEDICAL_DRUG_CODE_CONTRACEPTION_PILL
+	default:
+		return characterv1.MedicalDrugCode_MEDICAL_DRUG_CODE_UNSPECIFIED
 	}
 }
