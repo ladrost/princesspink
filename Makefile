@@ -16,6 +16,8 @@ GOFMT             ?= gofmt
 GOIMPORTS         ?= goimports
 GOIMPORTS_LOCAL   ?= github.com/ladrost/princesspink
 GOLANGCI_LINT     ?= golangci-lint
+GOSEC             ?= gosec
+GOSEC_FLAGS       ?=
 QODANA            ?= qodana
 QODANA_FLAGS      ?=
 QODANA_TOKEN_FILE ?= .local/secrets/qodana-token
@@ -28,6 +30,7 @@ TRIVY             ?= trivy
 # Update these versions during scheduled Go/toolchain upgrades.
 GOIMPORTS_VERSION     ?= v0.54.0
 GOLANGCI_LINT_VERSION ?= v2.15.0
+GOSEC_VERSION         ?= v2.30.0
 GOVULNCHECK_VERSION   ?= v1.11.0
 BUF_VERSION           ?= v1.75.0
 QODANA_VERSION        ?= v2026.3.4
@@ -181,6 +184,7 @@ help: ## Display this help message
 	@printf "  make check                                # Run full Linux CI quality gate across workspace\n"
 	@printf "  make check MODULE=libs/uuid               # Run quality gate for a single shared library\n"
 	@printf "  make goimports                            # Organize imports & format non-generated Go files\n"
+	@printf "  make gosec MODULE=libs/config             # Run gosec Go security static analysis on one module\n"
 	@printf "  make test-race SERVICE=user-admin         # Run Linux race-enabled tests for one microservice\n"
 	@printf "  make doc MODULE=libs/config               # Render Go docs & examples for a single module\n"
 	@printf "  make qodana MODULE=libs/uuid              # Run JetBrains Qodana Go static analysis on one module\n"
@@ -545,6 +549,22 @@ lint: ## Run golangci-lint v2 with root .golangci.yml (or MODULE=<path> / SERVIC
 		(cd "$$mod" && $(GOLANGCI_LINT) run --config "$(CURDIR)/.golangci.yml" ./...); \
 	done
 
+.PHONY: gosec
+gosec: ## Run gosec Go security static analysis across all modules (or MODULE= / SERVICE=)
+	@if [ -z "$(TARGET_MODULES)" ]; then \
+		echo "No Go modules found under libs/, services/, or tools/."; \
+		exit 0; \
+	fi; \
+	command -v $(GOSEC) >/dev/null 2>&1 || { echo "Error: $(GOSEC) is not installed (run 'make tools')." >&2; exit 1; }; \
+	for mod in $(TARGET_MODULES); do \
+		if [ ! -f "$$mod/go.mod" ]; then \
+			echo "Error: Go module not found at $$mod/go.mod" >&2; \
+			exit 1; \
+		fi; \
+		echo "==> [gosec] $$mod"; \
+		(cd "$$mod" && $(GOSEC) -exclude-generated -nosec-require-rules -nosec-require-justification -quiet $(GOSEC_FLAGS) ./...); \
+	done
+
 .PHONY: doc
 doc: ## Render Go package documentation & examples via 'go doc' (or MODULE= / SERVICE=)
 	@if [ -z "$(TARGET_MODULES)" ]; then \
@@ -644,7 +664,7 @@ test-gate: require-linux-host ## Run test-cover (70–90% gate + -race) on servi
 	done
 
 .PHONY: check
-check: fmt-check goimports-check vet lint test-gate vuln ## Run full Linux CI quality gate (fmt-check, goimports-check, vet, lint, test-race + 70–90% service coverage, vuln; or MODULE= / SERVICE=)
+check: fmt-check goimports-check vet lint gosec test-gate vuln ## Run full Linux CI quality gate (fmt-check, goimports-check, vet, lint, gosec, test-race + 70–90% service coverage, vuln; or MODULE= / SERVICE=)
 
 # ------------------------------------------------------------------------------
 # Code Generation & API Contracts (gRPC / Protobuf)
@@ -1264,10 +1284,11 @@ refdata-verify: require-linux-host ## Verify ML-DSA-65 + SHA-384 signed SQLite d
 ##@ Tooling & Cleanup
 
 .PHONY: tools
-tools: require-linux-host ## Install pinned Go developer tools (goimports, golangci-lint, govulncheck, buf)
+tools: require-linux-host ## Install pinned Go developer tools (goimports, golangci-lint, gosec, govulncheck, buf)
 	$(GO) install golang.org/x/tools/cmd/goimports@$(GOIMPORTS_VERSION)
 	$(GO) install golang.org/x/vuln/cmd/govulncheck@$(GOVULNCHECK_VERSION)
 	$(GO) install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(GOLANGCI_LINT_VERSION)
+	$(GO) install github.com/securego/gosec/v2/cmd/gosec@$(GOSEC_VERSION)
 	$(GO) install github.com/bufbuild/buf/cmd/buf@$(BUF_VERSION)
 
 .PHONY: tools-qodana

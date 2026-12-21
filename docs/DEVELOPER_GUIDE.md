@@ -137,7 +137,7 @@ Root [`Makefile`](../Makefile) enforces this mechanically:
 | **Go** | **1.27.5+** (`go 1.27.5`, `GO_VERSION: '1.27.5'`, `GOWORK=off` in CI) | Compiler, native PQ stdlib (`crypto/mlkem`, `crypto/mldsa`, `crypto/hpke`, `crypto/hkdf`), `gofmt`, `go vet`, `go test`, `go doc`, `pprof` |
 | **Git** | 2.38+ | Version control, branch workflow, scoped release tags |
 | **GNU `make` & Bash** | GNU Make 4+, Bash 5+ | Canonical multi-module automation ([`Makefile`](../Makefile)) |
-| **Go CLI tools (`make tools`)** | `goimports`, `golangci-lint` v2, `govulncheck`, `buf` | Three-group import formatting (`-local github.com/ladrost/princesspink`), linting (`.golangci.yml`), CVE reachability, Protobuf lint/breaking/codegen |
+| **Go CLI tools (`make tools`)** | `goimports`, `golangci-lint` v2, `gosec`, `govulncheck`, `buf` | Three-group import formatting (`-local github.com/ladrost/princesspink`), linting (`.golangci.yml`), standalone security static analysis, CVE reachability, Protobuf lint/breaking/codegen |
 | **Docker Engine + Compose** | Current stable *(Phase 1+)* | Local `postgres:19-alpine`, disk-encrypted NATS JetStream, Testcontainers, Linux OCI builds |
 | **JetBrains Qodana CLI** | Optional *(recommended; pinned `v2026.3.2` via `make tools-qodana`)* | Cross-file GoLand static analysis & doc checks ([`qodana.yaml`](../qodana.yaml)) — **do not** use `go install github.com/JetBrains/qodana-cli@latest` (see [§9.3](#93-static-analysis-linting--security-gates-golangciyml-qodanayaml)) |
 | **Trivy** | Optional *(Phase 1+)* | Container image vulnerability scanning (`HIGH`, `CRITICAL`) |
@@ -154,7 +154,7 @@ git remote add upstream https://github.com/ladrost/princesspink.git
 # 2. Discover all self-documented Makefile targets
 make help
 
-# 3. Install pinned Go developer tools (goimports, govulncheck, golangci-lint v2, buf)
+# 3. Install pinned Go developer tools (goimports, govulncheck, golangci-lint v2, gosec, buf)
 make tools
 export PATH="$(go env GOPATH)/bin:$PATH"
 
@@ -207,7 +207,7 @@ make setup-verify                          # Run Stage 8 health, PG 19+, encrypt
 make build SERVICE=user-admin              # Static Linux binary -> bin/user-admin (with VERSION -ldflags)
 make test-cover SERVICE=user-admin         # Linux -race -count=1 tests + 70%–90% service coverage gate
 make test-race SERVICE=user-admin          # Linux race-detector unit & Example* tests (without coverage report)
-GOWORK=off make check SERVICE=user-admin   # CI-parity standalone fmt-check, goimports-check, vet, lint, test-cover (70%–90%), vuln
+GOWORK=off make check SERVICE=user-admin   # CI-parity standalone fmt-check, goimports-check, vet, lint, gosec, test-cover (70%–90%), vuln
 
 # Reset local state cleanly (ENVIRONMENT=local only) or stop containers:
 make setup-reset-local                     # Wipe volumes to verify clean greenfield bootstrap
@@ -1154,9 +1154,10 @@ func TestMendelianABOCohortDistribution(t *testing.T) {
 Run the complete local CI gate before every pull request:
 
 ```bash
-make check                 # fmt-check -> goimports-check -> vet -> lint -> test-gate (services: test-cover 70%–90%; libs/tools: test-race) -> vuln
+make check                 # fmt-check -> goimports-check -> vet -> lint -> gosec -> test-gate (services: test-cover 70%–90%; libs/tools: test-race) -> vuln
 make goimports             # Organize imports (-local github.com/ladrost/princesspink) & format non-generated Go files
 make goimports-check       # Verify import organization & formatting without modifying files
+make gosec                 # Run standalone gosec Go security static analysis across modules (or MODULE= / SERVICE=)
 make check MODULE=libs/uuid # Fast scoped gate for a single shared library
 make check SERVICE=<name>  # Fast scoped gate for a single microservice (enforces 70%–90% coverage)
 make test-cover SERVICE=<name> # Standalone -race -count=1 + HTML report & 70%–90% service coverage check
@@ -1174,6 +1175,10 @@ make docker-scan           # Trivy scan on built Linux images (HIGH, CRITICAL)
 | **Concurrency & Resources** | `bodyclose`, `containedctx`, `noctx`, `rowserrcheck`, `sqlclosecheck` | Leaked HTTP bodies, `context.Context` stored in structs, context-less HTTP calls, unclosed SQL rows/statements. |
 | **Security & Shared Libs** | `gosec`, `sloglint` (`no-global`, `context`), `spancheck`, `promlinter`, `protogetter` | Security anti-patterns, non-context/global `slog`, unended OTel spans, bad Prometheus metric names, unsafe direct Protobuf field reads. |
 | **Testing Hygiene** | `thelper`, `usetesting` | Missing `t.Helper()`, hand-rolled temp dirs/env overrides instead of `t.TempDir()` / `t.Setenv()`. |
+
+#### Standalone `gosec` Security Static Analysis (`make gosec`)
+
+`make gosec` (also included in `make check` and `.github/workflows/ci.yml`'s `go-check` job) runs pinned `github.com/securego/gosec/v2` directly across each standalone module with `-exclude-generated -nosec-require-rules -nosec-require-justification`—catching security issues (`G101` hardcoded credentials, `G115` integer overflow conversions, `G204` subprocess execution, `G302`/`G304` permissions/path traversal, `G402` TLS `InsecureSkipVerify`, `G505` weak crypto imports) with full Go SSA/AST checks beyond what runs inside `golangci-lint`. Fix reported issues at the root cause first (e.g., `int32(min(max(...), math.MaxInt32))` clamping or explicit bounds checks); any unavoidable false positive or intentional architectural guard must carry `// #nosec <RULE> -- <justification>` directly on the flagged line or declaration (never bare `// #nosec`).
 
 #### JetBrains Qodana ([`qodana.yaml`](../qodana.yaml))
 

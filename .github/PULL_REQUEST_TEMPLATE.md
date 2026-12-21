@@ -39,7 +39,7 @@ Keep PRs focused on a single logical change and do NOT create release Git tags (
 
 <!-- Describe how you verified these changes, including new or updated tests and exact commands run. -->
 
-- [ ] `GOWORK=off make check` (`fmt-check`, `goimports-check`, `vet`, `lint` with root `.golangci.yml`, `test-gate` [`test-cover` 70%–90% on `services/*`, `test-race` on `libs/*` & `tools/*`] including `Example*` tests, `vuln`) — or scoped `GOWORK=off make check MODULE=<path>` / `SERVICE=<name>`
+- [ ] `GOWORK=off make check` (`fmt-check`, `goimports-check`, `vet`, `lint` with root `.golangci.yml`, `gosec`, `test-gate` [`test-cover` 70%–90% on `services/*`, `test-race` on `libs/*` & `tools/*`] including `Example*` tests, `vuln`) — or scoped `GOWORK=off make check MODULE=<path>` / `SERVICE=<name>`
 - [ ] `make doc` (verified rendered Go package documentation and executable examples, if Go modules changed)
 - [ ] `make test-sim` (deterministic fixed-seed `//go:build simulation` tests, if applicable)
 - [ ] `make test-integration` (Testcontainers PostgreSQL 19+ / NATS JetStream, if applicable)

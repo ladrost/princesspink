@@ -65,6 +65,7 @@ Verify that every pinned tool in [`Makefile`](../Makefile) and `.github/workflow
 | **Go GitHub Runner SDK** | `GO_VERSION` in [`.github/workflows/ci.yml`](../.github/workflows/ci.yml), [`release-service.yml`](../.github/workflows/release-service.yml), [`security.yml`](../.github/workflows/security.yml) | Target version `1.XX.Y` is published in `actions/go-versions` for Linux `ubuntu-latest`. |
 | **`goimports`** | `GOIMPORTS_VERSION` in [`Makefile`](../Makefile) *(parsed dynamically by `ci.yml`)* | Upstream `golang.org/x/tools/cmd/goimports` release supports Go `1.XX` syntax & `-local github.com/ladrost/princesspink` grouping. |
 | **`golangci-lint` v2** | `GOLANGCI_LINT_VERSION` in [`Makefile`](../Makefile) *(parsed dynamically by `ci.yml`)* | Upstream `golangci-lint` v2 release explicitly supports Go `1.XX` language syntax & `go/types` (check whether new `govet` or `staticcheck` rules require targeted code fixes). |
+| **`gosec`** | `GOSEC_VERSION` in [`Makefile`](../Makefile) *(parsed dynamically by `ci.yml`)* | Upstream `github.com/securego/gosec/v2` release supports Go `1.XX` AST/SSA rules without false positives under `-exclude-generated -nosec-require-rules -nosec-require-justification`. |
 | **`govulncheck`** | `GOVULNCHECK_VERSION` in [`Makefile`](../Makefile) *(parsed by `ci.yml`; `security.yml` uses `@latest`)* | Compatible with target Go `1.XX` `go/packages` and stdlib vulnerability database entries. |
 | **`buf` & BSR Plugins** | `BUF_VERSION` in [`Makefile`](../Makefile); plugins in [`libs/proto/buf.gen.yaml`](../libs/proto/buf.gen.yaml) | `make proto-lint`, `make proto-breaking`, and `make proto-gen-check` produce clean diffs. |
 | **JetBrains Qodana (`qodana-go`)** | `QODANA_VERSION` in [`Makefile`](../Makefile); `JetBrains/qodana-action` in [`.github/workflows/ci.yml`](../.github/workflows/ci.yml); [`qodana.yaml`](../qodana.yaml) | Native mode (`--within-docker=false` + `GOROOT` from `actions/setup-go`) parses Go `1.XX` syntax, `go.mod` directives, and `GoFix*` / `CheckDependencyLicenses` inspections cleanly. Also verify GoLand / Qodana release notes if updating `QODANA_VERSION` or cache key prefix (`qodana-2026.3-...`). |
@@ -249,7 +250,8 @@ For **each** `services/<svc>/Dockerfile`:
 - [ ] **Root [`Makefile`](../Makefile):**
   - Review and bump pinned developer tool versions (lines 27–30) compatible with Go `1.XX.Y`:
     - `GOLANGCI_LINT_VERSION` *(currently `v2.15.0`)*
-    - `GOVULNCHECK_VERSION` *(currently `v1.10.0`)*
+    - `GOSEC_VERSION` *(currently `v2.30.0`)*
+    - `GOVULNCHECK_VERSION` *(currently `v1.11.0`)*
     - `BUF_VERSION` *(currently `v1.75.0`)*
     - `QODANA_VERSION` *(currently `v2026.3.2`)*
   - Refresh local Linux binaries:
@@ -271,7 +273,7 @@ Audit and update all three Linux-only workflows (`ubuntu-latest`, `GOWORK: off`,
 
 | Workflow File | Keys / Steps to Update & Verify |
 | :--- | :--- |
-| **[`.github/workflows/ci.yml`](../.github/workflows/ci.yml)** | 1. Update header comment (`explicit Go 1.XX.Y`) and top-level `env.GO_VERSION: '1.XX.Y'` (keeping `env.GOWORK: off` and `env.GOOS: linux`).<br>2. Confirm `changes` job extracts `GOLANGCI_LINT_VERSION`, `GOVULNCHECK_VERSION`, and `BUF_VERSION` cleanly from [`Makefile`](../Makefile).<br>3. Verify `actions/setup-go` SHA pin in `go-check`, `proto`, `test-sim`, `test-integration`, and `qodana` jobs.<br>4. Verify `JetBrains/qodana-action` version (`args: --linter qodana-go --within-docker=false --fail-threshold 0 --print-problems`, `GOROOT: ${{ steps.go.outputs.GOROOT }}`) and update `primary-cache-key` / `additional-cache-key` prefix if bumping Qodana major (`qodana-2026.3-...`). |
+| **[`.github/workflows/ci.yml`](../.github/workflows/ci.yml)** | 1. Update header comment (`explicit Go 1.XX.Y`) and top-level `env.GO_VERSION: '1.XX.Y'` (keeping `env.GOWORK: off` and `env.GOOS: linux`).<br>2. Confirm `changes` job extracts `GOIMPORTS_VERSION`, `GOLANGCI_LINT_VERSION`, `GOSEC_VERSION`, `GOVULNCHECK_VERSION`, and `BUF_VERSION` cleanly from [`Makefile`](../Makefile).<br>3. Verify `actions/setup-go` SHA pin in `go-check`, `proto`, `test-sim`, `test-integration`, and `qodana` jobs.<br>4. Verify `JetBrains/qodana-action` version (`args: --linter qodana-go --within-docker=false --fail-threshold 0 --print-problems`, `GOROOT: ${{ steps.go.outputs.GOROOT }}`) and update `primary-cache-key` / `additional-cache-key` prefix if bumping Qodana major (`qodana-2026.3-...`). |
 | **[`.github/workflows/release-service.yml`](../.github/workflows/release-service.yml)** | 1. Update top-level `env.GO_VERSION: '1.XX.Y'` (keeping `env.GOWORK: off`, `CGO_ENABLED: '0'`, `GOOS: linux`).<br>2. Verify `actions/setup-go`, `make tools` (`Makefile` tool pins), and `aquasecurity/trivy-action` (`v0.36.0` / Trivy `v0.77.0`) against `linux/amd64` + `linux/arm64` OCI archives.<br>3. Dry-run verify via GitHub Actions `workflow_dispatch` (`service=user-admin` or `service=all`) after merge. |
 | **[`.github/workflows/security.yml`](../.github/workflows/security.yml)** | 1. Update top-level `env.GO_VERSION: '1.XX.Y'` (keeping `env.GOWORK: off`, `CGO_ENABLED: '0'`, `GOOS: linux`).<br>2. Verify `govulncheck` job, `codeql` job (`github/codeql-action/init` & `analyze` with `languages: go`, `build-mode: manual`, executing `make deps` + `(cd "${mod}" && go build ./...)`), and `trivy-services` multi-arch build/scan.<br>3. Trigger `workflow_dispatch` on `main` after merge to confirm `govulncheck`, `codeql`, and `trivy-services` pass end-to-end. |
 | **[`.github/dependabot.yml`](../.github/dependabot.yml)** | Confirm weekly `gomod` (`/libs/*`, `/services/*`), `docker` (`/services/*`), and `github-actions` (`/`) update groups remain healthy and unblocked. |
@@ -364,7 +366,7 @@ grep -rn 'replace[[:space:]]' libs/*/go.mod services/*/go.mod && exit 1 || true
 # 2. Download & cryptographically verify all standalone module dependencies
 GOWORK=off make deps
 
-# 3. Full CI quality gate (fmt-check -> goimports-check -> vet -> golangci-lint v2 -> test-gate -> govulncheck)
+# 3. Full CI quality gate (fmt-check -> goimports-check -> vet -> golangci-lint v2 -> gosec -> test-gate -> govulncheck)
 GOWORK=off make check
 
 # 4. Render Go package docs & verified Example* tests across every module

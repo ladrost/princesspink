@@ -120,7 +120,7 @@ PrincessPink's security posture is documented in [`docs/Concept.md`](docs/Concep
 - **Identifier & Logging Hygiene ([ADR-0003](docs/architecture/ADR-0003-shared-logging-library.md), [ADR-0007](docs/architecture/ADR-0007-shared-uuid-utilities.md)):** Strict RFC 9562 UUIDv7 validation for entity IDs and canonical SQLite artifact filenames (preventing path traversal), mandatory `libs/logging` `ReplaceAttr` redaction, and non-PII `user_uuid` logging.
 - **Automated Security Scanning ([ADR-0009](docs/architecture/ADR-0009-github-actions-ci-cd.md)):**
   - `govulncheck` reachability analysis against the Go Vulnerability Database (`make vuln` and scheduled weekly CI scans).
-  - `golangci-lint` v2 (`make lint`), JetBrains Qodana Go static analysis (`make qodana`), Go race detector (`make test-race`), and GitHub CodeQL for Go.
+  - `golangci-lint` v2 (`make lint`), standalone `gosec` (`make gosec` enforcing `-nosec-require-rules` & `-nosec-require-justification`), JetBrains Qodana Go static analysis (`make qodana`), Go race detector (`make test-race`), and GitHub CodeQL for Go.
   - Trivy container image vulnerability scanning failing on `HIGH` and `CRITICAL` CVEs (`make docker-scan` and release pipelines).
   - Least-privilege GitHub Actions workflows, SHA-pinned third-party Actions, and keyless Azure OIDC Workload Identity Federation.
 
@@ -129,13 +129,16 @@ PrincessPink's security posture is documented in [`docs/Concept.md`](docs/Concep
 Contributors and operators can run our local Go and container vulnerability checks anytime using the root [`Makefile`](Makefile):
 
 ```bash
-# Install Go security and lint tools (goimports, govulncheck, golangci-lint, buf)
+# Install Go security and lint tools (goimports, govulncheck, golangci-lint, gosec, buf)
 make tools
+
+# Run standalone gosec Go security static analysis across modules
+make gosec
 
 # Scan Go modules for reachable known vulnerabilities (Go Vulnerability Database)
 make vuln
 
-# Run the full quality & security gate (fmt-check, goimports-check, vet, lint, test-gate, vuln)
+# Run the full quality & security gate (fmt-check, goimports-check, vet, lint, gosec, test-gate, vuln)
 make check
 
 # Run JetBrains Qodana static analysis (requires Qodana CLI)

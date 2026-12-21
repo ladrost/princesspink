@@ -154,14 +154,14 @@ Inspect all available build, test, lint, and release targets:
 make help
 ```
 
-Install the core Go developer tools (`goimports`, `govulncheck`, `golangci-lint` v2, and `buf`), and optionally install the pinned, SHA-256-verified Linux Qodana CLI (`v2026.3.2`):
+Install the core Go developer tools (`goimports`, `govulncheck`, `golangci-lint` v2, `gosec`, and `buf`), and optionally install the pinned, SHA-256-verified Linux Qodana CLI (`v2026.3.2`):
 
 ```bash
 make tools
 make tools-qodana   # Optional: installs pinned Linux `qodana` (do not use `go install ...qodana-cli@latest`)
 ```
 
-Ensure `$(go env GOPATH)/bin` is on your `PATH` so `goimports`, `golangci-lint`, `govulncheck`, `buf`, and `qodana` are discoverable directly in your shell (`Makefile` also appends `$(go env GOBIN)` / `$(go env GOPATH)/bin` and `~/.local/bin` automatically).
+Ensure `$(go env GOPATH)/bin` is on your `PATH` so `goimports`, `golangci-lint`, `gosec`, `govulncheck`, `buf`, and `qodana` are discoverable directly in your shell (`Makefile` also appends `$(go env GOBIN)` / `$(go env GOPATH)/bin` and `~/.local/bin` automatically).
 
 ### Working with the Go Multi-Module Repository (Optional Local `go.work`)
 
@@ -226,13 +226,14 @@ Always use the root [`Makefile`](Makefile) targets so your local validation matc
 
 | Command | Description |
 | :--- | :--- |
-| `make check` | Full CI quality gate: `fmt-check`, `goimports-check`, `vet`, `lint`, `test-gate` (`test-cover` 70%–90% on `services/*`, `test-race` on `libs/*` & `tools/*`), and `vuln`. |
+| `make check` | Full CI quality gate: `fmt-check`, `goimports-check`, `vet`, `lint`, `gosec`, `test-gate` (`test-cover` 70%–90% on `services/*`, `test-race` on `libs/*` & `tools/*`), and `vuln`. |
 | `make check MODULE=<path>` | Run the full CI quality gate scoped to a single shared library or microservice (e.g., `MODULE=libs/uuid`). |
 | `make check SERVICE=<name>` | Run the full CI quality gate scoped to a single microservice (shorthand for `MODULE=services/<name>`). |
 | `make fmt` / `make fmt-check` | Format Go files with `gofmt -s -w` / verify formatting without modifying files. |
 | `make goimports` / `make goimports-check` | Organize Go imports (`-local github.com/ladrost/princesspink`) & format non-generated files / verify imports without modifying files. |
 | `make vet` | Run `go vet ./...` across target modules. |
 | `make lint` | Run `golangci-lint` (v2) with root [`.golangci.yml`](.golangci.yml) across target modules (enforces compulsory documentation per [ADR-0014](docs/architecture/ADR-0014-compulsory-go-and-open-source-source-code-documentation.md)). |
+| `make gosec` | Run standalone `gosec` Go security static analysis across target modules (`-exclude-generated -nosec-require-rules -nosec-require-justification`). |
 | `make doc` | Render Go package documentation and executable examples via `go doc -all -ex`. |
 | `make qodana` | Run JetBrains Qodana Go static analysis ([`qodana.yaml`](qodana.yaml), `--fail-threshold 0`, including Go doc inspections). |
 | `make vuln` | Run `govulncheck ./...` to detect reachable known Go vulnerabilities. |
@@ -301,7 +302,7 @@ JetBrains Qodana (`qodana.yaml`, `failThreshold: 0`) runs automatically on Linux
 make qodana
 ```
 
-Fix warnings reported by `golangci-lint` (configured in root [`.golangci.yml`](.golangci.yml)), `go vet`, and Qodana ([`qodana.yaml`](qodana.yaml)) at their root cause—including all compulsory Go doc comment, SPDX header, and testable-example checks ([ADR-0014](docs/architecture/ADR-0014-compulsory-go-and-open-source-source-code-documentation.md)). Bare `//nolint`, `//revive:disable`, or `//noinspection` directives are forbidden (`nolintlint` and `revive` require a specific linter/rule name and a clear justification for any unavoidable false positive).
+Fix warnings reported by `golangci-lint` (configured in root [`.golangci.yml`](.golangci.yml)), `gosec` (`make gosec`), `go vet`, and Qodana ([`qodana.yaml`](qodana.yaml)) at their root cause—including all compulsory Go doc comment, SPDX header, and testable-example checks ([ADR-0014](docs/architecture/ADR-0014-compulsory-go-and-open-source-source-code-documentation.md)). Bare `//nolint`, `//revive:disable`, `// #nosec`, or `//noinspection` directives are forbidden (`nolintlint`, `revive`, and `make gosec` `-nosec-require-rules`/`-nosec-require-justification` require a specific linter/rule name and a clear justification for any unavoidable false positive).
 
 ---
 
@@ -400,7 +401,7 @@ Before marking a PR ready for review, confirm that:
 
 - [ ] The PR links to the relevant GitHub issue(s) or ADR(s) and clearly explains the motivation, approach, and verification performed.
 - [ ] All changes strictly uphold the **zero-violence, zero-nudity** Content & Safety Policy.
-- [ ] `make check` passes cleanly on Linux (formatting, `goimports-check`, `go vet`, `golangci-lint` with root `.golangci.yml`, Linux `-race` unit tests including `Example*` tests & `70%–90%` service coverage, and `govulncheck`) and no Windows/macOS binary builds, runners, or OS-specific shims were introduced ([ADR-0023](docs/architecture/ADR-0023-linux-binaries-only-for-dev-test-and-prod.md)).
+- [ ] `make check` passes cleanly on Linux (formatting, `goimports-check`, `go vet`, `golangci-lint` with root `.golangci.yml`, `gosec`, Linux `-race` unit tests including `Example*` tests & `70%–90%` service coverage, and `govulncheck`) and no Windows/macOS binary builds, runners, or OS-specific shims were introduced ([ADR-0023](docs/architecture/ADR-0023-linux-binaries-only-for-dev-test-and-prod.md)).
 - [ ] Compulsory Go & Open-Source source code documentation ([ADR-0014](docs/architecture/ADR-0014-compulsory-go-and-open-source-source-code-documentation.md)) is complete and accurate (SPDX `BSD-3-Clause` headers, `doc.go` / package comments, Go doc comments on exported symbols, runnable `Example*` tests for `libs/`, module/service `README.md` & `CHANGELOG.md` matching [`docs/templates/`](docs/templates/README.md), `.proto` `COMMENTS`, high-signal "why" comments, and zero commented-out code or source-code `TODO`/`FIXME` comments—future work recorded in [`docs/ROADMAP.md`](docs/ROADMAP.md)).
 - [ ] Additional applicable checks pass (`make doc`, `make test-sim`, `make test-integration`, `make proto-lint`, `make proto-breaking`, `make qodana`, `make docker-scan`).
 - [ ] Regenerated files under `libs/proto/gen/go/` are committed if `.proto` definitions changed.
