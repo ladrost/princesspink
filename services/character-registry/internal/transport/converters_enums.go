@@ -3,6 +3,8 @@
 package transport
 
 import (
+	"math"
+
 	characterv1 "github.com/ladrost/princesspink/libs/proto/gen/go/princesspink/character/v1"
 	commonv1 "github.com/ladrost/princesspink/libs/proto/gen/go/princesspink/common/v1"
 	"github.com/ladrost/princesspink/libs/uuid"
@@ -22,9 +24,9 @@ func toProtoUUIDPtr(id *uuid.UUID) *commonv1.Uuid {
 
 func toProtoSimDate(d domain.SimDate) *commonv1.SimDate {
 	return &commonv1.SimDate{
-		Year:  int32(d.Year),  //nolint:gosec // Calendar year fits within int32.
-		Month: int32(d.Month), //nolint:gosec // Calendar month [1..12] fits within int32.
-		Day:   int32(d.Day),   //nolint:gosec // Calendar day [1..31] fits within int32.
+		Year:  int32(min(max(d.Year, math.MinInt32), math.MaxInt32)),
+		Month: int32(min(max(d.Month, math.MinInt32), math.MaxInt32)),
+		Day:   int32(min(max(d.Day, math.MinInt32), math.MaxInt32)),
 	}
 }
 

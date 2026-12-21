@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -974,7 +975,7 @@ func (r *RegistryRepo) SealGroupTransfersIrreversible(
 		if sealErr != nil {
 			return fmt.Errorf("seal completed IN_GROUP transfers irreversible: %w", mapPGError(sealErr))
 		}
-		res.SealedTransferCount = int32(sealTag.RowsAffected()) //nolint:gosec // Bounded by Group transfer cardinality.
+		res.SealedTransferCount = int32(min(max(sealTag.RowsAffected(), 0), math.MaxInt32))
 
 		cancelRows, cErr := tx.Query(txCtx, `
 			UPDATE character_registry.character_transfers
@@ -1016,7 +1017,7 @@ func (r *RegistryRepo) SealGroupTransfersIrreversible(
 		}
 		cancelRows.Close()
 
-		res.CancelledPendingCount = int32(len(cancelledList)) //nolint:gosec // Bounded by Group transfer cardinality.
+		res.CancelledPendingCount = int32(min(len(cancelledList), math.MaxInt32))
 		for _, tr := range cancelledList {
 			if err := r.enqueueTransferEventTx(txCtx, tx, tr, p.CancelledEventBuilder); err != nil {
 				return err

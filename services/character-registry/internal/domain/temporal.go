@@ -1133,9 +1133,9 @@ func parseFloat32JSON(raw []byte) (float32, error) {
 }
 
 func parseInt32JSON(raw []byte) (int32, error) {
-	var n int64
+	var n int32
 	if err := json.Unmarshal(raw, &n); err == nil {
-		return int32(n), nil //nolint:gosec // Bounded clinical integer metrics fit within int32.
+		return n, nil
 	}
 	var s string
 	if err := json.Unmarshal(raw, &s); err == nil {
