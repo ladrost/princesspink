@@ -88,7 +88,7 @@ Use these exact commands today to prepare a local Linux contributor workstation:
    # Inspect all available Makefile targets
    make help
 
-   # Install core Go developer tools (goimports, govulncheck, golangci-lint v2, buf)
+   # Install core Go developer tools (goimports, govulncheck, golangci-lint v2, gosec, buf)
    make tools
 
    # Optional: install pinned Linux Qodana CLI (SHA-256 verified)
@@ -99,7 +99,7 @@ Use these exact commands today to prepare a local Linux contributor workstation:
 3. **Run Baseline Quality Gates:**
 
    ```bash
-   # Full CI quality gate (fmt-check, goimports-check, vet, lint, test-gate, vuln)
+   # Full CI quality gate (fmt-check, goimports-check, vet, lint, gosec, test-gate, vuln)
    make check
 
    # Render Go package docs and executable examples
