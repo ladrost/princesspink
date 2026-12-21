@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -752,42 +753,70 @@ func TestGdprArt1520DataExportManifestCollectorCooldownAndTTL(t *testing.T) {
 		t.Fatalf("DownloadDataExport(after purge) err = %v, want ErrFailedPrecondition", purgeErr)
 	}
 
+	newCollectorGDPR := func(col service.UserDataExportCollector) *service.GdprService {
+		t.Helper()
+		svc, svcErr := service.NewGdprService(service.GdprServiceDeps{
+			Config: svccfg.Config{
+				GDPR: svccfg.GDPRConfig{ExportTTL: 72 * time.Hour, ExportCooldown: 0},
+			},
+			ServiceVersion:    "0.1.0-test",
+			Transactor:        h.Store,
+			Users:             h.Store,
+			ErasureKeys:       h.Store,
+			Consents:          h.Store,
+			Sessions:          h.Store,
+			MFA:               h.Store,
+			Tokens:            h.Store,
+			Groups:            h.Store,
+			Governance:        h.Store,
+			Gdpr:              h.Store,
+			Audit:             h.Store,
+			Outbox:            h.Store,
+			Passwords:         h.PasswordHasher(),
+			TOTP:              h.TOTPEngine,
+			ErasureKeyManager: h.ErasureKeyManager(),
+			ExportCollectors:  []service.UserDataExportCollector{col},
+			Now:               h.Now,
+		})
+		if svcErr != nil {
+			t.Fatalf("NewGdprService(%s): %v", col.ContextName(), svcErr)
+		}
+		return svc
+	}
+
 	// 7. Verify buggy UserDataExportCollector attempting to smuggle secrets is rejected before sealing.
-	leakyCollector := &stubExportCollector{
+	gdprLeaky := newCollectorGDPR(&stubExportCollector{
 		contextName: "leaky-context",
 		payload:     json.RawMessage(`{"password_hash":"$argon2id$leak"}`),
-	}
-	gdprLeaky, err := service.NewGdprService(service.GdprServiceDeps{
-		Config: svccfg.Config{
-			GDPR: svccfg.GDPRConfig{ExportTTL: 72 * time.Hour, ExportCooldown: 0},
-		},
-		ServiceVersion:    "0.1.0-test",
-		Transactor:        h.Store,
-		Users:             h.Store,
-		ErasureKeys:       h.Store,
-		Consents:          h.Store,
-		Sessions:          h.Store,
-		MFA:               h.Store,
-		Tokens:            h.Store,
-		Groups:            h.Store,
-		Governance:        h.Store,
-		Gdpr:              h.Store,
-		Audit:             h.Store,
-		Outbox:            h.Store,
-		Passwords:         h.PasswordHasher(),
-		TOTP:              h.TOTPEngine,
-		ErasureKeyManager: h.ErasureKeyManager(),
-		ExportCollectors:  []service.UserDataExportCollector{leakyCollector},
-		Now:               h.Now,
 	})
-	if err != nil {
-		t.Fatalf("NewGdprService(leaky): %v", err)
-	}
 	if _, leakErr := gdprLeaky.RequestDataExport(ctx, service.RequestDataExportInput{
 		Actor:           actor,
 		CurrentPassword: &goodPass,
 	}); !errors.Is(leakErr, domain.ErrAuditPIIDetected) {
 		t.Fatalf("RequestDataExport(leaky collector) err = %v, want ErrAuditPIIDetected", leakErr)
+	}
+
+	// Verify remote third-party PII (email, other user_id, counterparty keys) is rejected before sealing.
+	gdprThirdParty := newCollectorGDPR(&stubExportCollector{
+		contextName: "chat-service",
+		payload:     json.RawMessage(`{"counterparty_email":"thirdparty@example.org"}`),
+	})
+	if _, tpErr := gdprThirdParty.RequestDataExport(ctx, service.RequestDataExportInput{
+		Actor:           actor,
+		CurrentPassword: &goodPass,
+	}); !errors.Is(tpErr, domain.ErrAuditPIIDetected) {
+		t.Fatalf("RequestDataExport(third-party collector PII) err = %v, want ErrAuditPIIDetected", tpErr)
+	}
+
+	gdprUnavailable := newCollectorGDPR(&stubExportCollector{
+		contextName: "website-service",
+		err:         fmt.Errorf("%w: website down", domain.ErrUpstreamUnavailable),
+	})
+	if _, unErr := gdprUnavailable.RequestDataExport(ctx, service.RequestDataExportInput{
+		Actor:           actor,
+		CurrentPassword: &goodPass,
+	}); !errors.Is(unErr, domain.ErrUpstreamUnavailable) {
+		t.Fatalf("RequestDataExport(unavailable collector) err = %v, want ErrUpstreamUnavailable", unErr)
 	}
 
 	// 8. Verify active open ACCESS_EXPORT request rejects concurrent RequestDataExport with ErrConflict.

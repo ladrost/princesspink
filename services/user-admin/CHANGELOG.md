@@ -8,6 +8,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 <!-- Move entries into a dated release section when bumping services/user-admin/VERSION. -->
 
+## [0.2.0] - 2026-12-21
+
+### Added
+
+- Wired production Post-Quantum Hybrid mTLS gRPC upstream clients (`internal/service/clients.go`, `internal/config/UpstreamClientsConfig`, `cmd/user-admin`) replacing Phase 1 stubs (`P2-09`):
+  - Connected `GroupService` (`SelectGroupCharacter`, `ActivateGroupNpc`, `ArchiveGroup`) to `character-registry.CharacterRegistryService` (`VerifyEraAliveOwnedCharacter`, `VerifyUnownedNpcEligible`, `SealGroupTransfersIrreversible`) with bounded per-RPC deadlines and fail-closed `Aborted`/`Unavailable` mapping (`ErrUpstreamAborted`, `ErrUpstreamUnavailable`).
+  - Wired parallel `errgroup`-bounded `UserDataExportCollector` adapters calling `character-registry`, `chat-service`, and `website-service` `CollectUserDataExport` into `GdprService.RequestDataExport` (`princesspink.gdpr.export.v1`), hardening third-party PII and secret filtering (`validateRemoteSectionsZeroSecretsAndThirdPartyPII`) and verifying cross-service `RecordRecipientErasureAck` completion tracking via `USERS_GOVERNANCE` JetStream events.
+- Expanded `AuthorizationService` matrix (`domain.AuthActionStatsChangeRequestSubmit`, `domain.AuthActionStatsChangeRequestReview`) enforcing `SCIENTIST`-only change-request submission and `SYSTEM_ADMIN` + fresh `<= 300s` MFA step-up change-request review (`ADR-0015`).
+- Added Testcontainers cross-service integration suite (`cmd/user-admin/cross_service_integration_test.go`) exercising `user-admin`, `character-registry`, `chat-service`, and `website-service` over Post-Quantum Hybrid mTLS 1.3 (`postgres:19-alpine` + `nats:2-alpine`).
+
+### Security
+
+- Enforced mandatory cloud (`dev`, `staging`, `prod`) `CHARACTER_REGISTRY_GRPC_TARGET`, `CHAT_SERVICE_GRPC_TARGET`, and `WEBSITE_SERVICE_GRPC_TARGET` presence plus TLS 1.3 mTLS / PQ policy validation in `UpstreamClientsConfig.ValidateForEnvironment`.
+- Updated `Dockerfile` `ARG SERVICE_VERSION` to `0.2.0`.
+
 ## [0.1.5] - 2026-12-21
 
 ### Changed
@@ -60,7 +75,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - Enforced strict public `/auth/sign-up` `RegistrationRole` restriction (`PLAYER` | `SCIENTIST` only, auditing `REGISTRATION_PRIVILEGE_REJECTED`), `SYSTEM_ADMIN` hard single-role exclusivity, sealed first-run setup (`user_admin.system_state` + `BOOTSTRAP_ONBOARDING_ONLY` + `BOOTSTRAP_REPLAY_REJECTED`), peer `GAME_MASTER` promotion, `active_gm_count == 0` initial GM nomination, GM revocation, immediate `user.session.revoked` / `user.banned` revocation, `AuthorizationService` fresh `<= 5 min` MFA step-up checks, zero-PII structural audit sanitization (`SanitizeAuditEntry`), and Post-Quantum Hybrid TLS 1.3 / mTLS fail-fast cloud configuration (`ADR-0010`, `ADR-0012`, `ADR-0015`, `ADR-0016`, `ADR-0024`).
 
-[Unreleased]: https://github.com/ladrost/princesspink/compare/user-admin/v0.1.5...HEAD
+[Unreleased]: https://github.com/ladrost/princesspink/compare/user-admin/v0.2.0...HEAD
+[0.2.0]: https://github.com/ladrost/princesspink/compare/user-admin/v0.1.5...user-admin/v0.2.0
 [0.1.5]: https://github.com/ladrost/princesspink/releases/tag/user-admin/v0.1.5
 [0.1.4]: https://github.com/ladrost/princesspink/releases/tag/user-admin/v0.1.4
 [0.1.3]: https://github.com/ladrost/princesspink/releases/tag/user-admin/v0.1.3

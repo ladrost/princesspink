@@ -283,6 +283,7 @@ func TestUserAdminEndToEndContainers(t *testing.T) {
 			Clock:               clockFn,
 			Notifications:       captures,
 			EmailChangeNotifier: captures,
+			CharacterVerifier:   service.NewPhase1CharacterOwnershipVerifierStub(nil),
 			OnReady: func(adminAddr, grpcAddr string) {
 				readyCh <- readyAddrs{admin: adminAddr, grpc: grpcAddr}
 			},
@@ -434,30 +435,11 @@ func TestUserAdminEndToEndContainers(t *testing.T) {
 	}
 
 	// Rotate password + EnrollTotp + ConfirmTotp + verify TOTP replay fails.
-	if _, cpErr := authClient.ChangePassword(ctx, &useradminv1.ChangePasswordRequest{
-		Actor:           adminOnboardActor,
-		CurrentPassword: adminBootPass,
-		NewPassword:     adminRotatedPass,
-	}); cpErr != nil {
-		t.Fatalf("ChangePassword(admin): %v", cpErr)
-	}
-	enrollResp, err := userClient.EnrollTotp(ctx, &useradminv1.EnrollTotpRequest{Actor: adminOnboardActor})
-	if err != nil {
-		t.Fatalf("EnrollTotp(admin): %v", err)
-	}
-	adminTOTPSecret := e2eExtractTOTPSecret(t, enrollResp.GetOtpauthUri())
-	totpCode1, _, err := totpHelper.GenerateCode(adminTOTPSecret, clockFn())
-	if err != nil {
-		t.Fatalf("GenerateCode(admin): %v", err)
-	}
-	confirmResp, err := userClient.ConfirmTotp(ctx, &useradminv1.ConfirmTotpRequest{
-		Actor:        adminOnboardActor,
-		CredentialId: enrollResp.GetCredentialId(),
-		TotpCode:     totpCode1,
-	})
-	if err != nil || confirmResp.GetUpgradedTokens() == nil ||
-		confirmResp.GetUpgradedTokens().GetSessionScope() != useradminv1.SessionScope_SESSION_SCOPE_FULL {
-		t.Fatalf("ConfirmTotp(admin) = (%+v, %v)", confirmResp, err)
+	confirmResp, adminTOTPSecret, totpCode1 := e2eCompleteAdminOnboardingStep(
+		ctx, t, authClient, userClient, totpHelper, adminOnboardActor, adminBootPass, adminRotatedPass, clockFn(),
+	)
+	if confirmResp.GetUpgradedTokens().GetSessionScope() != useradminv1.SessionScope_SESSION_SCOPE_FULL {
+		t.Fatalf("ConfirmTotp(admin) scope = %v, want SESSION_SCOPE_FULL", confirmResp.GetUpgradedTokens().GetSessionScope())
 	}
 
 	// Verify exact same TOTP code cannot be replayed during VerifyMfa step-up.
@@ -502,30 +484,10 @@ func TestUserAdminEndToEndContainers(t *testing.T) {
 		SessionId:               adminRelogin.GetTokens().GetSessionId(),
 		BootstrapOnboardingOnly: true,
 	}
-	if _, cpErr := authClient.ChangePassword(ctx, &useradminv1.ChangePasswordRequest{
-		Actor:           reOnboardActor,
-		CurrentPassword: adminRotatedPass,
-		NewPassword:     adminRecoverPass,
-	}); cpErr != nil {
-		t.Fatalf("ChangePassword(re-onboard): %v", cpErr)
-	}
-	enroll2, err := userClient.EnrollTotp(ctx, &useradminv1.EnrollTotpRequest{Actor: reOnboardActor})
-	if err != nil {
-		t.Fatalf("EnrollTotp(re-onboard): %v", err)
-	}
-	adminTOTPSecret = e2eExtractTOTPSecret(t, enroll2.GetOtpauthUri())
-	totpCode2, _, err := totpHelper.GenerateCode(adminTOTPSecret, clockFn())
-	if err != nil {
-		t.Fatalf("GenerateCode(re-onboard): %v", err)
-	}
-	confirm2, err := userClient.ConfirmTotp(ctx, &useradminv1.ConfirmTotpRequest{
-		Actor:        reOnboardActor,
-		CredentialId: enroll2.GetCredentialId(),
-		TotpCode:     totpCode2,
-	})
-	if err != nil || confirm2.GetUpgradedTokens() == nil {
-		t.Fatalf("ConfirmTotp(re-onboard) = (%+v, %v)", confirm2, err)
-	}
+	confirm2, adminTOTPSecret2, _ := e2eCompleteAdminOnboardingStep(
+		ctx, t, authClient, userClient, totpHelper, reOnboardActor, adminRotatedPass, adminRecoverPass, clockFn(),
+	)
+	adminTOTPSecret = adminTOTPSecret2
 	adminSessID := confirm2.GetUpgradedTokens().GetSessionId()
 	stepUpAdmin := func() *commonv1.ActorContext {
 		t.Helper()

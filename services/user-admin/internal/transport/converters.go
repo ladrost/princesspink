@@ -1011,6 +1011,10 @@ func authorizationActionFromProto(a useradminv1.AuthorizationAction) (domain.Aut
 		return domain.AuthActionGdprSelfService, nil
 	case useradminv1.AuthorizationAction_AUTHORIZATION_ACTION_GDPR_ADMIN_MANAGE:
 		return domain.AuthActionGdprAdminManage, nil
+	case useradminv1.AuthorizationAction_AUTHORIZATION_ACTION_STATS_CHANGE_REQUEST_SUBMIT:
+		return domain.AuthActionStatsChangeRequestSubmit, nil
+	case useradminv1.AuthorizationAction_AUTHORIZATION_ACTION_STATS_CHANGE_REQUEST_REVIEW:
+		return domain.AuthActionStatsChangeRequestReview, nil
 	case useradminv1.AuthorizationAction_AUTHORIZATION_ACTION_UNSPECIFIED:
 		return "", fmt.Errorf("%w: authorization action must be specified", domain.ErrInvalidArgument)
 	default:

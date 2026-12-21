@@ -419,6 +419,9 @@ func buildEnvelopeEvent(
 }
 
 func toProtoUUID(id uuid.UUID) *commonv1.Uuid {
+	if id.IsNil() {
+		return nil
+	}
 	return &commonv1.Uuid{Value: id.String()}
 }
 
