@@ -22,8 +22,7 @@ const (
 
 	// TokenKindEmailVerification identifies single-use account verification
 	// tokens stored in user_admin.email_verification_tokens.token_hash.
-	//nolint:gosec // G101: Typed enum category label, not a hardcoded credential or secret.
-	TokenKindEmailVerification OpaqueTokenKind = "EMAIL_VERIFICATION"
+	TokenKindEmailVerification OpaqueTokenKind = "EMAIL_VERIFICATION" // #nosec G101 -- Typed enum category label, not a hardcoded credential or secret.
 
 	// TokenKindEmailChange identifies single-use GDPR Art. 16 email
 	// rectification tokens stored in user_admin.email_change_tokens.token_hash.

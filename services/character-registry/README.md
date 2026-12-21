@@ -123,7 +123,7 @@ character-registry version
 ## Local Verification Commands
 
 ```bash
-# Full CI quality gate (fmt-check, goimports-check, vet, lint, test-cover [70%–90% coverage + -race], vuln)
+# Full CI quality gate (fmt-check, goimports-check, vet, lint, gosec, test-cover [70%–90% coverage + -race], vuln)
 GOWORK=off make check SERVICE=character-registry
 
 # Run Linux race-enabled tests and enforce 70%–90% statement coverage

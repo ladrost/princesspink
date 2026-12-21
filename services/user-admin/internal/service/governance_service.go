@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"strings"
 	"time"
 
@@ -912,6 +913,10 @@ func runBootstrapSystemAdmin(ctx context.Context, deps bootstrapCoreDeps, in Boo
 	if err != nil {
 		return BootstrapSystemAdminOutput{}, fmt.Errorf("compute bootstrap admin email blind index: %w", err)
 	}
+	if bidxRes.KeyVersion > math.MaxInt16 {
+		return BootstrapSystemAdminOutput{}, fmt.Errorf("blind-index key version %d exceeds SMALLINT bounds", bidxRes.KeyVersion)
+	}
+	bidxKeyVersion := int16(bidxRes.KeyVersion)
 	pwEnc, err := deps.passwords.HashPassword(ctx, adminID, in.Password)
 	if err != nil {
 		return BootstrapSystemAdminOutput{}, fmt.Errorf("hash bootstrap admin password: %w", err)
@@ -953,7 +958,7 @@ func runBootstrapSystemAdmin(ctx context.Context, deps bootstrapCoreDeps, in Boo
 				ID:                 adminID,
 				EmailEnc:           emailEnc,
 				EmailBidx:          bidxRes.Digest[:],
-				BidxKeyVersion:     int16(bidxRes.KeyVersion), //nolint:gosec // BlindIndex key versions are bounded small positive integers fitting SMALLINT.
+				BidxKeyVersion:     bidxKeyVersion,
 				DisplayNameEnc:     displayEnc,
 				Role:               domain.RoleSystemAdmin,
 				Status:             domain.AccountStatusActive,

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"strings"
 	"time"
 
@@ -1928,10 +1929,9 @@ func simDateToProto(d domain.SimDate) (*commonv1.SimDate, error) {
 	if err := d.Validate(); err != nil {
 		return nil, err
 	}
-	// Bounds are guaranteed by d.Validate(): Year in [1, 9999], Month in [1, 12], Day in [1, 31].
 	return &commonv1.SimDate{
-		Year:  int32(d.Year),  //nolint:gosec // Validate guarantees Year in [1, 9999].
-		Month: int32(d.Month), //nolint:gosec // Validate guarantees Month in [1, 12].
-		Day:   int32(d.Day),   //nolint:gosec // Validate guarantees Day in [1, 31].
+		Year:  int32(min(max(d.Year, math.MinInt32), math.MaxInt32)),
+		Month: int32(min(max(d.Month, math.MinInt32), math.MaxInt32)),
+		Day:   int32(min(max(d.Day, math.MinInt32), math.MaxInt32)),
 	}, nil
 }

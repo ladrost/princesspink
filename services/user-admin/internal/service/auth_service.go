@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"strings"
 	"time"
 
@@ -662,11 +663,14 @@ func (s *AuthService) Register(ctx context.Context, in RegisterInput) (RegisterO
 		},
 	}
 
+	if emailBidxRes.KeyVersion > math.MaxInt16 {
+		return RegisterOutput{}, fmt.Errorf("blind-index key version %d exceeds SMALLINT bounds", emailBidxRes.KeyVersion)
+	}
 	storedUser := repository.StoredUser{
 		ID:              userID,
 		EmailEnc:        emailEnc,
 		EmailBidx:       emailBidxRes.Digest[:],
-		BidxKeyVersion:  int16(emailBidxRes.KeyVersion), //nolint:gosec // BlindIndex key versions are bounded small positive integers fitting SMALLINT.
+		BidxKeyVersion:  int16(emailBidxRes.KeyVersion),
 		DisplayNameEnc:  displayNameEnc,
 		Role:            in.Role,
 		Status:          initialStatus,
@@ -1654,7 +1658,7 @@ func (s *AuthService) RevokeAllSessions(ctx context.Context, in RevokeAllSession
 		if revErr != nil {
 			return revErr
 		}
-		revokedCount = int32(len(summaries)) //nolint:gosec // Bounded by active sessions per user.
+		revokedCount = int32(min(len(summaries), math.MaxInt32))
 
 		targetUUID := storedUser.ID.UUID()
 		role := storedUser.Role

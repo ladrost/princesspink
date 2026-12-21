@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"strings"
 	"time"
 
@@ -746,6 +747,10 @@ func (s *UserService) ConfirmEmailChange(ctx context.Context, in ConfirmEmailCha
 		if computeErr != nil {
 			return fmt.Errorf("compute users.email_bidx: %w", computeErr)
 		}
+		if userEmailBidx.KeyVersion > math.MaxInt16 {
+			return fmt.Errorf("blind-index key version %d exceeds SMALLINT bounds", userEmailBidx.KeyVersion)
+		}
+		bidxKeyVersion := int16(userEmailBidx.KeyVersion)
 		newEmailEnc, sealErr := s.erasureKeyMgr.SealUserPIIWithRecord(
 			txCtx,
 			keyRec,
@@ -773,7 +778,7 @@ func (s *UserService) ConfirmEmailChange(ctx context.Context, in ConfirmEmailCha
 
 		actorUser.EmailEnc = newEmailEnc
 		actorUser.EmailBidx = userEmailBidx.Digest[:]
-		actorUser.BidxKeyVersion = int16(userEmailBidx.KeyVersion) //nolint:gosec // BlindIndex key versions are bounded small positive integers fitting SMALLINT.
+		actorUser.BidxKeyVersion = bidxKeyVersion
 		actorUser.EmailVerifiedAt = tr.New.EmailVerifiedAt
 		actorUser.UpdatedAt = now
 

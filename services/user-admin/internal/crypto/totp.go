@@ -6,7 +6,7 @@ import (
 	"context"
 	"crypto/hmac"
 	"crypto/rand"
-	"crypto/sha1" //nolint:gosec // G505: RFC 6238 / RFC 4226 TOTP mandates HMAC-SHA-1 by default for standard authenticator app compatibility; HMAC-SHA-1 does not rely on SHA-1 collision resistance (ADR-0010).
+	"crypto/sha1" // #nosec G505 -- RFC 6238 / RFC 4226 TOTP mandates HMAC-SHA-1 by default for standard authenticator app compatibility; HMAC-SHA-1 does not rely on SHA-1 collision resistance (ADR-0010).
 	"crypto/sha256"
 	"crypto/sha512"
 	"crypto/subtle"
