@@ -5,6 +5,7 @@ package transport
 import (
 	"context"
 	"fmt"
+	"math"
 	"strings"
 	"time"
 
@@ -354,9 +355,9 @@ func simDateToProto(d *domain.SimDate) *commonv1.SimDate {
 		return nil
 	}
 	return &commonv1.SimDate{
-		Year:  int32(d.Year),  //nolint:gosec // Domain SimDate.Validate guarantees Year in [1, 9999].
-		Month: int32(d.Month), //nolint:gosec // Domain SimDate.Validate guarantees Month in [1, 12].
-		Day:   int32(d.Day),   //nolint:gosec // Domain SimDate.Validate guarantees Day in [1, 31].
+		Year:  int32(min(max(d.Year, math.MinInt32), math.MaxInt32)),
+		Month: int32(min(max(d.Month, math.MinInt32), math.MaxInt32)),
+		Day:   int32(min(max(d.Day, math.MinInt32), math.MaxInt32)),
 	}
 }
 

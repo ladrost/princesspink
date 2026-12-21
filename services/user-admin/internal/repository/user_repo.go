@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -390,7 +391,7 @@ func (r *UserRepository) UpdateUserEmail(
 	if db == nil {
 		db = r.pool
 	}
-	if userID.IsNil() || len(emailEnc) == 0 || len(emailBidx) != 48 || bidxKeyVersion == 0 {
+	if userID.IsNil() || len(emailEnc) == 0 || len(emailBidx) != 48 || bidxKeyVersion == 0 || bidxKeyVersion > math.MaxInt16 {
 		return UserAuthTransition{}, fmt.Errorf("%w: invalid email update parameters", domain.ErrInvalidArgument)
 	}
 

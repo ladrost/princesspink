@@ -146,7 +146,7 @@ All operational settings load via typed `libs/config` (`internal/config.Load`, p
 Run all Linux-only quality gates from the repository root (`GOOS=linux` enforced by root [`Makefile`](../../Makefile)):
 
 ```bash
-# Full CI quality gate (fmt-check, vet, lint, test-race, vuln)
+# Full CI quality gate (fmt-check, goimports-check, vet, lint, gosec, test-cover [70%–90% coverage + -race], vuln)
 GOWORK=off make check SERVICE=user-admin
 
 # Render Go package documentation across all internal packages

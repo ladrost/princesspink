@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"math"
 	"sort"
 	"time"
 
@@ -49,7 +50,7 @@ func (m *MemoryStore) UpdateUserEmail(
 	verifiedAt time.Time,
 	now time.Time,
 ) (repository.UserAuthTransition, error) {
-	if userID.IsNil() || len(emailEnc) == 0 || len(emailBidx) != 48 || bidxKeyVersion == 0 {
+	if userID.IsNil() || len(emailEnc) == 0 || len(emailBidx) != 48 || bidxKeyVersion == 0 || bidxKeyVersion > math.MaxInt16 {
 		return repository.UserAuthTransition{}, fmt.Errorf("%w: invalid email update parameters", domain.ErrInvalidArgument)
 	}
 	m.mu.Lock()
@@ -72,7 +73,7 @@ func (m *MemoryStore) UpdateUserEmail(
 	verTS := verifiedAt.UTC()
 	u.EmailEnc = append([]byte(nil), emailEnc...)
 	u.EmailBidx = append([]byte(nil), emailBidx...)
-	u.BidxKeyVersion = int16(bidxKeyVersion) //nolint:gosec // BlindIndex key versions fit SMALLINT in testkit.
+	u.BidxKeyVersion = int16(bidxKeyVersion)
 	u.EmailVerifiedAt = &verTS
 	u.UpdatedAt = now.UTC()
 	m.users[userID] = u
