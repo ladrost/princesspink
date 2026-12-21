@@ -1,0 +1,304 @@
+// SPDX-License-Identifier: BSD-3-Clause
+
+package config
+
+import (
+	"context"
+	"crypto/subtle"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"strings"
+	"time"
+
+	sharedcfg "github.com/ladrost/princesspink/libs/config"
+)
+
+const (
+	// DefaultOutboxStreamName is the NATS JetStream stream publishing
+	// non-PII character lifecycle, attribute ledger, and simulation events
+	// (deploy/local/nats/streams/simulation-lifecycle.json).
+	DefaultOutboxStreamName = "SIMULATION_LIFECYCLE"
+
+	// DefaultDesireReferenceCurvesFile is the canonical filename for ADR-0020
+	// Desire Points biological recovery curves inside RefDataConfig.Dir.
+	DefaultDesireReferenceCurvesFile = "desire_reference_curves.sqlite"
+
+	// DefaultMammaryReferenceCurvesFile is the canonical filename for ADR-0021
+	// clinical female mammary appearance and mastalgia curves inside
+	// RefDataConfig.Dir.
+	DefaultMammaryReferenceCurvesFile = "mammary_reference_curves.sqlite"
+
+	// DefaultRefDataManifestFile is the canonical ML-DSA-65 signed dataset
+	// manifest filename inside RefDataConfig.Dir.
+	DefaultRefDataManifestFile = "manifest.json"
+
+	maxOutboxBatchSize = 1000
+	maxPublishTimeout  = 60 * time.Second
+)
+
+// RefDataConfig locates and governs cryptographic verification of the read-only
+// ML-DSA-65 + SHA-384 signed biological reference SQLite datasets
+// (desire_reference_curves.sqlite and mammary_reference_curves.sqlite) loaded
+// with ?mode=ro&immutable=1 via pure-Go modernc.org/sqlite (ADR-0020,
+// ADR-0021, ADR-0024).
+type RefDataConfig struct {
+	// Dir optionally points to the directory containing manifest.json,
+	// desire_reference_curves.sqlite, and mammary_reference_curves.sqlite
+	// (for example, "/etc/princesspink/refdata" or "data/refdata").
+	Dir string `env:"REFDATA_DIR"`
+
+	// ManifestPath explicitly overrides the signed manifest.json path when
+	// artifacts are mounted individually.
+	ManifestPath string `env:"REFDATA_MANIFEST_PATH"`
+
+	// DesireCurvesPath explicitly overrides desire_reference_curves.sqlite.
+	DesireCurvesPath string `env:"DESIRE_REFERENCE_CURVES_PATH"`
+
+	// MammaryCurvesPath explicitly overrides mammary_reference_curves.sqlite.
+	MammaryCurvesPath string `env:"MAMMARY_REFERENCE_CURVES_PATH"`
+
+	// VerifyOnStartup controls whether serve fails fast unless both reference
+	// SQLite datasets pass ML-DSA-65 + SHA-384 verification (nil defaults to true).
+	VerifyOnStartup *bool `env:"REFDATA_VERIFY_ON_STARTUP" default:"true"`
+}
+
+// ShouldVerifyOnStartup reports whether startup cryptographic verification of
+// reference SQLite datasets is enabled (default true).
+func (c RefDataConfig) ShouldVerifyOnStartup() bool {
+	return c.VerifyOnStartup == nil || *c.VerifyOnStartup
+}
+
+// ResolvedPaths resolves the effective filesystem paths for manifest.json,
+// desire_reference_curves.sqlite, and mammary_reference_curves.sqlite by
+// combining explicit overrides with Dir defaults.
+func (c RefDataConfig) ResolvedPaths() (manifestPath, desirePath, mammaryPath string) {
+	dir := strings.TrimSpace(c.Dir)
+	manifestPath = strings.TrimSpace(c.ManifestPath)
+	desirePath = strings.TrimSpace(c.DesireCurvesPath)
+	mammaryPath = strings.TrimSpace(c.MammaryCurvesPath)
+
+	if dir != "" {
+		if manifestPath == "" {
+			manifestPath = filepath.Join(dir, DefaultRefDataManifestFile)
+		}
+		if desirePath == "" {
+			desirePath = filepath.Join(dir, DefaultDesireReferenceCurvesFile)
+		}
+		if mammaryPath == "" {
+			mammaryPath = filepath.Join(dir, DefaultMammaryReferenceCurvesFile)
+		}
+	}
+	return manifestPath, desirePath, mammaryPath
+}
+
+// Configured reports whether any reference dataset directory or explicit SQLite
+// path is configured.
+func (c RefDataConfig) Configured() bool {
+	manifestPath, desirePath, mammaryPath := c.ResolvedPaths()
+	return manifestPath != "" || desirePath != "" || mammaryPath != ""
+}
+
+// Validate enforces path hygiene and complete three-file pairing whenever
+// reference SQLite datasets are configured.
+func (c RefDataConfig) Validate() error {
+	var errs []error
+	for name, val := range map[string]string{
+		"REFDATA_DIR":                   c.Dir,
+		"REFDATA_MANIFEST_PATH":         c.ManifestPath,
+		"DESIRE_REFERENCE_CURVES_PATH":  c.DesireCurvesPath,
+		"MAMMARY_REFERENCE_CURVES_PATH": c.MammaryCurvesPath,
+	} {
+		if strings.ContainsRune(val, 0) {
+			errs = append(errs, fmt.Errorf("%w: %s must not contain NUL bytes", sharedcfg.ErrInvalidValue, name))
+		}
+	}
+
+	manifestPath, desirePath, mammaryPath := c.ResolvedPaths()
+	if c.Configured() {
+		if manifestPath == "" {
+			errs = append(errs, fmt.Errorf("%w: REFDATA_MANIFEST_PATH (or REFDATA_DIR) is required when reference datasets are configured", sharedcfg.ErrMissingRequired))
+		}
+		if desirePath == "" {
+			errs = append(errs, fmt.Errorf("%w: DESIRE_REFERENCE_CURVES_PATH (or REFDATA_DIR) is required when reference datasets are configured", sharedcfg.ErrMissingRequired))
+		}
+		if mammaryPath == "" {
+			errs = append(errs, fmt.Errorf("%w: MAMMARY_REFERENCE_CURVES_PATH (or REFDATA_DIR) is required when reference datasets are configured", sharedcfg.ErrMissingRequired))
+		}
+	}
+
+	return errors.Join(errs...)
+}
+
+// ValidateForEnvironment enforces mandatory signed read-only reference SQLite
+// paths and startup ML-DSA-65 verification in cloud environments (dev, staging,
+// prod; ADR-0020, ADR-0021, ADR-0024).
+func (c RefDataConfig) ValidateForEnvironment(env sharedcfg.Environment) error {
+	if !env.IsCloud() {
+		return nil
+	}
+	var errs []error
+	if !c.Configured() {
+		errs = append(errs, fmt.Errorf("%w: REFDATA_DIR or explicit signed SQLite dataset paths must be configured in cloud environment %q", sharedcfg.ErrMissingRequired, env))
+	}
+	if !c.ShouldVerifyOnStartup() {
+		errs = append(errs, fmt.Errorf("%w: REFDATA_VERIFY_ON_STARTUP must be true in cloud environment %q (ADR-0024)", sharedcfg.ErrInsecureCloudConfig, env))
+	}
+	return errors.Join(errs...)
+}
+
+// OutboxConfig configures character-registry's transactional outbox relay
+// publishing non-PII EventEnvelope messages onto SIMULATION_LIFECYCLE.
+type OutboxConfig struct {
+	// StreamName names the target NATS JetStream stream (default SIMULATION_LIFECYCLE).
+	StreamName string `env:"OUTBOX_STREAM_NAME" default:"SIMULATION_LIFECYCLE"`
+
+	// PollInterval controls how frequently unpublished
+	// character_registry.outbox_events rows are polled when idle (default 500ms).
+	PollInterval time.Duration `env:"OUTBOX_POLL_INTERVAL" default:"500ms"`
+
+	// PublishTimeout bounds each individual NATS JetStream publish call (default 5s).
+	PublishTimeout time.Duration `env:"OUTBOX_PUBLISH_TIMEOUT" default:"5s"`
+
+	// BatchSize caps how many unpublished outbox rows are claimed per poll
+	// cycle (default 100; max 1000).
+	BatchSize int `env:"OUTBOX_BATCH_SIZE" default:"100"`
+}
+
+// Validate checks positive timing bounds, batch limits, and stream name presence.
+func (c OutboxConfig) Validate() error {
+	return errors.Join(
+		checkPositiveDuration("OUTBOX_POLL_INTERVAL", c.PollInterval),
+		checkDurationRange("OUTBOX_PUBLISH_TIMEOUT", c.PublishTimeout, time.Nanosecond, maxPublishTimeout),
+		checkIntRange("OUTBOX_BATCH_SIZE", c.BatchSize, 1, maxOutboxBatchSize),
+		checkNonBlankString("OUTBOX_STREAM_NAME", c.StreamName),
+	)
+}
+
+// Config is the complete typed runtime configuration loaded by
+// `character-registry serve`.
+type Config struct {
+	// Service identifies service name, namespace, and deployment environment.
+	Service sharedcfg.ServiceInfo
+
+	// Server configures gRPC/admin listeners and cloud PQ Hybrid mTLS.
+	Server sharedcfg.ServerConfig
+
+	// Postgres configures PostgreSQL 19+ runtime connectivity (character_registry_app).
+	Postgres sharedcfg.PostgresConfig
+
+	// Encryption configures character-registry's isolated PostgreSQL Root KEK
+	// (CHARACTER_REGISTRY_KEK_FILE), AEAD cipher, and PQ TLS enforcement (ADR-0024).
+	Encryption sharedcfg.EncryptionConfig `envPrefix:"CHARACTER_REGISTRY_"`
+
+	// GametesEncryption configures the isolated SQLite gamete artifact Root KEK
+	// (SQLITE_GAMETES_KEK_FILE) for HPKE ML-KEM-1024+P-384 wrapping of
+	// per-female egg reserves and per-ejaculation cohorts (ADR-0024).
+	GametesEncryption sharedcfg.EncryptionConfig `envPrefix:"SQLITE_GAMETES_"`
+
+	// NATS configures NATS JetStream connectivity and cloud PQ Hybrid mTLS.
+	NATS sharedcfg.NATSConfig
+
+	// Telemetry configures OpenTelemetry OTLP/gRPC tracing and Prometheus /metrics.
+	Telemetry sharedcfg.TelemetryConfig
+
+	// Log configures structured libs/logging output.
+	Log sharedcfg.LogConfig
+
+	// EcoMode configures Eco Modus graceful drain parameters.
+	EcoMode sharedcfg.EcoModeConfig
+
+	// RefData locates and verifies read-only biological reference SQLite datasets.
+	RefData RefDataConfig
+
+	// Outbox configures the transactional SIMULATION_LIFECYCLE outbox relay.
+	Outbox OutboxConfig
+}
+
+// Validate enforces cross-field security invariants across Config, including
+// strict cryptographic independence between CHARACTER_REGISTRY_KEK_FILE and
+// SQLITE_GAMETES_KEK_FILE (ADR-0024).
+func (c Config) Validate() error {
+	return validateDistinctKEKs(c.Encryption, c.GametesEncryption)
+}
+
+// MigrateConfig is the least-privilege configuration subset required by the
+// ephemeral `character-registry migrate` Job (ADR-0017), mounting strictly
+// PostgreSQL migrator credentials, dual isolated KEKs, and optional refdata
+// verification paths without requiring gRPC server or NATS credentials.
+type MigrateConfig struct {
+	// Service identifies service name, namespace, and deployment environment.
+	Service sharedcfg.ServiceInfo
+
+	// Postgres configures PostgreSQL 19+ migrator connectivity.
+	Postgres sharedcfg.PostgresConfig
+
+	// Encryption configures CHARACTER_REGISTRY_KEK_FILE for
+	// character_registry.encryption_keys initialization.
+	Encryption sharedcfg.EncryptionConfig `envPrefix:"CHARACTER_REGISTRY_"`
+
+	// GametesEncryption configures SQLITE_GAMETES_KEK_FILE validation during
+	// environment verification.
+	GametesEncryption sharedcfg.EncryptionConfig `envPrefix:"SQLITE_GAMETES_"`
+
+	// RefData optionally verifies reference SQLite curves during migrate.
+	RefData RefDataConfig
+
+	// Log configures structured libs/logging output.
+	Log sharedcfg.LogConfig
+}
+
+// Validate enforces strict cryptographic independence between
+// CHARACTER_REGISTRY_KEK_FILE and SQLITE_GAMETES_KEK_FILE (ADR-0024).
+func (c MigrateConfig) Validate() error {
+	return validateDistinctKEKs(c.Encryption, c.GametesEncryption)
+}
+
+// Load populates and validates [Config] from process environment variables and
+// paired *_FILE secret mounts using libs/config.
+func Load(ctx context.Context, opts ...sharedcfg.Option) (Config, error) {
+	return sharedcfg.LoadWithOptions[Config](ctx, opts...)
+}
+
+// LoadMigrate populates and validates [MigrateConfig] for
+// `character-registry migrate`.
+func LoadMigrate(ctx context.Context, opts ...sharedcfg.Option) (MigrateConfig, error) {
+	return sharedcfg.LoadWithOptions[MigrateConfig](ctx, opts...)
+}
+
+func validateDistinctKEKs(registryEnc, gametesEnc sharedcfg.EncryptionConfig) error {
+	regRaw := strings.TrimSpace(registryEnc.KEK.Expose())
+	gamRaw := strings.TrimSpace(gametesEnc.KEK.Expose())
+	if regRaw != "" && gamRaw != "" && subtle.ConstantTimeCompare([]byte(regRaw), []byte(gamRaw)) == 1 {
+		return fmt.Errorf("%w: SQLITE_GAMETES_KEK must be cryptographically independent from CHARACTER_REGISTRY_KEK (ADR-0024)", sharedcfg.ErrInvalidValue)
+	}
+	return nil
+}
+
+func checkPositiveDuration(field string, val time.Duration) error {
+	if val <= 0 {
+		return fmt.Errorf("%w: %s must be > 0 (got %s)", sharedcfg.ErrInvalidValue, field, val)
+	}
+	return nil
+}
+
+func checkDurationRange(field string, val, minVal, maxVal time.Duration) error {
+	if val < minVal || val > maxVal {
+		return fmt.Errorf("%w: %s must be in [%s, %s] (got %s)", sharedcfg.ErrInvalidValue, field, minVal, maxVal, val)
+	}
+	return nil
+}
+
+func checkIntRange(field string, val, minVal, maxVal int) error {
+	if val < minVal || val > maxVal {
+		return fmt.Errorf("%w: %s must be in [%d, %d] (got %d)", sharedcfg.ErrInvalidValue, field, minVal, maxVal, val)
+	}
+	return nil
+}
+
+func checkNonBlankString(field, val string) error {
+	if strings.TrimSpace(val) == "" {
+		return fmt.Errorf("%w: %s must not be empty", sharedcfg.ErrInvalidValue, field)
+	}
+	return nil
+}

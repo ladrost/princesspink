@@ -164,6 +164,22 @@ profile:
         - "services/chat-service/internal/service/gdpr_consumer.go"
         - "services/chat-service/internal/service/interfaces.go"
         - "services/chat-service/internal/transport/chat_handler.go"
+        # Main binary build-metadata vars injected via Makefile `-ldflags -X`
+        # and exported internal API/DI/domain types in services/character-registry
+        # required by golangci-lint (`revive` unexported-return) and integration tests.
+        - "services/character-registry/cmd/character-registry/main.go"
+        - "services/character-registry/internal/config/config.go"
+        - "services/character-registry/internal/domain/entities.go"
+        - "services/character-registry/internal/domain/enums.go"
+        - "services/character-registry/internal/domain/temporal.go"
+        - "services/character-registry/internal/outbox/relay.go"
+        - "services/character-registry/internal/refdata/loader.go"
+        - "services/character-registry/internal/repository/keys.go"
+        - "services/character-registry/internal/repository/ledger_repo.go"
+        - "services/character-registry/internal/repository/migrate.go"
+        - "services/character-registry/internal/repository/outbox_store.go"
+        - "services/character-registry/internal/service/registry_service.go"
+        - "services/character-registry/internal/transport/registry_handler.go"
     # Idiomatic Go value types (like stdlib time.Time / netip.Addr) must define
     # value receivers for String/LogValue/Value/Marshal* and pointer receivers
     # for Scan/Unmarshal*.
