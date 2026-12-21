@@ -56,7 +56,7 @@
 Run all quality gates from the repository root (`GOOS=linux` enforced by root `Makefile`):
 
 ```bash
-# Full CI quality gate for libs/crypto (fmt-check, vet, lint, test-race, vuln)
+# Full CI quality gate for libs/crypto (fmt-check, goimports-check, vet, lint, gosec, test-race, vuln)
 GOWORK=off make check MODULE=libs/crypto
 
 # Render package documentation and verified executable examples

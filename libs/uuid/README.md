@@ -51,7 +51,7 @@ RFC 9562 UUIDv7 embeds a 48-bit millisecond Unix creation timestamp in its leadi
 Run all quality gates from the repository root (`GOOS=linux` enforced by root `Makefile`):
 
 ```bash
-# Full CI quality gate for libs/uuid (fmt-check, vet, lint, test-race, vuln)
+# Full CI quality gate for libs/uuid (fmt-check, goimports-check, vet, lint, gosec, test-race, vuln)
 make check MODULE=libs/uuid
 
 # Render package documentation and verified executable examples

@@ -320,6 +320,7 @@ func BuildClientTLSConfig(env Environment, opts TLSFileOptions) (*tls.Config, er
 			return nil, fmt.Errorf("%w: client TLS InsecureSkipVerify is forbidden in cloud environment %q", ErrInsecureCloudConfig, env)
 		}
 		// Permitted strictly in ENVIRONMENT=local for self-signed local endpoints.
+		// #nosec G402 -- Permitted strictly in ENVIRONMENT=local after explicit env.IsCloud() fail-fast guard.
 		tlsCfg.InsecureSkipVerify = true
 	}
 
