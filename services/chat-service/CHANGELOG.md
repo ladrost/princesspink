@@ -5,10 +5,14 @@ All notable changes to **`services/chat-service`** will be documented in this fi
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this microservice adheres independently to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) via [`VERSION`](VERSION) and scoped release Git tags (`chat-service/v<MAJOR.MINOR.PATCH>` created after merge via `make tag SERVICE=chat-service` — never in feature PRs).
 
 ## [Unreleased]
+## [0.1.3] - 2026-12-21
 
-##[0.1.2]
+### Fixed 
+- Added missing dates to CHANGELOG.md
 
-###
+## [0.1.2] - 2026-12-21
+
+### Fixed 
 - Qoadana issue
 - new libs versions
 
