@@ -49,6 +49,13 @@ dependencyOverrides:
     version: "v1.0.0"
     licenses:
       - key: "Apache-2.0"
+# Profile inherits IntelliJ "Project Default" from
+# .idea/inspectionProfiles/Project_Default.xml (tracked in Git via .gitignore),
+# which restricts `DuplicatedCode` via `<GlobalSettings restrictedDuplicateScope="SAME_FILE" />`.
+# Keeping `SAME_FILE` there preserves intra-file duplicate detection while
+# avoiding cross-module false positives across independently versioned GOWORK=off
+# services (qodana.yaml `options:` only serializes flat `<option>` tags and
+# cannot express `GlobalSettings`).
 profile:
   name: qodana.recommended
   inspections:

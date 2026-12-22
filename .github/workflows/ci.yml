@@ -394,7 +394,7 @@ jobs:
                 .golangci.yml)
                   go_check_all="true"
                   ;;
-                LICENSE|qodana.yaml)
+                LICENSE|qodana.yaml|.idea/inspectionProfiles/*)
                   qodana_changed="true"
                   ;;
                 libs/proto/*)
@@ -893,7 +893,7 @@ jobs:
           results-dir: ${{ runner.temp }}/qodana/results
           cache-dir: ${{ runner.temp }}/qodana/caches
           use-caches: true
-          primary-cache-key: qodana-2026.3-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ github.ref }}-${{ hashFiles('qodana.yaml', '**/go.mod', '**/go.sum', 'LICENSE', '**/LICENSE') }}
+          primary-cache-key: qodana-2026.3-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ github.ref }}-${{ hashFiles('qodana.yaml', '.idea/inspectionProfiles/*', '**/go.mod', '**/go.sum', 'LICENSE', '**/LICENSE') }}
           additional-cache-key: qodana-2026.3-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-
           cache-default-branch-only: true
         env:

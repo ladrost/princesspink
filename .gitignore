@@ -187,7 +187,12 @@ kustomization.local.yml
 # ------------------------------------------------------------------------------
 # Editors, IDEs & Host OS Artifacts (Linux / WSL2 / Dev Containers)
 # ------------------------------------------------------------------------------
-.idea/
+# Track strictly the shared JetBrains inspection profile enforcing SAME_FILE
+# DuplicatedCode while ignoring local IDE state.
+.idea/*
+!.idea/inspectionProfiles/
+.idea/inspectionProfiles/*
+!.idea/inspectionProfiles/Project_Default.xml
 .vscode/
 .direnv/
 *.swp
