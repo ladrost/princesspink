@@ -213,3 +213,28 @@ func ExampleSysAdminAzureConfig() {
 	// true
 	// true
 }
+
+func ExampleGRPCClientTLSConfig() {
+	server := config.ServerConfig{
+		TLSEnabled:    true,
+		MTLSEnabled:   true,
+		TLSMinVersion: "1.3",
+		TLSCertFile:   "/mnt/certs/tls.crt",
+		TLSKeyFile:    "/mnt/certs/tls.key",
+		TLSCAFile:     "/mnt/certs/ca.crt",
+	}
+	enc := config.EncryptionConfig{TLSRequirePQ: true}
+
+	clientTLS := config.GRPCClientTLSConfig{
+		TLSServerName: "user-admin.user-admin.svc",
+	}
+	enabled, opts := clientTLS.ResolveWithEncryption(server, enc)
+
+	disableMTLS := false
+	downgraded := config.GRPCClientTLSConfig{MTLSEnabled: &disableMTLS}
+	cloudErr := config.ValidateCloudTLS(downgraded, config.EnvironmentProd)
+
+	fmt.Println(enabled, opts.MTLSEnabled, opts.ServerName, errors.Is(cloudErr, config.ErrInsecureCloudConfig))
+	// Output:
+	// true true user-admin.user-admin.svc true
+}

@@ -8,6 +8,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 <!-- Move entries into a dated release section when bumping libs/config/VERSION. -->
 
+## [0.1.4] - 2026-12-22
+
+### Added
+
+- Added shared `GRPCClientTLSConfig` (`GRPC_CLIENT_TLS_ENABLED`, `GRPC_CLIENT_MTLS_ENABLED`, `GRPC_CLIENT_TLS_MIN_VERSION`, `GRPC_CLIENT_TLS_CERT_FILE`, `GRPC_CLIENT_TLS_KEY_FILE`, `GRPC_CLIENT_TLS_CA_FILE`, `GRPC_CLIENT_TLS_SERVER_NAME`) with uniform NUL-byte, TLS minimum-version syntax, cert/key pairing, and cloud TLS 1.3/mTLS fail-fast validation (`Validate`, `ValidateForEnvironment`) plus `ApplyTo`, `ResolveForServer`, and `ResolveWithEncryption` helpers and runnable `ExampleGRPCClientTLSConfig` (`ADR-0005`, `ADR-0006`, `ADR-0012`, `ADR-0024`), eliminating outbound gRPC client TLS validation drift across microservices.
+
 ## [0.1.3] - 2026-12-21
 
 ### Fixed
@@ -33,7 +39,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Zero-dependency 12-Factor typed loader (`Load[T]`, `LoadWithOptions[T]`) with paired `*_FILE` secret/KEK indirection, `Secret` redaction (`[REDACTED]`), link-time `BuildInfo`, and eleven shared operational blocks (`ServiceInfo`, `ServerConfig`, `WebSocketConfig`, `PostgresConfig`, `EncryptionConfig`, `NATSConfig`, `TelemetryConfig`, `LogConfig`, `SQLiteConfig`, `EcoModeConfig`, `SysAdminAzureConfig`).
 - Fail-fast cloud environment guardrails (`dev`, `staging`, `prod`) enforcing Post-Quantum Hybrid TLS 1.3 / mTLS (`TLS_PQ_REQUIRED=true`, `BuildServerTLSConfig`, `BuildClientTLSConfig`), per-context `EncryptionConfig` key hygiene (`ADR-0024`), PostgreSQL 19+ `verify-full` and `io_method=worker` rejecting removed `io_workers` and forbidden `io_uring` (`ADR-0001`), `ADR-0022` `WebSocketConfig` origin/scheme rules, and `SysAdminAzureConfig` identity rules (`ADR-0016`), plus sibling `configtest` classical and FIPS 204 `ML-DSA` mTLS PKI test fixtures and compulsory `ADR-0014` documentation with runnable `Example*` tests.
 
-[Unreleased]: https://github.com/ladrost/princesspink/compare/libs/config/v0.1.3...HEAD
+[Unreleased]: https://github.com/ladrost/princesspink/compare/libs/config/v0.1.4...HEAD
+[0.1.4]: https://github.com/ladrost/princesspink/compare/libs/config/v0.1.3...libs/config/v0.1.4
 [0.1.3]: https://github.com/ladrost/princesspink/compare/libs/config/v0.1.2...libs/config/v0.1.3
 [0.1.2]: https://github.com/ladrost/princesspink/compare/libs/config/v0.1.1...libs/config/v0.1.2
 [0.1.1]: https://github.com/ladrost/princesspink/compare/libs/config/v0.1.0...libs/config/v0.1.1
