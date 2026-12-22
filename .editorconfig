@@ -1,0 +1,56 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# PrincessPink — EditorConfig Rules
+# Aligned with gofmt, golangci-lint (.golangci.yml), .gitattributes (LF policy),
+# and existing workspace formatting conventions across Go, Protobuf, YAML, JSON,
+# SQL, Shell, Dockerfiles, and Markdown.
+
+root = true
+
+# Default text rules: cover YAML/YML, Protobuf, JSON, config, XML, Dockerfiles
+# (4- and 6-space continuations), Markdown list nesting, and future web/IaC files.
+[*]
+charset = utf-8
+end_of_line = lf
+indent_style = space
+indent_size = 2
+insert_final_newline = true
+trim_trailing_whitespace = true
+
+# Go sources (aligned with gofmt -s & goimports), module/workspace files, and Makefiles.
+[*.go]
+indent_style = tab
+indent_size = 4
+
+[go.{mod,work}]
+indent_style = tab
+indent_size = 4
+
+[Makefile]
+indent_style = tab
+indent_size = 4
+
+# Shell scripts and PostgreSQL SQL migrations/init scripts.
+[*.{sh,sql}]
+indent_size = 4
+
+# Preserve intentional Markdown two-space line breaks and existing changelogs.
+[*.md]
+trim_trailing_whitespace = false
+
+# Verbatim BSD-3-Clause license texts retain 3-space hanging clause indentation.
+[LICENSE]
+indent_style = unset
+indent_size = unset
+
+# Empty directory-tracking marker files remain 0 bytes.
+[.gitkeep]
+insert_final_newline = false
+
+# Binary assets (aligned with .gitattributes) must never undergo text normalization.
+[*.{png,jpg,jpeg,gif,ico,webp,pdf,sqlite,sqlite3,db,enc,gz,tar,tgz,zip,woff,woff2}]
+charset = unset
+end_of_line = unset
+indent_style = unset
+indent_size = unset
+insert_final_newline = unset
+trim_trailing_whitespace = unset
