@@ -17,6 +17,7 @@ Whether **one `libs/*` shared library changes** (and dozens of microservices nee
 > - **2+ PRs ([`.github/workflows/prepare-release.yml`](../.github/workflows/prepare-release.yml) or a dedicated post-merge branch):** (a) **`lib-bump`** (PR 1 merges & tags the shared library; PR 2+ adopts it downstream because `GOWORK=off` forbids `replace` directives and pseudo-versions), and (b) **`sync-changed`** (PR 1 merged Dependabot/feature edits without version bumps; PR 2 adds the `VERSION`, dated `CHANGELOG.md`, `README.md`, and `Dockerfile` metadata required before tagging).
 > - **Direct PR from `main` (no prior PR):** **`go-upgrade`** (`prepare-release.yml` or a local `MODE=go-upgrade` branch creates PR 1 straight from `main`).
 > - Running `make release-prep` locally modifies your active working tree directly—chaining multiple scopes or waves on one branch without branching/merging/tagging puts **all** edits into **one single PR**. See [§3](#3-how-githubworkflowsprepare-releaseyml-fits-into-the-workflow) to split PRs cleanly.
+> - **Per-module changelogs only:** `tools/releaseprep` and `prepare-release.yml` update **only** `(libs|tools|services)/*/CHANGELOG.md` and intentionally never modify root [`CHANGELOG.md`](../CHANGELOG.md) (which is reserved for Phase/Wave sign-offs, accepted ADRs, root tooling/Compose changes, and manual Go baseline notes per [`docs/GO_UPGRADE_CHECKLIST.md` §3.7](GO_UPGRADE_CHECKLIST.md#37-synchronize-documentation--issuepr-templates)).
 
 ### Scenario A — Single-Module Self-Contained Release (`MODE=bump`, 1-PR Flow)
 
@@ -103,7 +104,7 @@ make release-prep MODE=go-upgrade TARGET_GO=1.28.0 DRY_RUN=1
 git checkout -b chore/go-1.28.0-upgrade
 make release-prep MODE=go-upgrade TARGET_GO=1.28.0 SCOPE=services ISSUE="#300"
 
-# 3. Review any flagged prose docs per docs/GO_UPGRADE_CHECKLIST.md §3.7, verify, open PR & merge
+# 3. Review any flagged prose docs per docs/GO_UPGRADE_CHECKLIST.md §3.7 (incl. recording the Go upgrade in root CHANGELOG.md), verify, open PR & merge
 make release-verify
 make check
 git add -A && git commit -m "chore(go): upgrade Go toolchain baseline to 1.28.0"
