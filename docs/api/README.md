@@ -1,7 +1,7 @@
 # PrincessPink — API Contracts & Contract-First Governance (`docs/api`)
 
-- **Status:** Authoritative Specification *(Phase 0 Complete — Gate 4 / Issue `#50`; Phase 1 Exit Audit `#133` Signed Off; Phase 2 `P2-01` [`#165`] Wire & Event Schemas Promoted in [`libs/proto/`](../../libs/proto/) [`v0.2.0`] — Amended `2026-12-05` via `#128` / `P1-81` for PostgreSQL 19+, Quantum-Safe `ML-DSA-65` JWTs & PQ Hybrid TLS 1.3 per [`ADR-0024`](../architecture/ADR-0024-quantum-safe-cryptography-encryption-at-rest-and-column-field-encryption.md), Amended `2026-12-07` for EU GDPR `GdprService` & `/api/v1/users/me/privacy/*` per [`ADR-0025`](../architecture/ADR-0025-eu-gdpr-compliance-and-user-data-subject-rights.md))*
-- **Last Updated:** 2026-12-17
+- **Status:** Authoritative Specification *(Phase 0 Complete — Gate 4 / Issue `#50`; Phase 1 Exit Audit `#133` Signed Off; Phase 2 Waves `2A` & `2B` [`P2-01`–`P2-09`] Signed Off `2026-12-22` with [`libs/proto/`](../../libs/proto/) [`v0.2.5`] & core backend services live — Amended `2026-12-05` via `#128` / `P1-81` for PostgreSQL 19+, Quantum-Safe `ML-DSA-65` JWTs & PQ Hybrid TLS 1.3 per [`ADR-0024`](../architecture/ADR-0024-quantum-safe-cryptography-encryption-at-rest-and-column-field-encryption.md), Amended `2026-12-07` for EU GDPR `GdprService` & `/api/v1/users/me/privacy/*` per [`ADR-0025`](../architecture/ADR-0025-eu-gdpr-compliance-and-user-data-subject-rights.md))*
+- **Last Updated:** 2026-12-22
 - **License:** [BSD-3-Clause](../../LICENSE)
 - **Authoritative References:** [`docs/Concept.md`](../Concept.md), [`docs/domain/data-models.md`](../domain/data-models.md), [`docs/ROADMAP.md`](../ROADMAP.md), [`docs/SETUP.md`](../SETUP.md), [`AGENTS.md`](../../AGENTS.md), [`CONTRIBUTING.md`](../../CONTRIBUTING.md), [`SECURITY.md`](../../SECURITY.md), [`ADR-0001`](../architecture/ADR-0001-minimum-postgresql-version.md)–[`ADR-0025`](../architecture/ADR-0025-eu-gdpr-compliance-and-user-data-subject-rights.md)
 

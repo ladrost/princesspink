@@ -49,3 +49,11 @@ and this service adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Pure-Go `goldmark` + strict `bluemonday` allow-list Markdown compilation and sanitization with zero-violence/zero-nudity and zero-arbitrary-image-upload enforcement.
 - Synchronous `user-admin.AuthorizationService` RBAC + MFA enforcement, `/portal/*` encrypted snapshot buffering with bounded `errgroup` refresh and graceful stale fallback, `WEBSITE_EVENTS` transactional outbox relay, GDPR Art. 15/20 export collector, and `USERS_GOVERNANCE` Art. 17/19 erasure consumer.
 - Static multi-stage Linux container build (`Dockerfile`, `CGO_ENABLED=0`, `distroless/static-debian13:nonroot`).
+
+[Unreleased]: https://github.com/ladrost/princesspink/compare/website-service/v0.1.5...HEAD
+[0.1.5]: https://github.com/ladrost/princesspink/compare/website-service/v0.1.4...website-service/v0.1.5
+[0.1.4]: https://github.com/ladrost/princesspink/compare/website-service/v0.1.3...website-service/v0.1.4
+[0.1.3]: https://github.com/ladrost/princesspink/compare/website-service/v0.1.2...website-service/v0.1.3
+[0.1.2]: https://github.com/ladrost/princesspink/compare/website-service/v0.1.1...website-service/v0.1.2
+[0.1.1]: https://github.com/ladrost/princesspink/compare/website-service/v0.1.0...website-service/v0.1.1
+[0.1.0]: https://github.com/ladrost/princesspink/releases/tag/website-service/v0.1.0

@@ -408,7 +408,7 @@ make dev-down
 
 After merging to `main`:
 
-- [ ] Confirm `.github/workflows/ci.yml` passes full-workspace fan-out (`changes`, `go-check`, `qodana`, `proto`, `test-sim`, `test-integration`, `ci`).
+- [ ] Confirm `.github/workflows/ci.yml` passes full-workspace fan-out (`changes`, `go-check`, `qodana`, `proto`, `refdata`, `test-sim`, `test-integration`, `ci`) — triggered automatically when `.github/workflows/ci.yml` / `Makefile` changes are merged into `main`, or explicitly via `workflow_dispatch` (`full_workspace=true`).
 - [ ] Run `.github/workflows/security.yml` via `workflow_dispatch` to validate `govulncheck`, `codeql`, and multi-arch `trivy-services`.
 - [ ] Run `.github/workflows/release-service.yml` via `workflow_dispatch` (e.g., `service=user-admin` or `service=all`) to validate Linux `amd64`/`arm64` multi-arch Buildx, Trivy gates, SPDX SBOMs, and Sigstore dry-run attestations.
 
