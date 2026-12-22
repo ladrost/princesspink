@@ -38,11 +38,13 @@
 //   - gRPC Server Reflection enabled strictly in local and dev environments
 //     (disabled in staging and prod).
 //
-// Clients constructed by [NewClient] wire [grpctel.NewClientHandler],
-// mandatory default outbound unary call deadlines (default
-// [DefaultClientCallTimeout]), and automatic outgoing propagation of
+// Clients constructed by [NewClient] (or [DialClient]) wire
+// [grpctel.NewClientHandler], mandatory default outbound unary call deadlines
+// (default [DefaultClientCallTimeout]), and automatic outgoing propagation of
 // x-correlation-id (generating a fresh RFC 9562 UUIDv7 when absent), domain
-// UUIDs, and x-service-version.
+// UUIDs, and x-service-version, while [TLSConfigFromFileOptions],
+// [TLSConfigFromServerConfig], and [TLSConfigFromServerAndEncryption] adapt
+// libs/config TLS policies uniformly.
 //
 // See [ADR-0005], [ADR-0012], [ADR-0014], [ADR-0018], and [ADR-0024] for full
 // specifications.

@@ -1,7 +1,7 @@
 # `libs/proto` — Shared Protobuf Contracts, Generated Go Bindings & gRPC Runtime Helpers
 
 - **Module Path:** `github.com/ladrost/princesspink/libs/proto`
-- **Module Version:** [`VERSION`](VERSION) (`0.2.5`, Go module tag format `libs/proto/v<VERSION>`)
+- **Module Version:** [`VERSION`](VERSION) (`0.2.6`, Go module tag format `libs/proto/v<VERSION>`)
 - **Changelog:** [`CHANGELOG.md`](CHANGELOG.md)
 - **Go Baseline:** Go 1.27.5+ (standalone Go module verified with `GOWORK=off` in CI; optional local gitignored `go.work`; Linux-only per [`ADR-0023`](../../docs/architecture/ADR-0023-linux-binaries-only-for-dev-test-and-prod.md))
 - **License:** [BSD-3-Clause](LICENSE)
@@ -43,10 +43,10 @@ Phase 0 contract-first blueprints originally drafted under `docs/api/proto/` wer
 
 ## Shared gRPC Runtime (`libs/proto/grpcutil`)
 
-Every microservice builds its gRPC server via `grpcutil.NewServer` and outbound client channels via `grpcutil.NewClient`:
+Every microservice builds its gRPC server via `grpcutil.NewServer` and outbound client channels via `grpcutil.NewClient` (or `grpcutil.DialClient`):
 
 1. **Mandatory Cloud Post-Quantum Hybrid mTLS (`TLS 1.3`, `ADR-0012`, `ADR-0024`):**
-   - `NewServer`, `NewClient`, `NewServerTLSConfig`, `NewClientTLSConfig`, `NewServerCredentials`, and `NewClientCredentials` inherit Go 1.27+ Post-Quantum Hybrid TLS 1.3 `CurvePreferences` (`tls.SecP384r1MLKEM1024`, `tls.X25519MLKEM768`, `tls.SecP256r1MLKEM768`, optional `tls.MLKEM1024`) and FIPS 204 `ML-DSA-65`/`ML-DSA-87` X.509 certificate support from `libs/config`.
+   - `NewServer`, `NewClient`, `DialClient`, `TLSConfigFromFileOptions`, `TLSConfigFromServerConfig`, `TLSConfigFromServerAndEncryption`, `NewServerTLSConfig`, `NewClientTLSConfig`, `NewServerCredentials`, and `NewClientCredentials` inherit Go 1.27+ Post-Quantum Hybrid TLS 1.3 `CurvePreferences` (`tls.SecP384r1MLKEM1024`, `tls.X25519MLKEM768`, `tls.SecP256r1MLKEM768`, optional `tls.MLKEM1024`) and FIPS 204 `ML-DSA-65`/`ML-DSA-87` X.509 certificate support from `libs/config`.
    - In `dev`, `staging`, and `prod`, they fail fast with `ErrInsecureCloudConfig` (wrapping `config.ErrInsecureCloudConfig`) if TLS is disabled, mTLS is disabled, TLS minimum version is below `1.3`, `TLS_PQ_REQUIRED=false`, classical-only `CurvePreferences` are supplied on a custom `*tls.Config`, `InsecureSkipVerify` is enabled, certificate/key/CA paths are missing, or `insecure.NewCredentials()` is supplied.
    - Plaintext loopback connections are permitted strictly in `ENVIRONMENT=local`.
 2. **Pre-Wired Observability, Logging & Panic Recovery (`ADR-0003`, `ADR-0004`):**
