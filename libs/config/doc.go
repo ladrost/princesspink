@@ -66,17 +66,18 @@
 //
 // # Reusable Shared Blocks and Cloud Fail-Fast Guardrails
 //
-// This package exports eleven reusable operational configuration blocks:
-// [ServiceInfo], [ServerConfig], [WebSocketConfig], [PostgresConfig],
-// [EncryptionConfig], [NATSConfig], [TelemetryConfig], [LogConfig],
-// [SQLiteConfig], [EcoModeConfig], and [SysAdminAzureConfig].
+// This package exports twelve reusable operational configuration blocks:
+// [ServiceInfo], [ServerConfig], [GRPCClientTLSConfig], [WebSocketConfig],
+// [PostgresConfig], [EncryptionConfig], [NATSConfig], [TelemetryConfig],
+// [LogConfig], [SQLiteConfig], [EcoModeConfig], and [SysAdminAzureConfig].
 //
 // In all cloud environments ([EnvironmentDev], [EnvironmentStaging], and
 // [EnvironmentProd]), [Load] and [ValidateCloudTLS] enforce fail-fast startup
 // validation (ADR-0001, ADR-0012, ADR-0016, ADR-0022, ADR-0024), rejecting:
 //
 //   - disabled TLS 1.3, disabled mTLS, TLS_PQ_REQUIRED=false, classical-only
-//     key exchange, or TLSInsecureSkipVerify=true on HTTP/gRPC/NATS/OTLP/WebSockets;
+//     key exchange, or TLSInsecureSkipVerify=true on HTTP/gRPC/NATS/OTLP/WebSockets
+//     (including outbound [GRPCClientTLSConfig] overrides);
 //   - missing, weak, or non-file-mounted per-context encryption keys or
 //     invalid AEAD ciphers on [EncryptionConfig];
 //   - plaintext ws:// endpoints, plaintext http:// origins, or wildcard * AllowedOrigins on [WebSocketConfig];

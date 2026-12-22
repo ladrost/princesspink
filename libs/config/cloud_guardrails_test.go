@@ -121,6 +121,7 @@ func setValidCloudEnv(t *testing.T, env config.Environment, certFile string) {
 type fullPlatformConfig struct {
 	Service    config.ServiceInfo
 	Server     config.ServerConfig
+	GRPCClient config.GRPCClientTLSConfig
 	WebSocket  config.WebSocketConfig
 	Postgres   config.PostgresConfig
 	Encryption config.EncryptionConfig
@@ -218,6 +219,23 @@ func TestCloudFailFastPermutations(t *testing.T) {
 		{
 			name:      "server TLSInsecureSkipVerify enabled",
 			overrides: map[string]string{"SERVER_TLS_INSECURE_SKIP_VERIFY": "true"},
+			wantErr:   config.ErrInsecureCloudConfig,
+		},
+
+		// --- GRPCClientTLSConfig ---
+		{
+			name:      "grpc client TLS disabled",
+			overrides: map[string]string{"GRPC_CLIENT_TLS_ENABLED": "false"},
+			wantErr:   config.ErrInsecureCloudConfig,
+		},
+		{
+			name:      "grpc client mTLS disabled",
+			overrides: map[string]string{"GRPC_CLIENT_MTLS_ENABLED": "false"},
+			wantErr:   config.ErrInsecureCloudConfig,
+		},
+		{
+			name:      "grpc client TLS 1.2 downgraded",
+			overrides: map[string]string{"GRPC_CLIENT_TLS_MIN_VERSION": "1.2"},
 			wantErr:   config.ErrInsecureCloudConfig,
 		},
 		{
