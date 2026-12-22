@@ -5,8 +5,12 @@ All notable changes to **`services/chat-world-registry`** will be documented in 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this microservice adheres independently to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) via [`VERSION`](VERSION) and scoped release Git tags (`chat-world-registry/v<MAJOR.MINOR.PATCH>` created after merge via `make tag SERVICE=chat-world-registry` — never in feature PRs).
 
 ## [Unreleased]
+## [0.1.5] - 2026-12-22
 
-##[0.1.4] - 2026-12-22
+### Fixed
+- CHANGELOG.md
+
+## [0.1.4] - 2026-12-22
 
 ### Changed
 
@@ -45,7 +49,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 
 
-[Unreleased]: https://github.com/ladrost/princesspink/compare/chat-world-registry/v0.1.4...HEAD
+[Unreleased]: https://github.com/ladrost/princesspink/compare/chat-world-registry/v0.1.5...HEAD
+[0.1.5]: https://github.com/ladrost/princesspink/releases/tag/chat-world-registry/v0.1.5
 [0.1.4]: https://github.com/ladrost/princesspink/releases/tag/chat-world-registry/v0.1.4
 [0.1.3]: https://github.com/ladrost/princesspink/releases/tag/chat-world-registry/v0.1.3
 [0.1.2]: https://github.com/ladrost/princesspink/releases/tag/chat-world-registry/v0.1.2
