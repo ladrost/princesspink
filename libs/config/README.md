@@ -1,7 +1,7 @@
 # `libs/config` — Shared 12-Factor Typed Configuration & Secret Library
 
 - **Module Path:** `github.com/ladrost/princesspink/libs/config`
-- **Module Version:** [`VERSION`](VERSION) (`0.1.2`, Go module tag format `libs/config/v<VERSION>`)
+- **Module Version:** [`VERSION`](VERSION) (`0.1.3`, Go module tag format `libs/config/v<VERSION>`)
 - **Changelog:** [`CHANGELOG.md`](CHANGELOG.md)
 - **Go Baseline:** Go 1.27.5+ (standalone Go module verified with `GOWORK=off` in CI; optional local gitignored `go.work`; zero third-party dependencies; Linux-only per [`ADR-0023`](../../docs/architecture/ADR-0023-linux-binaries-only-for-dev-test-and-prod.md))
 - **License:** [BSD-3-Clause](LICENSE)

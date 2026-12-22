@@ -16,9 +16,10 @@ All host-published ports bind strictly to `127.0.0.1`:
 
 | Service | Image | Profile | Host Loopback Endpoint(s) | Purpose |
 | :--- | :--- | :--- | :--- | :--- |
-| **`postgres`** | `postgres:19-alpine` | *(default)* | `127.0.0.1:5432` (`POSTGRES_PORT`) | PostgreSQL 19+ (`PGDATA` under `/var/lib/postgresql`, `data_checksums = on`, `io_method = worker`, `io_min_workers=2`, `io_max_workers=8`, native `uuidv7()`, isolated `user_admin` schema, least-privilege `user_admin_migrator` & `user_admin_app` roles). |
+| **`postgres`** | `postgres:19-alpine` | *(default)* | `127.0.0.1:5432` (`POSTGRES_PORT`) | PostgreSQL 19+ (`PGDATA` under `/var/lib/postgresql`, `data_checksums = on`, `io_method = worker`, `io_min_workers=2`, `io_max_workers=8`, native `uuidv7()`, `btree_gist` relocated in `character_registry`), with 4 isolated schemas (`user_admin`, `website`, `chat`, `character_registry`) and 10 login roles (9 least-privilege domain roles + `postgres`) reconciled idempotently via `postgres-init`. |
+| **`postgres-init`** | `postgres:19-alpine` | *(default, one-shot)* | — | Idempotently runs [`deploy/local/postgres/init-schemas.sh`](postgres/init-schemas.sh) against existing or fresh volumes to ensure all 4 Phase 1–2 schemas and 10 login roles match `initdb/` SQL. |
 | **`nats`** | `nats:2-alpine` | *(default)* | `127.0.0.1:4222` (`NATS_PORT`), `127.0.0.1:8222` (`NATS_MONITOR_PORT`) | NATS Server with JetStream (`-js`) and native AES-256 disk encryption (`jetstream { cipher: aes ... }`) backed by `.local/secrets/nats-js-key`. |
-| **`nats-init`** | `natsio/nats-box:0.19.5` | *(default, one-shot)* | — | Idempotently reconciles declarative stream manifests under `deploy/local/nats/streams/` (currently `USERS_GOVERNANCE` for `system.>`, `user.>`, `group.>`, `eco.>`). |
+| **`nats-init`** | `natsio/nats-box:0.19.5` | *(default, one-shot)* | — | Idempotently reconciles declarative stream manifests under `deploy/local/nats/streams/` (`USERS_GOVERNANCE`, `WEBSITE_EVENTS`, `CHAT_WORLD`, `CHAT_GROUP`, `CHAT_DM`, `SIMULATION_LIFECYCLE`, and `ECO_STATE` KV bucket). |
 | **`user-admin-secrets`** | `alpine:latest` | `services` *(one-shot)* | — | Stages mode `0400` UID `65532:65532` secret volumes separating runtime secrets (`user-admin-app-password`, `kek-user-admin`, `user-admin-bidx-key`, `jwt-signing-key`) from one-shot job secrets (`user-admin-migrator-password`, `bootstrap-admin-*`). |
 | **`user-admin`** | `princesspink.azurecr.io/user-admin` | `services` | `127.0.0.1:50051` (`USER_ADMIN_GRPC_PORT`), `127.0.0.1:9090` (`USER_ADMIN_ADMIN_PORT`) | Hardened non-root `distroless/static` (`65532:65532`, read-only rootfs, zero shell) `services/user-admin` runtime serving internal gRPC, `/healthz`, `/readyz`, `/metrics`, and NATS outbox relay. |
 | **`otel-collector`** | `otel/opentelemetry-collector-contrib:0.142.0` | `observability` | `127.0.0.1:4317` (gRPC), `127.0.0.1:4318` (HTTP), `127.0.0.1:8889` (Prom), `127.0.0.1:13133` (health) | Optional local OTLP receiver & Prometheus metrics bridge. |
@@ -32,10 +33,13 @@ Running `make dev-up` executes [`deploy/local/init-secrets.sh`](init-secrets.sh)
 
 - **PostgreSQL 19+ local synthetic passwords (256-bit hex):**
   - `.local/secrets/pg-superuser-password`
-  - `.local/secrets/user-admin-migrator-password`
-  - `.local/secrets/user-admin-app-password`
-- **NATS JetStream AES-256 disk encryption key (256-bit hex):**
-  - `.local/secrets/nats-js-key`
+  - `.local/secrets/user-admin-migrator-password` / `.local/secrets/user-admin-app-password`
+  - `.local/secrets/website-migrator-password` / `.local/secrets/website-app-password`
+  - `.local/secrets/chat-migrator-password` / `.local/secrets/chat-world-registry-app-password` / `.local/secrets/chat-service-app-password`
+  - `.local/secrets/character-registry-migrator-password` / `.local/secrets/character-registry-app-password`
+- **NATS JetStream AES-256 disk encryption & `refdata` signing keys:**
+  - `.local/secrets/nats-js-key` (256-bit hex)
+  - `.local/secrets/refdata-signing-key` (local development FIPS 204 `ML-DSA-65` reference dataset key)
 - **`user-admin` identity, JWT & ephemeral bootstrap secrets (`0600`):**
   - `.local/secrets/user-admin-bidx-key` (`USER_ADMIN_BIDX_KEY_FILE`, 512-bit hex)
   - `.local/secrets/jwt-signing-key` (`JWT_SIGNING_KEY_FILE`, FIPS 204 `ML-DSA-65` PKCS#8 PEM)
