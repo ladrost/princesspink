@@ -54,8 +54,8 @@ github.com/klauspost/compress v1.20.5 h1:rJj5VjH4xQxbnLphg6eqUcDxRFCw1jpMdDY9qXl
 github.com/klauspost/compress v1.20.5/go.mod h1:LUdAzn7YLVvxLpc7y3V1m40wESHTgc1422pwwBSKYuI=
 github.com/klauspost/cpuid/v2 v2.4.0 h1:S6Hrbc7+ywsr0r+RLapfGBHfyefhCTwEh3A0tV913Dw=
 github.com/klauspost/cpuid/v2 v2.4.0/go.mod h1:19jmZ9mjzoF//ddRSUsv0zfBTJWh3QJh9FNxZTMrGxU=
-github.com/ladrost/princesspink/libs/config v0.1.3 h1:lo1eHARLIgrJqJyE+ubfkL2rV6VWWbmaK9FOSHdXmzY=
-github.com/ladrost/princesspink/libs/config v0.1.3/go.mod h1:1J5R2bCyDQuQfcp6noh/mzNLRLxrYdgMiJZinAiURIY=
+github.com/ladrost/princesspink/libs/config v0.1.4 h1:ULo16/nEHYswxZrIsEArf9ErBRWOG3gZ+ToPDkaGbeo=
+github.com/ladrost/princesspink/libs/config v0.1.4/go.mod h1:1J5R2bCyDQuQfcp6noh/mzNLRLxrYdgMiJZinAiURIY=
 github.com/ladrost/princesspink/libs/uuid v0.1.3 h1:s5niAzmydfeW8LDtPs2DlD4r1R5HyWZSsJ+3lbI4yZA=
 github.com/ladrost/princesspink/libs/uuid v0.1.3/go.mod h1:26yhmlxyseqMaB6W6kdLXh6K16d7b9pZ0XyZ0XFLoTk=
 github.com/leodido/go-urn v1.5.0 h1:pLqT2kq1zpHW/1D18QMjMpdtX7cekxqtJJjg5ANyWw0=
