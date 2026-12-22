@@ -5,6 +5,10 @@ All notable changes to **`services/character-registry`** will be documented in t
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this microservice adheres independently to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) via [`VERSION`](VERSION) and scoped release Git tags (`character-registry/v<MAJOR.MINOR.PATCH>` created after merge via `make tag SERVICE=character-registry` — never in feature PRs).
 
 ## [Unreleased]
+## [0.1.3] - 2026-12-22
+
+### Changed
+- new libs versions
 
 ## [0.1.2] - 2026-12-21
 
@@ -33,7 +37,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - Dual isolated `libs/config` Root KEKs (`CHARACTER_REGISTRY_KEK_FILE` for `character_registry.encryption_keys` DEKs and `SQLITE_GAMETES_KEK_FILE` for `hpke.MLKEM1024P384()`-wrapped per-artifact SQLite DEKs; `ADR-0024`), `ScopedColumnAAD` `ppenc1` AEAD encryption across sensitive columns and history values, and least-privilege `character_registry_migrator` vs. `character_registry_app` role separation (`ADR-0017`).
 
-[Unreleased]: https://github.com/ladrost/princesspink/compare/character-registry/v0.1.2...HEAD
+[Unreleased]: https://github.com/ladrost/princesspink/compare/character-registry/v0.1.3...HEAD
+[0.1.3]: https://github.com/ladrost/princesspink/releases/tag/character-registry/v0.1.3
 [0.1.2]: https://github.com/ladrost/princesspink/releases/tag/character-registry/v0.1.2
 [0.1.1]: https://github.com/ladrost/princesspink/releases/tag/character-registry/v0.1.1
 [0.1.0]: https://github.com/ladrost/princesspink/releases/tag/character-registry/v0.1.0

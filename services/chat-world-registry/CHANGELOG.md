@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+##[0.1.4] - 2026-12-22
+
+### Changed
+
+- new libs versions
+
 ## [0.1.3] - 2026-12-21
 
 ### Changed
@@ -39,7 +45,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 
 
-[Unreleased]: https://github.com/ladrost/princesspink/compare/chat-world-registry/v0.1.3...HEAD
+[Unreleased]: https://github.com/ladrost/princesspink/compare/chat-world-registry/v0.1.4...HEAD
+[0.1.4]: https://github.com/ladrost/princesspink/releases/tag/chat-world-registry/v0.1.4
 [0.1.3]: https://github.com/ladrost/princesspink/releases/tag/chat-world-registry/v0.1.3
 [0.1.2]: https://github.com/ladrost/princesspink/releases/tag/chat-world-registry/v0.1.2
 [0.1.1]: https://github.com/ladrost/princesspink/releases/tag/chat-world-registry/v0.1.1
