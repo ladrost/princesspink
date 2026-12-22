@@ -1,7 +1,7 @@
 # `services/user-admin` — Identity, Auth, RBAC, Group Governance & GDPR Microservice
 
 - **Module Path:** `github.com/ladrost/princesspink/services/user-admin`
-- **Service Version:** [`VERSION`](VERSION) (`0.2.0`, release tag format `user-admin/v<VERSION>`)
+- **Service Version:** [`VERSION`](VERSION) (`0.2.1`, release tag format `user-admin/v<VERSION>`)
 - **Changelog:** [`CHANGELOG.md`](CHANGELOG.md)
 - **Go Baseline:** Go 1.27.5+ (standalone Go module verified with `GOWORK=off` in CI; optional local gitignored `go.work`; Linux-only static `GOOS=linux` `CGO_ENABLED=0` binaries per [`ADR-0011`](../../docs/architecture/ADR-0011-go-as-sole-programming-language.md) & [`ADR-0023`](../../docs/architecture/ADR-0023-linux-binaries-only-for-dev-test-and-prod.md))
 - **License:** [BSD-3-Clause](LICENSE)
