@@ -282,6 +282,33 @@ func NewClient(cfg ClientConfig, opts ...ClientOption) (*grpc.ClientConn, error)
 	return conn, nil
 }
 
+// DialClient establishes a validated [*grpc.ClientConn] to target via
+// [NewClient] with optional [telemetry.Runtime] propagation, default call
+// deadline, and caller-supplied [ClientOption] overrides (ADR-0005, ADR-0012,
+// ADR-0024).
+func DialClient(
+	target string,
+	env config.Environment,
+	serviceVersion string,
+	callTimeout time.Duration,
+	tlsCfg TLSConfig,
+	rt *telemetry.Runtime,
+	opts ...ClientOption,
+) (*grpc.ClientConn, error) {
+	allOpts := make([]ClientOption, 0, len(opts)+1)
+	if rt != nil {
+		allOpts = append(allOpts, WithClientTelemetry(rt))
+	}
+	allOpts = append(allOpts, opts...)
+	return NewClient(ClientConfig{
+		Target:         strings.TrimSpace(target),
+		Environment:    env,
+		ServiceVersion: serviceVersion,
+		TLS:            tlsCfg,
+		DefaultTimeout: callTimeout,
+	}, allOpts...)
+}
+
 func resolveClientCredentials(cfg ClientConfig, options clientOptions) (credentials.TransportCredentials, error) {
 	if options.customTLSProvided {
 		if err := validateCustomClientTLSConfig(cfg.Environment, options.customTLSConfig); err != nil {

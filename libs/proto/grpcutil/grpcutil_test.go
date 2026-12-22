@@ -2091,3 +2091,118 @@ func TestCloudPQHybridTLSHandshakeMLDSAAndGuardrails(t *testing.T) {
 		}
 	}
 }
+
+func TestTLSConfigAdaptersAndDialClient(t *testing.T) {
+	pqFalse := false
+	serverCfg := config.ServerConfig{
+		TLSEnabled:            true,
+		MTLSEnabled:           true,
+		TLSMinVersion:         "1.3",
+		TLSCertFile:           "/mnt/certs/tls.crt",
+		TLSKeyFile:            "/mnt/certs/tls.key",
+		TLSCAFile:             "/mnt/certs/ca.crt",
+		TLSRequirePQ:          &pqFalse,
+		TLSAllowPureMLKEM1024: true,
+	}
+
+	adaptedServer := grpcutil.TLSConfigFromServerConfig(serverCfg)
+	if !adaptedServer.Enabled || !adaptedServer.MTLSEnabled || !adaptedServer.AllowPureMLKEM1024 {
+		t.Fatalf("TLSConfigFromServerConfig dropped flags: %+v", adaptedServer)
+	}
+	if adaptedServer.RequirePQ == nil || *adaptedServer.RequirePQ {
+		t.Fatalf("TLSConfigFromServerConfig did not propagate RequirePQ=false: %+v", adaptedServer.RequirePQ)
+	}
+	// Mutating ServerConfig pointer must not alias adaptedServer.
+	*serverCfg.TLSRequirePQ = true
+	if *adaptedServer.RequirePQ {
+		t.Fatal("expected TLSConfigFromServerConfig to clone RequirePQ pointer")
+	}
+
+	encCfg := config.EncryptionConfig{
+		TLSRequirePQ:          true,
+		TLSAllowPureMLKEM1024: true,
+	}
+	combined := grpcutil.TLSConfigFromServerAndEncryption(serverCfg, encCfg)
+	if combined.RequirePQ == nil || !*combined.RequirePQ || !combined.AllowPureMLKEM1024 {
+		t.Fatalf("TLSConfigFromServerAndEncryption unexpected PQ settings: %+v", combined)
+	}
+
+	// Verify TLSConfigFromFileOptions copies ServerName and all PQ flags cleanly.
+	opts := serverCfg.TLSFileOptions()
+	opts.ServerName = "user-admin.user-admin.svc"
+	fromOpts := grpcutil.TLSConfigFromFileOptions(true, opts)
+	if fromOpts.ServerName != "user-admin.user-admin.svc" || !fromOpts.AllowPureMLKEM1024 {
+		t.Fatalf("TLSConfigFromFileOptions unexpected fields: %+v", fromOpts)
+	}
+
+	// Verify DialClient dials mTLS PQ endpoints cleanly with telemetry and rejects cloud plaintext.
+	dir := t.TempDir()
+	pki, err := configtest.GeneratePKI(dir, "localhost")
+	if err != nil {
+		t.Fatalf("GeneratePKI() error: %v", err)
+	}
+
+	rt, exporter := newTestTelemetry(t)
+	srv, err := grpcutil.NewServer(
+		grpcutil.ServerConfig{
+			Service: config.ServiceInfo{Name: "user-admin", Namespace: "user-admin", Environment: config.EnvironmentProd},
+			Server: config.ServerConfig{
+				Host:          "127.0.0.1",
+				GRPCPort:      0,
+				TLSEnabled:    true,
+				MTLSEnabled:   true,
+				TLSMinVersion: "1.3",
+				TLSCertFile:   pki.ServerCertFile,
+				TLSKeyFile:    pki.ServerKeyFile,
+				TLSCAFile:     pki.CACertFile,
+			},
+			Build: config.NewBuildInfo("0.2.5", "dial123", "2026-12-22T10:00:00Z"),
+		},
+		grpcutil.WithTelemetry(rt),
+	)
+	if err != nil {
+		t.Fatalf("NewServer(prod) error: %v", err)
+	}
+	authImpl := &testAuthService{}
+	useradminv1.RegisterAuthServiceServer(srv, authImpl)
+	addr := startServerLoopback(t, srv)
+
+	cliFileOpts := config.TLSFileOptions{
+		MTLSEnabled: true,
+		MinVersion:  "1.3",
+		CertFile:    pki.ClientCertFile,
+		KeyFile:     pki.ClientKeyFile,
+		CAFile:      pki.CACertFile,
+		ServerName:  "localhost",
+	}
+	cliTLS := grpcutil.TLSConfigFromFileOptions(true, encCfg.ApplyTLSPolicy(cliFileOpts))
+	conn, err := grpcutil.DialClient(addr, config.EnvironmentProd, "0.2.6", 2*time.Second, cliTLS, rt)
+	if err != nil {
+		t.Fatalf("DialClient(prod) error: %v", err)
+	}
+	t.Cleanup(func() {
+		if closeErr := conn.Close(); closeErr != nil {
+			t.Errorf("conn.Close() error: %v", closeErr)
+		}
+	})
+
+	resp, err := useradminv1.NewAuthServiceClient(conn).GetJwks(t.Context(), &useradminv1.GetJwksRequest{})
+	if err != nil {
+		t.Fatalf("GetJwks() error: %v", err)
+	}
+	if resp.GetServiceVersion() != "0.1.0" {
+		t.Fatalf("GetJwks().ServiceVersion = %q, want 0.1.0", resp.GetServiceVersion())
+	}
+	captured := authImpl.lastCaptured()
+	if captured.peerVersion != "0.2.6" || captured.tlsVersion != tls.VersionTLS13 {
+		t.Fatalf("unexpected captured RPC metadata: %+v", captured)
+	}
+	sawClient, sawServer := waitForClientAndServerSpans(t, exporter, nil)
+	if !sawClient || !sawServer {
+		t.Fatalf("expected both client and server spans via DialClient, got client=%v server=%v", sawClient, sawServer)
+	}
+
+	if _, badErr := grpcutil.DialClient(addr, config.EnvironmentProd, "0.2.6", 2*time.Second, grpcutil.TLSConfig{}, nil); !errors.Is(badErr, grpcutil.ErrInsecureCloudConfig) {
+		t.Fatalf("DialClient(prod plaintext) = %v, want ErrInsecureCloudConfig", badErr)
+	}
+}

@@ -7,6 +7,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ## [Unreleased]
 
 <!-- Move entries into a dated release section when bumping libs/proto/VERSION. -->
+
+## [0.2.6] - 2026-12-22
+
+### Added
+
+- Added `grpcutil.TLSConfigFromFileOptions`, `grpcutil.TLSConfigFromServerAndEncryption`, and `grpcutil.DialClient` (with runnable `ExampleTLSConfigFromFileOptions` / `ExampleDialClient` and unit/loopback mTLS tests) so microservices adopting `libs/config`'s shared `GRPCClientTLSConfig` can assemble outbound PQ Hybrid mTLS credentials and dial internal gRPC targets without duplicating per-service `BuildClientTLSConfig` / `DialGRPCClient` plumbing (`ADR-0005`, `ADR-0012`, `ADR-0024`).
+
+### Fixed
+
+- Preserved `RequirePQ` and `AllowPureMLKEM1024` across `grpcutil.TLSConfigFromServerConfig` and `TLSConfig.toFileOptions` so explicit server-level `TLS_PQ_REQUIRED` and `TLS_ALLOW_PURE_MLKEM1024` settings propagate uniformly into `libs/config` TLS builders (`ADR-0024`).
+
 ## [0.2.5] - 2026-12-21
 
 - Hardened `TestDefaultDeadlineEnforcement` in `libs/proto/grpcutil/grpcutil_test.go`
@@ -77,7 +88,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Promoted `buf`-governed Protobuf schemas (`princesspink.common.v1` and `princesspink.useradmin.v1` including `AuthService`, `UserService`, `GdprService`, `RoleGovernanceService`, `EcoPolicyService`, `GroupService`, `AuthorizationService`, and strictly non-PII `USERS_GOVERNANCE` events) with committed Go stubs under `gen/go/`.
 - Shared `grpcutil` server/client factories enforcing cloud Post-Quantum Hybrid mTLS (`TLS 1.3`, rejecting `insecure.NewCredentials()` and classical-only curve overrides), `otelgrpc` / `grpclog` interceptors, correlation/version metadata propagation, panic recovery, default client call deadlines, `grpc.health.v1.Health` drain hooks, `local`/`dev`-only reflection, and compulsory `ADR-0014` docs with runnable `Example*` tests.
 
-[Unreleased]: https://github.com/ladrost/princesspink/compare/libs/proto/v0.2.5...HEAD
+[Unreleased]: https://github.com/ladrost/princesspink/compare/libs/proto/v0.2.6...HEAD
+[0.2.6]:
+(https://github.com/ladrost/princesspink/compare/libs/proto/v0.2.5...libs/proto/v0.2.6)
 [0.2.5]: https://github.com/ladrost/princesspink/compare/libs/proto/v0.2.4...libs/proto/v0.2.5
 [0.2.4]: https://github.com/ladrost/princesspink/compare/libs/proto/v0.2.3...libs/proto/v0.2.4
 [0.2.3]: https://github.com/ladrost/princesspink/compare/libs/proto/v0.2.2...libs/proto/v0.2.3

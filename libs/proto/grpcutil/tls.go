@@ -67,18 +67,45 @@ type TLSConfig struct {
 	AllowPureMLKEM1024 bool
 }
 
-// TLSConfigFromServerConfig adapts TLS and mTLS fields from a shared
-// [config.ServerConfig] into a [TLSConfig] for [NewServer] or [NewClient].
-func TLSConfigFromServerConfig(cfg config.ServerConfig) TLSConfig {
+// TLSConfigFromFileOptions adapts an explicit TLS activation flag and
+// [config.TLSFileOptions] (such as from [config.ServerConfig.TLSFileOptions] or
+// [config.EncryptionConfig.ApplyTLSPolicy]) into a [TLSConfig] for [NewServer]
+// or [NewClient].
+func TLSConfigFromFileOptions(enabled bool, opts config.TLSFileOptions) TLSConfig {
 	return TLSConfig{
-		Enabled:            cfg.TLSEnabled,
-		MTLSEnabled:        cfg.MTLSEnabled,
-		MinVersion:         cfg.TLSMinVersion,
-		CertFile:           cfg.TLSCertFile,
-		KeyFile:            cfg.TLSKeyFile,
-		CAFile:             cfg.TLSCAFile,
-		InsecureSkipVerify: cfg.TLSInsecureSkipVerify,
+		Enabled:            enabled,
+		MTLSEnabled:        opts.MTLSEnabled,
+		MinVersion:         opts.MinVersion,
+		CertFile:           opts.CertFile,
+		KeyFile:            opts.KeyFile,
+		CAFile:             opts.CAFile,
+		ServerName:         opts.ServerName,
+		RequirePQ:          cloneBoolPtr(opts.RequirePQ),
+		AllowPureMLKEM1024: opts.AllowPureMLKEM1024,
+		InsecureSkipVerify: opts.InsecureSkipVerify,
 	}
+}
+
+// TLSConfigFromServerConfig adapts TLS and mTLS fields (including post-quantum
+// curve policy) from a shared [config.ServerConfig] into a [TLSConfig] for
+// [NewServer] or [NewClient].
+func TLSConfigFromServerConfig(cfg config.ServerConfig) TLSConfig {
+	return TLSConfigFromFileOptions(cfg.TLSEnabled, cfg.TLSFileOptions())
+}
+
+// TLSConfigFromServerAndEncryption adapts TLS and mTLS defaults from server
+// combined with [config.EncryptionConfig] post-quantum TLS policy into a
+// [TLSConfig] for [NewServer] or [NewClient].
+func TLSConfigFromServerAndEncryption(server config.ServerConfig, enc config.EncryptionConfig) TLSConfig {
+	return TLSConfigFromFileOptions(server.TLSEnabled, enc.ApplyTLSPolicy(server.TLSFileOptions()))
+}
+
+func cloneBoolPtr(v *bool) *bool {
+	if v == nil {
+		return nil
+	}
+	cp := *v
+	return &cp
 }
 
 // Validate checks environment-independent [TLSConfig] syntax and option
@@ -240,6 +267,8 @@ func (c TLSConfig) toFileOptions() config.TLSFileOptions {
 		KeyFile:            c.KeyFile,
 		CAFile:             c.CAFile,
 		ServerName:         c.ServerName,
+		RequirePQ:          cloneBoolPtr(c.RequirePQ),
+		AllowPureMLKEM1024: c.AllowPureMLKEM1024,
 		InsecureSkipVerify: c.InsecureSkipVerify,
 	}
 }

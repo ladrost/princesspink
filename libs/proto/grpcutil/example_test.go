@@ -252,3 +252,65 @@ func ExampleNewClient() {
 	// Output:
 	// kid=ed25519-0.2.0 resp_version=0.1.0 header_version=0.1.0 corr_match=true
 }
+
+func ExampleTLSConfigFromFileOptions() {
+	pqRequired := true
+	serverCfg := config.ServerConfig{
+		TLSEnabled:            true,
+		MTLSEnabled:           true,
+		TLSMinVersion:         "1.3",
+		TLSCertFile:           "/mnt/certs/tls.crt",
+		TLSKeyFile:            "/mnt/certs/tls.key",
+		TLSCAFile:             "/mnt/certs/ca.crt",
+		TLSRequirePQ:          &pqRequired,
+		TLSAllowPureMLKEM1024: true,
+	}
+	encCfg := config.EncryptionConfig{
+		TLSRequirePQ:          true,
+		TLSAllowPureMLKEM1024: true,
+	}
+
+	fromOpts := grpcutil.TLSConfigFromFileOptions(serverCfg.TLSEnabled, encCfg.ApplyTLSPolicy(serverCfg.TLSFileOptions()))
+	fromServer := grpcutil.TLSConfigFromServerConfig(serverCfg)
+	fromBoth := grpcutil.TLSConfigFromServerAndEncryption(serverCfg, encCfg)
+
+	fmt.Println(
+		fromOpts.Enabled && fromOpts.MTLSEnabled && fromOpts.AllowPureMLKEM1024,
+		fromServer.RequirePQ != nil && *fromServer.RequirePQ,
+		fromBoth.CertFile == serverCfg.TLSCertFile,
+	)
+	// Output:
+	// true true true
+}
+
+func ExampleDialClient() {
+	ctx := context.Background()
+
+	addr, stopServer := startExampleAuthServer(ctx, "0.2.0")
+	defer stopServer()
+
+	conn, err := grpcutil.DialClient(
+		addr,
+		config.EnvironmentLocal,
+		"0.2.5",
+		2*time.Second,
+		grpcutil.TLSConfig{},
+		nil,
+	)
+	if err != nil {
+		panic(err)
+	}
+	defer func() {
+		if closeErr := conn.Close(); closeErr != nil {
+			panic(closeErr)
+		}
+	}()
+
+	resp, err := useradminv1.NewAuthServiceClient(conn).GetJwks(ctx, &useradminv1.GetJwksRequest{})
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println(resp.GetServiceVersion(), resp.GetKeys()[0].GetKid())
+	// Output:
+	// 0.2.0 ed25519-0.2.5
+}
