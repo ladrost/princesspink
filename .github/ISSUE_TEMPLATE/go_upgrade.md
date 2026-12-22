@@ -35,7 +35,7 @@ urgent out-of-band Go security point releases, following:
 - [ ] **Linux Dockerfiles:** Updated `FROM --platform=$BUILDPLATFORM golang:1.XX.Y-trixie AS builder` across every `services/*/Dockerfile` and verified `distroless/static-debian13:nonroot` digests.
 - [ ] **Tooling Configs:** Updated `Makefile` (`GOIMPORTS_VERSION`, `GOLANGCI_LINT_VERSION`, `GOSEC_VERSION`, `GOVULNCHECK_VERSION`, `BUF_VERSION`, `QODANA_VERSION`), `.golangci.yml`, and `qodana.yaml`.
 - [ ] **GitHub Actions:** Updated `GO_VERSION` and verified `actions/setup-go`, `JetBrains/qodana-action`, `codeql-action`, and `trivy-action` across `.github/workflows/{ci,release-service,security}.yml`.
-- [ ] **Documentation & Templates:** Synchronized `docs/GO_UPGRADE_CHECKLIST.md`, `docs/DEVELOPER_GUIDE.md`, `docs/SETUP.md`, `README.md`, `AGENTS.md`, `CONTRIBUTING.md`, `SECURITY.md`, issue/PR templates, and `libs/*` / `services/*` READMEs.
+- [ ] **Documentation & Templates:** Synchronized `docs/GO_UPGRADE_CHECKLIST.md`, `docs/DEVELOPER_GUIDE.md`, `docs/SETUP.md`, `README.md`, `CHANGELOG.md` (adding an `[Unreleased]` entry for the Go upgrade while leaving past milestones intact), `AGENTS.md`, `CONTRIBUTING.md`, `SECURITY.md`, issue/PR templates, and `libs/*` / `services/*` READMEs.
 
 ## Verification Gates (Linux-Only, `GOWORK=off`)
 
