@@ -8,6 +8,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 <!-- Move entries into a dated release section when bumping libs/telemetry/VERSION. -->
 
+[0.1.7] - 2026-12-21    
+
+### Changed
+
+- Bumped lib/config to 0.1.4
+
 ## [0.1.6] - 2026-12-21
 
 ### Changed
@@ -52,7 +58,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Initial Phase 1 release of `github.com/ladrost/princesspink/libs/telemetry` (`libs/telemetry/v0.1.0`; `P1-05`/`#106`, `P1-21`/`#132`, `P1-25`, `ADR-0004`, `ADR-0018`).
 - Unified `Init`/`Shutdown` OpenTelemetry bootstrap, W3C Trace Context + Baggage propagation, Post-Quantum Hybrid TLS 1.3 / mTLS OTLP/gRPC exporter (with clean local no-op fallback), internal `:9090` `AdminServer` (`/healthz`, fast `/readyz` + `MarkNotReady()`, Prometheus `/metrics`), low-cardinality `MetricBuilder` (`ErrHighCardinalityLabel` guard, `RolePresenceMetrics`, `EcoMetrics`, `WebSocketMetrics`, `FanOutMetrics`), sibling `gintel`/`grpctel`/`natstel` adapters, and compulsory `ADR-0014` docs with runnable `Example*` tests.
 
-[Unreleased]: https://github.com/ladrost/princesspink/compare/libs/telemetry/v0.1.6...HEAD
+[Unreleased]: https://github.com/ladrost/princesspink/compare/libs/telemetry/v0.1.7...HEAD
+[0.1.7]: https://github.com/ladrost/princesspink/compare/libs/telemetry/v0.1.6...libs/telemetry/v0.1.7
 [0.1.6]: https://github.com/ladrost/princesspink/compare/libs/telemetry/v0.1.5...libs/telemetry/v0.1.6
 [0.1.5]: https://github.com/ladrost/princesspink/compare/libs/telemetry/v0.1.4...libs/telemetry/v0.1.5
 [0.1.4]: https://github.com/ladrost/princesspink/compare/libs/telemetry/v0.1.3...libs/telemetry/v0.1.4
