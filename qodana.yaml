@@ -191,8 +191,9 @@ profile:
         - "services/character-registry/internal/service/registry_service.go"
         - "services/character-registry/internal/transport/registry_handler.go"
         # Main binary build-metadata vars injected via Makefile `-ldflags -X`
-        # in services/attr-biological-age.
+        # in services/attr-biological-age and services/attr-blood-type.
         - "services/attr-biological-age/cmd/attr-biological-age/main.go"
+        - "services/attr-blood-type/cmd/attr-blood-type/main.go"
     # Idiomatic Go value types (like stdlib time.Time / netip.Addr) must define
     # value receivers for String/LogValue/Value/Marshal* and pointer receivers
     # for Scan/Unmarshal*.
