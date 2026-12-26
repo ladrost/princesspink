@@ -3,7 +3,7 @@ module github.com/ladrost/princesspink/tools/refdata
 go 1.27.5
 
 require (
-	github.com/ladrost/princesspink/libs/crypto v0.1.3
+	github.com/ladrost/princesspink/libs/crypto v0.1.5
 	modernc.org/sqlite v1.64.0
 )
 
