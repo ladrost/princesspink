@@ -135,7 +135,7 @@ Cloud bills can surprise beginners quickly—especially with enterprise security
 Assuming Phase 4 is finished, verify these local & CI items are green on `main` **before** investing time or money in Phase 5 cloud setup:
 
 - [ ] All Phase 1–4 milestones (`Phase1`, `Phase2`, `Phase3`, `Phase4`) are complete and signed off in [`docs/ROADMAP.md`](ROADMAP.md), this checklist has been reviewed and updated for post-Phase-4 currency, and the ordered **Extraordinary Phase 4.5 Kanban/Scrum Task Board (`P4.5-*`)** is authored in [`docs/ROADMAP.md`](ROADMAP.md#phase-45-extraordinary-phase--azure--github-pre-flight-preparation).
-- [ ] All shared libraries (`libs/*`) and all Phase 1–4 microservices (`services/*` — `frontend-*`, `website-service`, `user-admin`, `chat-*`, `character-registry`, `sheet-aggregator`, `portrait-renderer`, 53 `attr-*`, `gamification-service`, 18 `sim-*`, 7 `stats-*`) carry valid `VERSION`, `README.md`, `CHANGELOG.md`, `LICENSE`, and static Linux `Dockerfile`s (`distroless/static`, `CGO_ENABLED=0`).
+- [ ] All shared libraries (`libs/*`) and all Phase 1–4 microservices (`services/*` — `frontend-*`, `website-service`, `user-admin`, `chat-*`, `character-registry`, `economy-service`, `sheet-aggregator`, `portrait-renderer`, 54 `attr-*` [incl. `attr-wallet-balance`], `gamification-service`, 18 `sim-*`, 7 `stats-*`) carry valid `VERSION`, `README.md`, `CHANGELOG.md`, `LICENSE`, and static Linux `Dockerfile`s (`distroless/static`, `CGO_ENABLED=0`).
 - [ ] Full Linux quality gate passes cleanly on `main` with `GOWORK=off`:
   - `make versions` (zero internal `libs/*` commit pseudo-versions or `replace` directives)
   - `GOWORK=off make check` (including `70.0%–90.0%` coverage on every `services/*` module)
@@ -309,7 +309,7 @@ Decide your clean naming scheme up front (exact names referenced in `SysAdminAzu
 
 ### 6.6 Plan Your VNet CIDR Map (All 14 Subnets + Optional Access Subnets)
 
-Per [`ADR-0012`](architecture/ADR-0012-private-subnet-isolation-and-encrypted-cloud-communication.md) and [`docs/SETUP.md`](SETUP.md) Stage 1, **every Kubernetes namespace has its own 1:1 non-overlapping private subnet**. Because `character-sheet` hosts `character-registry`, `sheet-aggregator`, `gamification-service`, and **53 `attr-*` microservices**, and `simulation` hosts **18 `sim-*` microservices**, those two subnets need big IP ranges!
+Per [`ADR-0012`](architecture/ADR-0012-private-subnet-isolation-and-encrypted-cloud-communication.md) and [`docs/SETUP.md`](SETUP.md) Stage 1, **every Kubernetes namespace has its own 1:1 non-overlapping private subnet**. Because `character-sheet` hosts `character-registry`, `economy-service`, `sheet-aggregator`, `gamification-service`, and **54 `attr-*` microservices**, and `simulation` hosts **18 `sim-*` microservices**, those two subnets need big IP ranges!
 
 Here is a ready-to-use non-overlapping **`10.42.0.0/16`** plan for one environment (use separate VNets such as `10.41.0.0/16` for `dev`, `10.42.0.0/16` for `staging`, `10.43.0.0/16` for `prod` if you ever peer them):
 
@@ -320,7 +320,7 @@ Here is a ready-to-use non-overlapping **`10.42.0.0/16`** plan for one environme
 | 3 | `snet-website` | `website` | `10.42.2.0/26` (64 IPs) | `website-service`. |
 | 4 | `snet-user-admin` | `user-admin` | `10.42.2.64/26` (64 IPs) | Always-On Tier 0 `user-admin` pods + `migrate`/`bootstrap`/`gdpr-sweep` Jobs. |
 | 5 | `snet-chat` | `chat` | `10.42.3.0/25` (128 IPs) | `chat-service` + `chat-world-registry` + HPA. |
-| 6 | **`snet-character-sheet`** | `character-sheet` | **`10.42.8.0/22` (1,024 IPs)** | **Largest pod count:** `character-registry`, `sheet-aggregator`, `gamification-service`, and **53 `attr-*` services** + HPA + rolling-update surge! |
+| 6 | **`snet-character-sheet`** | `character-sheet` | **`10.42.8.0/22` (1,024 IPs)** | **Largest pod count:** `character-registry`, `economy-service`, `sheet-aggregator`, `gamification-service`, and **54 `attr-*` services** (incl. `attr-wallet-balance`) + HPA + rolling-update surge! |
 | 7 | **`snet-simulation`** | `simulation` | **`10.42.12.0/22` (1,024 IPs)** | **18 `sim-*` services** + burst scaling + StatefulSets. |
 | 8 | `snet-statistics` | `statistics` | `10.42.4.0/24` (256 IPs) | `frontend-science` + 7 `stats-*` services (Eco Tier 1). |
 | 9 | `snet-messaging` | `messaging` | `10.42.2.128/26` (64 IPs) | Disk-encrypted NATS JetStream cluster (`R=3` in prod). |
@@ -475,22 +475,23 @@ Every secret in PrincessPink is mounted into pods as a file (`*_FILE`) via the *
 
 Plan to generate/provision these per-environment items into Key Vault / Managed HSM during Phase 5 Stages 1–2 (comparing against local synthetic equivalents in [`deploy/local/init-secrets.sh`](../deploy/local/init-secrets.sh)):
 
-- [ ] **8 Isolated PostgreSQL Schema Root KEKs** *(never shared across namespaces!)*:
+- [ ] **9 Isolated PostgreSQL Schema Root KEKs** *(never shared across namespaces!)*:
   1. `USER_ADMIN_KEK_FILE` (`user-admin` namespace)
   2. `WEBSITE_KEK_FILE` (`website` namespace)
   3. `CHAT_KEK_FILE` (`chat` namespace)
   4. `CHARACTER_REGISTRY_KEK_FILE` (`character-sheet` namespace — `character-registry`)
-  5. `GAMIFICATION_KEK_FILE` (`character-sheet` namespace — `gamification-service`)
-  6. `SIM_CLOCK_KEK_FILE` (`simulation` namespace — `sim-clock`)
-  7. `STATS_KEK_FILE` (`statistics` namespace — `stats-*`)
-  8. `SYSADMIN_KEK_FILE` (`sysadmin` namespace — `sysadmin-service`)
+  5. `ECONOMY_KEK_FILE` (`character-sheet` namespace — `economy-service`, [`ADR-0026`](architecture/ADR-0026-ingame-currency-love-pound-pricing-child-support-and-economy.md))
+  6. `GAMIFICATION_KEK_FILE` (`character-sheet` namespace — `gamification-service`)
+  7. `SIM_CLOCK_KEK_FILE` (`simulation` namespace — `sim-clock`)
+  8. `STATS_KEK_FILE` (`statistics` namespace — `stats-*`)
+  9. `SYSADMIN_KEK_FILE` (`sysadmin` namespace — `sysadmin-service`)
 - [ ] **SQLite Gamete Artifact Root KEK:** `SQLITE_GAMETES_KEK_FILE` (`simulation` & `character-registry` only).
 - [ ] **Two Cryptographically Independent `>= 384-bit` (48-byte+) HMAC Keys:**
   - `USER_ADMIN_BIDX_KEY_FILE` (email blind index in `user-admin` — `libs/config` rejects reusing `USER_ADMIN_KEK_FILE`!)
   - `STATS_HMAC_PEPPER_FILE` (`stats-ingestor` cohort subject de-identification in `statistics`)
 - [ ] **Quantum-Safe JWT Signing Key:** `JWT_SIGNING_KEY_FILE` (FIPS 204 `ML-DSA-65` private PEM + optional `JWT_TRANSITIONAL_ED25519_KEY_FILE` in `user-admin`).
 - [ ] **NATS JetStream Encryption & Auth:** `NATS_JETSTREAM_KEY_FILE` (256-bit disk key in `messaging`) + per-namespace `NATS_CREDS_FILE` & mTLS certs.
-- [ ] **PostgreSQL 19+ Dual Credentials (or Entra ID Tokens):** Separate `<schema>_migrator` (ephemeral DDL Jobs only) and `<schema>_app` (runtime DML pods only) credentials for all 8 schemas (`DB_PASSWORD_FILE` / `DB_AUTH_MODE=entra_id`).
+- [ ] **PostgreSQL 19+ Dual Credentials (or Entra ID Tokens):** Separate `<schema>_migrator` (ephemeral DDL Jobs only) and `<schema>_app` (runtime DML pods only) credentials for all 9 schemas (`DB_PASSWORD_FILE` / `DB_AUTH_MODE=entra_id`).
 - [ ] **SMTP Credential:** `SMTP_PASSWORD_FILE` (`user-admin` only).
 - [ ] **Ephemeral Stage 5 Bootstrap Secrets (`user-admin bootstrap` Job ONLY):**
   - `BOOTSTRAP_ADMIN_EMAIL_FILE`
@@ -620,7 +621,7 @@ Use this compact master list to track all **Extraordinary Phase 4.5 (`P4.5-*`)**
 - [ ] Shared Private ACR (`Premium`, 5–50 lowercase alphanumeric chars, `--admin-enabled false`) created
 - [ ] GitHub Actions OIDC Managed Identity (`id-princesspink-github-acr`) created with `AcrPush`/`AcrPull` on ACR only + Federated Credentials (`main` + `acr-publish` environment or Flexible tags)
 - [ ] Dedicated SysAdmin runtime identity (`id-princesspink-sysadmin-<env>`) & custom RG-scoped RBAC role planned (`ADR-0016`)
-- [ ] Per-environment Key Vault / Managed HSM inventory planned (8 isolated schema KEKs, `SQLITE_GAMETES_KEK_FILE`, `USER_ADMIN_BIDX_KEY_FILE`, `STATS_HMAC_PEPPER_FILE`, `JWT_SIGNING_KEY_FILE`, `NATS_JETSTREAM_KEY_FILE`, `SMTP_PASSWORD_FILE`, dual DB roles, ephemeral `BOOTSTRAP_ADMIN_*`, CMKs, soft-delete + purge protection)
+- [ ] Per-environment Key Vault / Managed HSM inventory planned (9 isolated schema KEKs incl. `ECONOMY_KEK_FILE`, `SQLITE_GAMETES_KEK_FILE`, `USER_ADMIN_BIDX_KEY_FILE`, `STATS_HMAC_PEPPER_FILE`, `JWT_SIGNING_KEY_FILE`, `NATS_JETSTREAM_KEY_FILE`, `SMTP_PASSWORD_FILE`, dual DB roles for all 9 schemas, ephemeral `BOOTSTRAP_ADMIN_*`, CMKs, soft-delete + purge protection)
 - [ ] Azure Front Door settings planned (`>= 16 KiB` header buffer for `ML-DSA-65` JWTs, `/admin/system*` → `404`, pre-launch hold until Stage 8 passes)
 
 **GitHub (`ladrost/princesspink`)**
