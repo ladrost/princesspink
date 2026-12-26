@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-12-26
+
+### Changed
+
+- Bumped `libs/crypto` `v0.1.5`
+
 ## [0.1.1] - 2026-12-21
 
 ### Changed
@@ -23,6 +29,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - Dual-layer `ML-DSA-65` + `SHA-384` verification (`libs/crypto` `v0.1.3`) binding both whole-file digests in `data/refdata/manifest.json` and canonical SQLite table contents inside embedded `dataset_metadata`, with private signing keys stored strictly outside Git (`.local/secrets/refdata-signing-key`, mode `0600`).
 
-[Unreleased]: https://github.com/ladrost/princesspink/compare/tools/refdata/v0.1.1...HEAD
+[Unreleased]: https://github.com/ladrost/princesspink/compare/tools/refdata/v0.1.2...HEAD
+[0.1.2]: https://github.com/ladrost/princesspink/releases/tag/tools/refdata/v0.1.2
 [0.1.1]: https://github.com/ladrost/princesspink/releases/tag/tools/refdata/v0.1.1
 [0.1.0]: https://github.com/ladrost/princesspink/releases/tag/tools/refdata/v0.1.0
