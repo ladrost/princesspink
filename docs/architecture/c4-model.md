@@ -1,10 +1,10 @@
 # PrincessPink — C4 Architecture Model (Levels 1–4)
 
-- **Status:** Authoritative Specification *(Phase 0 Complete — Gate 2 / Issue `#49`, Reconciled via Phase 0 Exit Audit `#54`, Amended `2026-12-05` via `#128` / `P1-81` for PG 19+ & [`ADR-0024`](ADR-0024-quantum-safe-cryptography-encryption-at-rest-and-column-field-encryption.md); Wave 1B `P1-09` [`#109`], `libs/crypto` `P1-20` [`#131`] & PQ TLS/PG 19+ Hardening `P1-21` [`#132`] Reconciled `2026-12-06`)*
-- **Last Updated:** 2026-12-06
+- **Status:** Authoritative Specification *(Phase 0 Complete — Gate 2 / Issue `#49`, Reconciled via Phase 0 Exit Audit `#54`, Amended `2026-12-05` via `#128` / `P1-81` for PG 19+ & [`ADR-0024`](ADR-0024-quantum-safe-cryptography-encryption-at-rest-and-column-field-encryption.md), Amended `2026-12-26` for the Love Pound In-Game Economy `economy-service` / `economy.*` / `attr-wallet-balance` per [`ADR-0026`](ADR-0026-ingame-currency-love-pound-pricing-child-support-and-economy.md); Wave 1B `P1-09` [`#109`], `libs/crypto` `P1-20` [`#131`] & PQ TLS/PG 19+ Hardening `P1-21` [`#132`] Reconciled `2026-12-06`)*
+- **Last Updated:** 2026-12-26
 - **License:** [BSD-3-Clause](../../LICENSE)
 - **Companion System Context & Infrastructure Strategy:** [`docs/architecture/system-context.md`](system-context.md)
-- **Authoritative References:** [`docs/Concept.md`](../Concept.md), [`docs/domain/data-models.md`](../domain/data-models.md), [`docs/api/README.md`](../api/README.md), [`docs/api/websockets/websocket-contracts-v1.md`](../api/websockets/websocket-contracts-v1.md), [`docs/SETUP.md`](../SETUP.md), [`docs/ROADMAP.md`](../ROADMAP.md), [`AGENTS.md`](../../AGENTS.md), [`ADR-0001`](ADR-0001-minimum-postgresql-version.md)–[`ADR-0024`](ADR-0024-quantum-safe-cryptography-encryption-at-rest-and-column-field-encryption.md)
+- **Authoritative References:** [`docs/Concept.md`](../Concept.md), [`docs/domain/data-models.md`](../domain/data-models.md), [`docs/api/README.md`](../api/README.md), [`docs/api/websockets/websocket-contracts-v1.md`](../api/websockets/websocket-contracts-v1.md), [`docs/SETUP.md`](../SETUP.md), [`docs/ROADMAP.md`](../ROADMAP.md), [`AGENTS.md`](../../AGENTS.md), [`ADR-0001`](ADR-0001-minimum-postgresql-version.md)–[`ADR-0026`](ADR-0026-ingame-currency-love-pound-pricing-child-support-and-economy.md)
 
 ---
 
@@ -68,7 +68,7 @@ flowchart LR
     subgraph External["External Systems & Managed Services"]
         AFD["[External System] Azure Front Door<br/>(Public TLS 1.3 Edge & WAF)"]
         VPN["[External System] Private VPN /<br/>ExpressRoute / Bastion"]
-        PG["[External System] Azure PostgreSQL 19+<br/>(8 Encrypted Schemas, CMK, verify-full)"]
+        PG["[External System] Azure PostgreSQL 19+<br/>(9 Encrypted Schemas, CMK, verify-full)"]
         PaaS["[External System] Azure Key Vault,<br/>Blob Storage, ACR, Monitor & Entra/ARM"]
         SMTP["[External System] Transactional SMTP<br/>(Verify Email & Password Reset)"]
         GH["[External System] GitHub Actions CI/CD<br/>(Linux ubuntu-latest + Azure OIDC)"]
@@ -91,7 +91,7 @@ flowchart LR
 
 ## 3. Level 2 — Containers (Microservices, Web Applications & Data Stores)
 
-Zooming inside the **PrincessPink Software System** box reveals all separately runnable Go 1.27.5+ microservices, message brokers, and data stores—strictly partitioned along **1:1 Kubernetes Namespace-to-Private-Subnet boundaries** ([`ADR-0012`](ADR-0012-private-subnet-isolation-and-encrypted-cloud-communication.md)), **9 DDD Bounded Contexts** (8 isolated column-/field-encrypted PostgreSQL 19+ schemas + 1 encrypted SQLite simulation-artifact context; [`docs/domain/data-models.md`](../domain/data-models.md), [`ADR-0024`](ADR-0024-quantum-safe-cryptography-encryption-at-rest-and-column-field-encryption.md)), and **Eco Modus activation tiers** ([`ADR-0018`](ADR-0018-eco-modus-on-demand-microservice-activation.md)).
+Zooming inside the **PrincessPink Software System** box reveals all separately runnable Go 1.27.5+ microservices, message brokers, and data stores—strictly partitioned along **1:1 Kubernetes Namespace-to-Private-Subnet boundaries** ([`ADR-0012`](ADR-0012-private-subnet-isolation-and-encrypted-cloud-communication.md)), **10 DDD Bounded Contexts** (9 isolated column-/field-encrypted PostgreSQL 19+ schemas + 1 encrypted SQLite simulation-artifact context; [`docs/domain/data-models.md`](../domain/data-models.md), [`ADR-0024`](ADR-0024-quantum-safe-cryptography-encryption-at-rest-and-column-field-encryption.md), [`ADR-0026`](ADR-0026-ingame-currency-love-pound-pricing-child-support-and-economy.md)), and **Eco Modus activation tiers** ([`ADR-0018`](ADR-0018-eco-modus-on-demand-microservice-activation.md)).
 
 ### 3.1 Master C4 Level 2 Container Diagram
 
@@ -129,8 +129,9 @@ flowchart TB
 
     subgraph SheetNS["snet-character-sheet (NS: character-sheet · Tier 2)"]
         CR["[Container: character-registry · Tier 2B]<br/>Canonical Character Ledger, REPLAY_IMMUTABLE,<br/>6-Gate Window Locks, 3-Field Lineage ACL & Transfers"]
+        ECOSVC["[Container: economy-service · Tier 2B · Phase 3]<br/>Love Pound (1 LP = 100 lp) Double-Entry Ledger,<br/>Shop, Child Support, P2P & GM Grants (economy.*)"]
         SA["[Container: sheet-aggregator · Tier 2A]<br/>Bounded errgroup Fan-Out, REALISTIC_FOG,<br/>Viewer-Partitioned Cache & Graceful Degradation"]
-        ATTR["[Containers: attr-* Microservices · Tier 2A]<br/>Uniform AttributeCalculator gRPC Family<br/>(Age, Blood, Body, Health, Desire, Breast, Repro, Lineage...)"]
+        ATTR["[Containers: attr-* Microservices · Tier 2A]<br/>Uniform AttributeCalculator gRPC Family<br/>(Age, Blood, Body, Health, Desire, Breast, Wallet, Lineage...)"]
         GAM["[Container: gamification-service · Tier 2A]<br/>Player AD&D Classes/XP (Lvl 1-20), Codex,<br/>Milestones, Challenges & Almanacs (Zero Bio Writes)"]
     end
 
@@ -149,7 +150,7 @@ flowchart TB
     end
 
     subgraph MsgNS["snet-messaging (NS: messaging · Tier 0)"]
-        NATS[("[Container: NATS JetStream Cluster]<br/>8 Durable Streams + ECO_STATE KV<br/>TLS 1.3 / mTLS")]
+        NATS[("[Container: NATS JetStream Cluster]<br/>9 Durable Streams + ECO_STATE KV<br/>TLS 1.3 / mTLS")]
     end
 
     subgraph ObsNS["snet-observability & snet-aks-system (Tier 0)"]
@@ -165,7 +166,7 @@ flowchart TB
     end
 
     subgraph DataNS["snet-postgresql & snet-private-endpoints (Tier 0)"]
-        PG[("[Container: PostgreSQL 19+ Flexible Server]<br/>8 Encrypted Schemas (user_admin, website, chat,<br/>character_registry, sim_clock, gamification, stats, sysadmin)<br/>Managed HSM CMK Double Encryption + Column/Field AEAD")]
+        PG[("[Container: PostgreSQL 19+ Flexible Server]<br/>9 Encrypted Schemas (user_admin, website, chat, character_registry,<br/>economy, sim_clock, gamification, stats, sysadmin)<br/>Managed HSM CMK Double Encryption + Column/Field AEAD")]
         BLOB[("[Container: Azure Blob Storage · CMK + ppenc-stream1]<br/>egg-reserves (Archive) & ejaculation-cohorts (TTL Crypto-Shred)")]
     end
 
@@ -177,27 +178,29 @@ flowchart TB
     GW -->|"mTLS gRPC (Auth & Wake)"| UA & ECO
     FW -->|"mTLS gRPC"| WS & UA
     FSci -->|"mTLS gRPC"| SAGG & UA
-    FS & FG -->|"mTLS gRPC"| SA & CR & GAM & UA
+    FS & FG -->|"mTLS gRPC"| SA & CR & ECOSVC & GAM & UA
     FS -->|"mTLS gRPC (PLAYER_STANDALONE)"| SCTL
     FG -->|"mTLS gRPC"| SCLK & SCTL
     PR -.->|"Facial traits ONLY (no breast profile)"| SA
     FC -->|"mTLS gRPC"| CS & CWR & UA & GAM
 
     WS -->|"mTLS gRPC (Read-Only Snapshots)"| UA & CWR & GAM & SAGG
-    SA -->|"mTLS gRPC"| CR & ATTR & GAM
+    SA -->|"mTLS gRPC"| CR & ECOSVC & ATTR & GAM
     UA <-->|"mTLS gRPC (Ownership/Auth)"| CR
+    ECOSVC -->|"mTLS gRPC"| UA & CS
+    CR -->|"mTLS gRPC (LIVE_PRIMARY Drug Purchase)"| ECOSVC
     CS -->|"mTLS gRPC"| CWR & UA
-    SCTL & STCK & SBRS -->|"mTLS gRPC (Window Locks & Writes)"| CR & UA
+    SCTL & STCK & SBRS -->|"mTLS gRPC (Window Locks, Writes & Shop/Founder Grants)"| CR & ECOSVC & UA
     SCTL & STCK & SBRS <--> SQL
     SQL <-->|"HTTPS TLS 1.3 (Blob Lease)"| BLOB
     SAGG -->|"mTLS gRPC"| UA & SCALC
 
-    UA & WS & CS & CWR & CR & GAM & SCLK & SCTL & STCK & SBRS & SSYS <-->|"Transactional Outbox /<br/>Durable Consumers (TLS 1.3)"| NATS
+    UA & WS & CS & CWR & CR & ECOSVC & GAM & SCLK & SCTL & STCK & SBRS & SSYS <-->|"Transactional Outbox /<br/>Durable Consumers (TLS 1.3)"| NATS
     NATS -->|"De-Identifying Async ACL"| SING
     NATS -->|"Presence / Clock / Eco Events"| ECO
     ECO -->|"mTLS ExternalPushScaler"| KEDA
 
-    UA & WS & CS & CWR & CR & GAM & SCLK & SING & SAGG & SCALC & SSYS -->|"PG TLS 1.3 verify-full<br/>(Strict Own-Schema Role Only)"| PG
+    UA & WS & CS & CWR & CR & ECOSVC & GAM & SCLK & SING & SAGG & SCALC & SSYS -->|"PG TLS 1.3 verify-full<br/>(Strict Own-Schema Role Only)"| PG
     FSYS -->|"mTLS gRPC"| SSYS & UA
     SSYS -.->|"Ephemeral Job Dispatch"| AZJOB
     SSYS -->|"mTLS gRPC (Closed Ops Only)"| UA & ECO & WS & CWR & SCLK & SAGG
@@ -215,8 +218,8 @@ Every separately runnable PrincessPink container is listed below with its exact 
 | **`frontend-gateway`** | Go 1.27.5+ / Gin · PQ HTTPS + `wss://` proxy | `snet-frontend` (`frontend`) | Tier 0 | Phase 2 | Enforces strict **6-page public allow-list** (`/`, `/imprint`, `/privacy`, `/auth/sign-in`, `/auth/sign-up`, `/auth/password-reset`), default-deny login wall (`303`/`401`), `ML-DSA-65` (+ transitional `Ed25519`) JWKS + real-time revocation cache, CSRF, rate limiting, login-wall-before-wake Eco Modus `/eco/status` UX, and hard `404` on `/admin/system/*`. Zero DB creds. |
 | **`frontend-website`** | Go 1.27+ / Gin · HTTPS HTML/HTMX | `snet-frontend` (`frontend`) | Tier 0 | Phase 2 | Renders the 3 public static pages (`/`, `/imprint`, `/privacy` with strong `ETag`/CSP), authenticated custom `/pages/:slug`, `/portal/*` cached service-result views, and MFA-gated `SYSTEM_ADMIN` `/admin/website/*` & `/admin/users/*` portals. Zero DB creds. |
 | **`frontend-science`** | Go 1.27+ / Gin · HTTPS HTML/HTMX + inline SVG *(opt. `/science/ws`)* | `snet-frontend` (`frontend`) | Tier 1 | Phase 4 | **`SCIENTIST`-only** Research Observatory (`/science/*`): 5 scientific domain dashboards, embedded **Biology Scientist Guide (`/science/guide`)**, literature-cited **Research Change-Request portal (`/science/change-requests*`)**, HTMX cohort filters, colorblind-safe inline SVG charts + accessible HTML tables, provenance cards, and aggregate CSV/JSON downloads. Zero RPG chrome, zero direct DB creds, zero runtime parameter mutation. |
-| **`frontend-sheets`** | Go 1.27+ / Gin · HTTPS HTML/HTMX + inline SVG *(opt. `/sheets/ws`)* | `snet-frontend` (`frontend`) | Tier 2A | Phase 2 | AD&D-style gender-filtered Character Sheets (`/sheets/*`, incl. prominent Desire Points box `ADR-0020` & clinical female breast card `ADR-0021`), multi-character roster, Interactive Family Tree Explorer (`/sheets/lineage*`), Character Transfer Center (`/sheets/transfers*`), AD&D Progression Hall (`/sheets/progression*`), `/account/gm-promotion`, and `PLAYER_STANDALONE` initiation UI. |
-| **`frontend-gm`** | Go 1.27+ / Gin · HTTPS HTML/HTMX *(opt. `/gm/ws`)* | `snet-frontend` (`frontend`) | Tier 2A | Phase 2 | **`GAME_MASTER`-only** console (`/gm/*`): Group config & `sim-clock` controls, GM-only simulation & `sim-roleplay` triggers (`FEMALE_ORGASM`, `BROKEN_CONDOM`, etc.), NPC generation/activation, Group supervisory lineage (`/gm/groups/:id/lineage`), Group transfer reversal (`/gm/groups/:id/transfers*`), `CAMPAIGN_ARCHITECT` progression (`/gm/progression`, `/gm/presets`), and peer GM promotion approval (`/gm/promotions`). |
+| **`frontend-sheets`** | Go 1.27+ / Gin · HTTPS HTML/HTMX + inline SVG *(opt. `/sheets/ws`)* | `snet-frontend` (`frontend`) | Tier 2A | Phase 2–3 | AD&D-style gender-filtered Character Sheets (`/sheets/*`, incl. prominent Desire Points box `ADR-0020`, clinical female breast card `ADR-0021`, and Purse & Living Ledger `L£` `ADR-0026`), multi-character roster, Interactive Family Tree Explorer (`/sheets/lineage*`), Character Transfer Center (`/sheets/transfers*`), Love Pound Apothecary Shop & P2P Transfer Center (`/sheets/:id/shop`, `/sheets/economy*`, Phase 3), AD&D Progression Hall (`/sheets/progression*`), `/account/gm-promotion`, and `PLAYER_STANDALONE` initiation UI. |
+| **`frontend-gm`** | Go 1.27+ / Gin · HTTPS HTML/HTMX *(opt. `/gm/ws`)* | `snet-frontend` (`frontend`) | Tier 2A | Phase 2–3 | **`GAME_MASTER`-only** console (`/gm/*`): Group config & `sim-clock` controls, GM-only simulation & `sim-roleplay` triggers (`FEMALE_ORGASM`, `BROKEN_CONDOM`, etc.), NPC generation/activation, Group supervisory lineage (`/gm/groups/:id/lineage`), Group transfer reversal (`/gm/groups/:id/transfers*`), Campaign Economy Console (`/gm/groups/:id/economy*`: presets, audited Love Pound grants/stipends & active-Group reversals, Phase 3 `ADR-0026`), `CAMPAIGN_ARCHITECT` progression (`/gm/progression`, `/gm/presets`), and peer GM promotion approval (`/gm/promotions`). |
 | **`portrait-renderer`** | Go 1.27+ / Gin · HTTPS SVG/PNG/WebP | `snet-frontend` (`frontend`) | Tier 2A | Phase 2 | Deterministic head-and-shoulders comic-art face portraits generated strictly from `attr-portrait-traits` (eye/hair/skin color, facial geometry, age stage). **Never receives `attr-breast-size` or below-shoulder data** (`Concept §1.3`, `ADR-0021`); served strictly behind the login wall. |
 | **`frontend-chat`** | Go 1.27+ / Gin · HTTPS + **`USER_FACING` `wss://` (`/chat/ws`)** | `snet-frontend` (`frontend`) | Tier 3 | Phase 2 | Mandatory Go + Gin website/UI counterpart (`ADR-0022`) for real-time RPG Chat (`/chat/*`): World Chat Server selector, Group Chat with structured tabletop roll cards, 1-to-1 DMs, moderation controls, ARIA live regions, cookie-only auth, exact `Origin` check, and immediate revocation close (`1008`). |
 | **`frontend-sysadmin`** | Go 1.27+ / Gin · Private HTTPS *(opt. `/admin/system/ws`)* | `snet-sysadmin` (`sysadmin`) | Always-On (`prod`) | Phase 5 | Strictly private `SYSTEM_ADMIN` Operations Console (`admin.internal.princesspink.<env>` via Private ILB; `404` on public edge) hosting `/admin/system/*` with environment banner, risk badges, fresh `<= 5 min` MFA step-up prompts, and unified operator navigation links to `frontend-website`'s `/admin/website/*` and `/admin/users/*` portals (`ADR-0016`). |
@@ -230,14 +233,15 @@ Every separately runnable PrincessPink container is listed below with its exact 
 | **`chat-world-registry`** | Go 1.27+ · mTLS gRPC · PostgreSQL `chat.world_servers` & `GLOBAL` `channels` (`chat_world_registry_app`) | `snet-chat` (`chat`) | Tier 3 | Phase 2 | World Chat Server catalog (`slug`, `region`, `language`, `category`, `status`), live occupancy heartbeats → population bands (`LOW`..`FULL`), `RecommendWorldServer`, lifecycle draining, and Stage 6 starter world seeding (`ADR-0002`). |
 | **`chat-service`** | Go 1.27+ · mTLS gRPC + NATS · PostgreSQL `chat.*` (`chat_service_app`, non-overlapping table grants) | `snet-chat` (`chat`) | Tier 3 | Phase 2 | Real-time message ingestion, `user-admin` authorization, zero-violence/zero-nudity content filter, rate limiting, global `user_blocks`, `uuidv7()` cursor history, live zero-disconnect `SwitchWorldServer`, and subject-sharded NATS fan-out (`chat.world.<id>`, `chat.group.<id>`, `chat.dm.<low>.<high>`). |
 
-#### C. Character Sheet, Lineage, Gamification & Attribute Containers (`snet-character-sheet`)
+#### C. Character Sheet, Lineage, Economy, Gamification & Attribute Containers (`snet-character-sheet`)
 
 | Container | Runtime & Owned Store | Eco Tier | Phase | Responsibilities |
 | :--- | :--- | :---: | :---: | :--- |
 | **`character-registry`** | Go 1.27.5+ · PQ mTLS gRPC · PostgreSQL 19+ `character_registry.*` *(sole writer, `CHARACTER_REGISTRY_KEK_FILE`)* | Tier 2B | Phase 2 | Canonical Character & Genome registry with `libs/crypto` column/field AEAD (`name_enc`, `diploid_dna_enc`, `genetic_risk_markers_enc`, `breast_cancer_genetic_risk_enc`, `visual_preferences_enc`, `prng_seed_enc`, `character_attribute_history.{previous,new}_value_enc`, ML-KEM-1024-wrapped `artifact_dek_wrapped`); `GetCharacterStateAtSimTick` temporal replay & §2.8.3 reappearance-pregnancy allow-list reconciliation; canonical-UUID-locked `ValidateSimulationPairAndTimelines` & 6-gate `ValidateFemaleBiologicalWindow`; `LineageService` (bounded PG 19+ `WITH RECURSIVE ... CYCLE` / SQL-PGQ DAG + compile-time `oneof` 3-field `RedactedLineageNode`); asynchronous `CharacterTransferService`; `NPC_OWNERSHIP_CLAIM`; and `GROUP_DESIRE_CHECKPOINT` (`ADR-0020`, `ADR-0024`). |
-| **`sheet-aggregator`** | Go 1.27+ · mTLS gRPC · Stateless *(viewer-partitioned cache)* | Tier 2A | Phase 2 | Concurrent `errgroup` fan-out across `character-registry`, `gamification-service`, and all applicable universal/gender-filtered `attr-*` calculators; enforces `REALISTIC_FOG` filtering, `is_immutable_replay` signaling, graceful degradation, and event-driven cache invalidation (including reappearance-pregnancy window invalidation). Zero DB creds. |
+| **`economy-service`** | Go 1.27.5+ · PQ mTLS gRPC + NATS · PostgreSQL 19+ `economy.*` *(sole writer, `ECONOMY_KEK_FILE`)* + RO `economy_reference_curves.sqlite` | Tier 2B | Phase 3–4 | 100% virtual double-entry **Love Pound (`1 LP = 100 lp`, exact integer `BIGINT` minor units)** economy (`ADR-0026`): 4-scope wallets (`CHARACTER_GROUP`, `CHARACTER_PERSONAL`, `PLAYER_HOUSEHOLD`, `SYSTEM_TREASURY`), append-only zero-sum `ledger_transactions`/`ledger_postings`, age-calibrated founder starting endowments (`FOUNDER_GRANT` + anti-farming holds), contraceptive/drug/condom/diagnostic/clinical shop & subscriptions, lazy monthly career income & daily off-group household earnings, P2P `SEND` & 7-day async `REQUEST_PAYMENT` transfers, managing-GM grants/stipends/active-Group reversals, Phase 4 live-birth age-stepped `CHILD_SUPPORT_OBLIGATION` settlement & estate inheritance, isolated `ECONOMY_EVENTS` outbox, and EU GDPR Art. 15–20/17 hooks (`ADR-0025`). |
+| **`sheet-aggregator`** | Go 1.27+ · mTLS gRPC · Stateless *(viewer-partitioned cache)* | Tier 2A | Phase 2 | Concurrent `errgroup` fan-out across `character-registry`, `economy-service` (Phase 3+), `gamification-service`, and all applicable universal/gender-filtered `attr-*` calculators; enforces `REALISTIC_FOG` filtering, `is_immutable_replay` signaling, graceful degradation, and event-driven cache invalidation (including reappearance-pregnancy window invalidation). Zero DB creds. |
 | **`gamification-service`** | Go 1.27+ · mTLS gRPC + NATS · PostgreSQL `gamification.*` + RO `gamification_progression_curves.sqlite` | Tier 2A | Phase 4 | Purely non-distorting tabletop progression & chronicles: **Player-level AD&D Class Level System** (`ADR-0019`: 4 Player classes + GM `CAMPAIGN_ARCHITECT`, Levels `1–20`, Name Level `9`, `+10%` Prime Focus, append-only `xp_ledger`, Fog-safe anti-farming), `CHARACTER_MILESTONE`, `GENETIC_CODEX_ENTRY`, `GROUP_CHALLENGE`, and Dynasty Almanacs. Zero writes to biological tables. |
-| **`attr-*` Microservice Family** *(53 cataloged calculators)* | Go 1.27+ · Uniform `AttributeCalculator.Calculate` mTLS gRPC · Stateless *(selected services mount RO reference `.sqlite`)* | Tier 2A | Phase 2–4 | Independently versioned calculators grouped across 7 domains (`Concept §4.3`):<br>• **Identity & Blood (2):** `attr-biological-age`, `attr-blood-type`<br>• **Anthropometrics & Body Comp (12):** `attr-height`, `attr-weight`, `attr-bmi`, `attr-body-fat-index`, `attr-lean-body-mass`, `attr-muscle-mass`, `attr-body-water`, `attr-bone-mass`, `attr-visceral-fat`, `attr-bmr`, `attr-body-surface-area`, `attr-ideal-weight`<br>• **Clinical Health & Fitness (10):** `attr-heart-health`, `attr-waking-heart-rate`, `attr-muscle-condition`, `attr-blood-pressure`, `attr-respiratory-health`, `attr-metabolic-health`, `attr-immune-health`, `attr-sleep-recovery`, `attr-stress-level`, `attr-health-vitality`<br>• **Visible Appearance & Portrait (5):** `attr-eye-color`, `attr-hair-color`, `attr-skin-color`, `attr-breast-size` (RO `mammary_reference_curves.sqlite`, `ADR-0021`), `attr-portrait-traits` *(head-and-shoulders only)*<br>• **6 AD&D Reproduction Scores (6):** `attr-repro-fertility`, `attr-repro-constitution`, `attr-repro-vitality`, `attr-repro-hormonal-balance`, `attr-repro-receptivity`, `attr-repro-compatibility`<br>• **Reproduction, Desire & Drugs (15):** `attr-menstruation-history`, `attr-pregnancy-status`, `attr-spermatogenesis-profile`, `attr-fertility-index`, `attr-desire-points` (RO `desire_reference_curves.sqlite`, `ADR-0020`), `attr-erection-quality`, `attr-ejaculation-quality`, `attr-vaginismus`, `attr-libido`, `attr-lubrication-quality`, `attr-refractory-period`, `attr-intercourse-stamina`, `attr-medical-drugs`, `attr-hormonal-profile`, `attr-genetic-traits`<br>• **Lineage, Social & Milestones (3):** `attr-lineage-depth`, `attr-partner-bond`, `attr-milestones` |
+| **`attr-*` Microservice Family** *(all 54 calculators in Phase 2, incl. `attr-wallet-balance`)* | Go 1.27+ · Uniform `AttributeCalculator.Calculate` mTLS gRPC · Stateless *(selected services mount RO reference `.sqlite`)* | Tier 2A | Phase 2 *(live enrichments Phase 3–4)* | Independently versioned calculators grouped across 7 domains (`Concept §4.3`):<br>• **Identity & Blood (2):** `attr-biological-age`, `attr-blood-type`<br>• **Anthropometrics & Body Comp (12):** `attr-height`, `attr-weight`, `attr-bmi`, `attr-body-fat-index`, `attr-lean-body-mass`, `attr-muscle-mass`, `attr-body-water`, `attr-bone-mass`, `attr-visceral-fat`, `attr-bmr`, `attr-body-surface-area`, `attr-ideal-weight`<br>• **Clinical Health & Fitness (10):** `attr-heart-health`, `attr-waking-heart-rate`, `attr-muscle-condition`, `attr-blood-pressure`, `attr-respiratory-health`, `attr-metabolic-health`, `attr-immune-health`, `attr-sleep-recovery`, `attr-stress-level`, `attr-health-vitality`<br>• **Visible Appearance & Portrait (5):** `attr-eye-color`, `attr-hair-color`, `attr-skin-color`, `attr-breast-size` (RO `mammary_reference_curves.sqlite`, `ADR-0021`), `attr-portrait-traits` *(head-and-shoulders only)*<br>• **6 AD&D Reproduction Scores (6):** `attr-repro-fertility`, `attr-repro-constitution`, `attr-repro-vitality`, `attr-repro-hormonal-balance`, `attr-repro-receptivity`, `attr-repro-compatibility`<br>• **Reproduction, Desire & Drugs (15):** `attr-menstruation-history`, `attr-pregnancy-status`, `attr-spermatogenesis-profile`, `attr-fertility-index`, `attr-desire-points` (RO `desire_reference_curves.sqlite`, `ADR-0020`), `attr-erection-quality`, `attr-ejaculation-quality`, `attr-vaginismus`, `attr-libido`, `attr-lubrication-quality`, `attr-refractory-period`, `attr-intercourse-stamina`, `attr-medical-drugs`, `attr-hormonal-profile`, `attr-genetic-traits`<br>• **Lineage, Social, Milestones & Economy (4):** `attr-lineage-depth`, `attr-partner-bond`, `attr-milestones`, `attr-wallet-balance` *(Phase 2 `P2-72` with graceful fallback; live-wired to Phase 3 `economy-service`, `ADR-0026`)* |
 
 #### D. Scientific Simulation Engine Containers (`snet-simulation`, 18 `sim-*` Services)
 
@@ -261,23 +265,24 @@ Every separately runnable PrincessPink container is listed below with its exact 
 | :--- | :--- | :---: | :---: | :--- |
 | **`sysadmin-service`** & ephemeral **`sysadmin-azcli-runner`** | Go 1.27+ · `snet-sysadmin` · PostgreSQL `sysadmin.*` · Dedicated `id-princesspink-sysadmin-<env>` | Always-On (`prod`) / `0` idle Jobs | Phase 5 | Closed risk-tiered `ActionRegistry`, `sysadmin.action_locks`, synchronous `SYSTEM_ADMIN` + fresh MFA step-up verification, pure-Go `azure-sdk-for-go` / `client-go` / mTLS gRPC first + zero-shell sandboxed ephemeral `az` CLI Jobs (`ADR-0016`). |
 | **`eco-orchestrator`** | Go 1.27+ · `snet-observability` · NATS `ECO_STATE` KV *(zero DB creds, read-only K8s RBAC)* | Tier 0 | Phase 5 | Tracks active-role presence, active `sim-clock` campaigns, and tier readiness (`SLEEPING`→`READY`→`DRAINING`); pushes instant `ExternalPushScaler` signals to AKS KEDA (`ADR-0018`). |
-| **NATS JetStream Cluster** | Go-native broker · `snet-messaging` · PQ Hybrid TLS 1.3 / mTLS + AES-256 disk enc (`R=3` cloud) | Tier 0 | Phase 1+ | Durable at-least-once event backbone hosting 8 streams + `ECO_STATE` KV bucket; buffers events doubly encrypted on disk while Eco Modus tiers sleep. |
-| **PostgreSQL 19+ Flexible Server** | Managed PaaS · `snet-postgresql` · `sslmode=verify-full` + Managed HSM CMK Double Encryption | Tier 0 | Phase 1+ | Single managed cluster logically isolated into **8 ≥3NF acyclic column-/field-encrypted schemas** with 16 least-privilege roles (`<schema>_migrator` / `<schema>_app`), isolated Root KEKs, `REPACK (CONCURRENTLY)`, and zero cross-schema foreign keys ([`data-models.md`](../domain/data-models.md), [`ADR-0024`](ADR-0024-quantum-safe-cryptography-encryption-at-rest-and-column-field-encryption.md)). |
+| **NATS JetStream Cluster** | Go-native broker · `snet-messaging` · PQ Hybrid TLS 1.3 / mTLS + AES-256 disk enc (`R=3` cloud) | Tier 0 | Phase 1+ | Durable at-least-once event backbone hosting 9 streams (incl. Phase 3 `ECONOMY_EVENTS`) + `ECO_STATE` KV bucket; buffers events doubly encrypted on disk while Eco Modus tiers sleep. |
+| **PostgreSQL 19+ Flexible Server** | Managed PaaS · `snet-postgresql` · `sslmode=verify-full` + Managed HSM CMK Double Encryption | Tier 0 | Phase 1+ | Single managed cluster logically isolated into **9 ≥3NF acyclic column-/field-encrypted schemas** with 18 least-privilege roles (`<schema>_migrator` / `<schema>_app`, plus table-scoped `chat_*`/`stats_*` app roles), isolated Root KEKs, `REPACK (CONCURRENTLY)`, and zero cross-schema foreign keys ([`data-models.md`](../domain/data-models.md), [`ADR-0024`](ADR-0024-quantum-safe-cryptography-encryption-at-rest-and-column-field-encryption.md), [`ADR-0026`](ADR-0026-ingame-currency-love-pound-pricing-child-support-and-economy.md)). |
 | **SQLite Persistence Stores (4 Patterns)** | Pure-Go `modernc.org/sqlite` + `libs/crypto/sqlitevfs` + `ppenc-stream1` · `snet-simulation` / `snet-character-sheet` + CMK Azure Blob | Co-located with owners | Phase 3–4 | (1) Immutable `ML-DSA-65` & `SHA-384`-verified Read-Only Reference DBs (`mode=ro&immutable=1`), (2) `sqlitevfs`-encrypted Writable CMK `StatefulSet` PVC WAL DBs, (3) Archive-retained per-female `egg_reserve_<uuid>.sqlite.enc` (ML-KEM-1024-wrapped DEK), (4) Ephemeral TTL per-ejaculation `ejaculation_<uuid>.sqlite.enc` (instant crypto-shredding). |
 
 ### 3.3 Inter-Container Communication & Transactional Event Streams
 
 1. **Synchronous Internal RPC (`mTLS gRPC / Protobuf`, [`ADR-0005`](ADR-0005-shared-grpc-protobuf-contracts.md)):** Used for request/response queries, synchronous RBAC verification (`user-admin.AuthorizationService`), parallel character-sheet fan-out (`sheet-aggregator` → `attr-*`), biostatistics fan-out (`stats-aggregator` → `stats-*`), temporal reconstruction (`character-registry.GetCharacterStateAtSimTick`), and atomic pair/window locking.
-2. **Asynchronous Event Backbone (`NATS JetStream` + Transactional Outbox, [`docs/SETUP.md` §3](../SETUP.md#stage-3--per-service-schema-migrations--nats-jetstream-streams)):** Every PostgreSQL state mutation writes an `EventEnvelope` (`libs/proto/princesspink/common/v1`) into its schema's `outbox_events` table in the same ACID transaction; an outbox relay publishes durably to one of **8 encrypted JetStream streams**:
+2. **Asynchronous Event Backbone (`NATS JetStream` + Transactional Outbox, [`docs/SETUP.md` §3](../SETUP.md#stage-3--per-service-schema-migrations--nats-jetstream-streams)):** Every PostgreSQL state mutation writes an `EventEnvelope` (`libs/proto/princesspink/common/v1`) into its schema's `outbox_events` table in the same ACID transaction; an outbox relay publishes durably to one of **9 encrypted JetStream streams**:
 
 | JetStream Stream | Subjects | Primary Producers | Primary Durable Consumers |
 | :--- | :--- | :--- | :--- |
-| **`USERS_GOVERNANCE`** | `user.>`, `group.>`, `eco.>`, `system.bootstrap.>` | `user-admin` | `frontend-gateway`, `frontend-chat` *(plus any `frontend-*` terminating `wss://` per `ADR-0022`)*, `eco-orchestrator`, `sim-clock`, `character-registry`, `gamification-service`, `stats-ingestor` |
+| **`USERS_GOVERNANCE`** | `user.>`, `group.>`, `eco.>`, `system.bootstrap.>` | `user-admin` | `frontend-gateway`, `frontend-chat` *(plus any `frontend-*` terminating `wss://` per `ADR-0022`)*, `eco-orchestrator`, `sim-clock`, `character-registry`, `economy-service`, `gamification-service`, `stats-ingestor` |
 | **`WEBSITE_EVENTS`** | `website.>` | `website-service` | `frontend-website` (in-memory HTML/ETag invalidation) |
 | **`CHAT_WORLD`** | `chat.world.*` | `chat-service`, `chat-world-registry` | `chat-service`, `website-service` |
 | **`CHAT_GROUP`** | `chat.group.*` | `chat-service` | `chat-service` |
 | **`CHAT_DM`** | `chat.dm.*` | `chat-service` | `chat-service` |
-| **`SIMULATION_LIFECYCLE`** | `sim.>`, `character.>`, `roleplay.>`, `gamification.>` | `sim-*`, `character-registry`, `gamification-service` | `sheet-aggregator`, `sim-*` workers, `gamification-service`, `stats-ingestor`, `website-service` |
+| **`SIMULATION_LIFECYCLE`** | `sim.>`, `character.>`, `roleplay.>`, `gamification.>` | `sim-*`, `character-registry`, `gamification-service` | `sheet-aggregator`, `economy-service`, `sim-*` workers, `gamification-service`, `stats-ingestor`, `website-service` |
+| **`ECONOMY_EVENTS`** *(Phase 3)* | `economy.>` | `economy-service` | `sheet-aggregator`, `frontend-sheets`, `frontend-gm` *(strictly NOT consumed by `stats-ingestor`)* |
 | **`STATISTICS_EVENTS`** | `stats.>` | `stats-ingestor`, `stats-aggregator` | `frontend-science`, `website-service` |
 | **`SYSADMIN_EVENTS`** | `sysadmin.>` | `sysadmin-service` | `frontend-sysadmin`, `observability` |
 
@@ -331,7 +336,7 @@ sequenceDiagram
     T1-->>Sci: Render Scientific Research Observatory UI
 ```
 
-**First-Run Bootstrap Separation (`ADR-0017`):** During initial deployment (Stages 3–6), no serving pod runs migrations or cross-subnet setup. Instead, each stateful container image executes short-lived `<service> migrate` and `<service> bootstrap` Kubernetes `Job`s strictly inside its own private subnet (`user-admin` → `snet-user-admin`, `website-service` → `snet-website`, `chat-world-registry`/`chat-service` → `snet-chat`, `character-registry`/`gamification-service` → `snet-character-sheet`, `sim-clock`/`sim-character-generator` → `snet-simulation`, `stats-ingestor` → `snet-statistics`, `sysadmin-service` → `snet-sysadmin`), followed by Stage 7 `SYSTEM_ADMIN` onboarding (`BOOTSTRAP_ONBOARDING_ONLY`) and Stage 8 `setup-verify`.
+**First-Run Bootstrap Separation (`ADR-0017`):** During initial deployment (Stages 3–6), no serving pod runs migrations or cross-subnet setup. Instead, each stateful container image executes short-lived `<service> migrate` and `<service> bootstrap` Kubernetes `Job`s strictly inside its own private subnet (`user-admin` → `snet-user-admin`, `website-service` → `snet-website`, `chat-world-registry`/`chat-service` → `snet-chat`, `character-registry`/`economy-service`/`gamification-service` → `snet-character-sheet`, `sim-clock`/`sim-character-generator` → `snet-simulation`, `stats-ingestor` → `snet-statistics`, `sysadmin-service` → `snet-sysadmin`), followed by Stage 7 `SYSTEM_ADMIN` onboarding (`BOOTSTRAP_ONBOARDING_ONLY`) and Stage 8 `setup-verify`.
 
 ---
 
@@ -687,7 +692,7 @@ Key compile-time guarantees highlighted above:
 | **Protobuf gRPC & NATS Event Contracts** | **[`libs/proto/`](../../libs/proto/buf.yaml)** (`common/v1`, `useradmin/v1`; promoted from Phase 0 `docs/api/proto/` per [`docs/api/README.md` §1.1](../api/README.md#11-phase-0--phase-1-single-source-of-truth-promotion-rule)) | `make proto-lint` (`STANDARD` + `COMMENTS`), `make proto-breaking` (`--against '.git#branch=main,subdir=libs/proto'`), `make proto-gen-check` |
 | **External HTTP / OpenAPI 3.1.0 Specs** | [`docs/api/openapi/edge-auth-groups-v1.yaml`](../api/openapi/edge-auth-groups-v1.yaml) (and Phase 2–5 domain specs indexed in [`docs/api/README.md`](../api/README.md)) | OpenAPI schema validation, RFC 9457 Problem Details compliance, Stage 8 `setup-verify` 6-page allow-list test |
 | **WebSocket Classification & Frame Contracts** | [`docs/api/websockets/websocket-contracts-v1.md`](../api/websockets/websocket-contracts-v1.md) (`USER_FACING` vs. `INTERNAL_DATA_TRANSFER`) | PR review against [`ADR-0022`](ADR-0022-websocket-website-ui-counterparts-and-internal-data-transfer.md), `ws_class` metric checks, integration handshake/revocation tests |
-| **PostgreSQL 19+ Physical DDL (8 Encrypted Schemas)** | [`docs/domain/data-models.md` §4–§5](../domain/data-models.md#5-authoritative-postgresql-19-schemas-by-bounded-context) (≥3NF, zero cycles, `uuidv7()`, `RETURNING OLD, NEW`, `REPACK (CONCURRENTLY)`, `encryption_keys`, Tier 1–3 AEAD & blind indexes) | Per-service `<service> migrate` Jobs, `make test-integration` (`postgres:19-alpine` Testcontainers), Stage 8 schema role-isolation & encryption probe |
+| **PostgreSQL 19+ Physical DDL (9 Encrypted Schemas)** | [`docs/domain/data-models.md` §4–§5](../domain/data-models.md#5-authoritative-postgresql-19-schemas-by-bounded-context) (≥3NF, zero cycles, `uuidv7()`, `RETURNING OLD, NEW`, `REPACK (CONCURRENTLY)`, `encryption_keys`, Tier 1–3 AEAD & blind indexes, incl. Phase 3 `economy.*`) | Per-service `<service> migrate` Jobs, `make test-integration` (`postgres:19-alpine` Testcontainers), Stage 8 schema role-isolation & encryption probe |
 | **SQLite Physical DDL (4 Encrypted Persistence Patterns)** | [`docs/domain/data-models.md` §6](../domain/data-models.md#6-local--artifact-sqlite-data-models-simulation--reference-context) (`sqlitevfs` + `ppenc-stream1` `egg_reserve`/`ejaculation`, `ML-DSA-65`-signed reference curves, encrypted writable WAL) | Stage 4 `ML-DSA-65` & `SHA-384` manifest verification, `make test-sim` (`//go:build simulation`), `CGO_ENABLED=0` `modernc.org/sqlite` build check |
 | **Go Code Quality, Safety & Compulsory Docs** | Root [`.golangci.yml`](../../.golangci.yml), [`qodana.yaml`](../../qodana.yaml), [`Makefile`](../../Makefile), [`AGENTS.md`](../../AGENTS.md) | `make check`, `make gosec`, `make doc`, `make qodana`, `make vuln`, `make docker-scan`, Linux-only `GOOS := linux` & `require-linux-host` guards (`ADR-0023`) |
 
