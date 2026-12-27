@@ -402,6 +402,68 @@ profile:
       enabled: true
     - inspection: GoContextTodo
       enabled: true
+    - inspection: CyclomaticComplexityInspection
+      enabled: true
+    - inspection: IgnoreFileDuplicateEntry
+      enabled: true
+    - inspection: EditorConfigDeprecatedDescriptor
+      enabled: true
+    - inspection: EditorConfigCharClassLetterRedundancy
+      enabled: true
+    - inspection: EditorConfigPatternRedundancy
+      enabled: true
+    - inspection: EditorConfigHeaderUniqueness
+      enabled: true
+    - inspection: EditorConfigEmptyHeader
+      enabled: true
+    - inspection: EditorConfigEmptySection
+      enabled: true
+    - inspection: EditorConfigRootDeclarationUniqueness
+      enabled: true
+    - inspection: EditorConfigEncoding
+      enabled: true
+    - inspection: EditorConfigVerifyByCore
+      enabled: true
+    - inspection: EditorConfigValueCorrectness
+      enabled: true
+    - inspection: EditorConfigReferenceCorrectness
+      enabled: true
+    - inspection: EditorConfigNoMatchingFiles
+      enabled: true
+    - inspection: EditorConfigValueUniqueness
+      enabled: true
+    - inspection: EditorConfigPartialOverride
+      enabled: true
+    - inspection: EditorConfigShadowedOption
+      enabled: true
+    - inspection: EditorConfigShadowingOption
+      enabled: true
+    - inspection: EditorConfigOptionRedundancy
+      enabled: true
+    - inspection: EditorConfigWildcardRedundancy
+      enabled: true
+    - inspection: EditorConfigMissingRequiredDeclaration
+      enabled: true
+    - inspection: EditorConfigSpaceInHeader
+      enabled: true
+    - inspection: EditorConfigNumerousWildcards
+      enabled: true
+    - inspection: EditorConfigUnexpectedComma
+      enabled: true
+    - inspection: EditorConfigPairAcceptability
+      enabled: true
+    - inspection: EditorConfigRootDeclarationCorrectness
+      enabled: true
+    - inspection: EditorConfigListAcceptability
+      enabled: true
+    - inspection: EditorConfigKeyCorrectness
+      enabled: true
+    - inspection: EditorConfigPatternEnumerationRedundancy
+      enabled: true
+    - inspection: EditorConfigCharClassRedundancy
+      enabled: true
+    - inspection: EditorConfigUnusedDeclaration
+      enabled: true
     # Keep ALL-group exclusions last so they override every enabled inspection
     # (including the compulsory ADR-0014 doc inspections and the additional
     # Go/SQL inspections above) and exclude all generated Protobuf/Go code.
