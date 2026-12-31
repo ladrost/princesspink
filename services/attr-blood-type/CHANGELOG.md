@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-31
+
+### Security
+
+- Upgraded indirect dependency `github.com/jackc/pgx/v5` from `v5.13.0` to `v5.14.1` to remediate `CVE-2026-160082` flagged by Qodana for Go.
+
 ## [0.1.0] - 2026-12-24
 
 ### Added
@@ -21,5 +27,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Anti-spoiler `REALISTIC_FOG` gating guarantees unconfirmed sensitized and unsensitized `Rh-` female states produce indistinguishable player-visible outputs prior to clinical confirmation, masks subclinical `CONCEIVED` prenatal blood typing, and ignores future pregnancy records beyond `sim_tick`.
 - Stateless zero-DB architecture enforcing mandatory cloud Post-Quantum Hybrid TLS 1.3 / mTLS (`libs/config`, `libs/proto/grpcutil`), strict RFC 9562 non-nil UUIDv7 and Mendelian validation, and zero-PII structured logging (`libs/logging`) with low-cardinality Prometheus metrics (`libs/telemetry`).
 
-[Unreleased]: https://github.com/ladrost/princesspink/compare/attr-blood-type/v0.1.0...HEAD
+[Unreleased]: https://github.com/ladrost/princesspink/compare/attr-blood-type/v0.1.1...HEAD
+[0.1.1]: https://github.com/ladrost/princesspink/compare/attr-blood-type/v0.1.0...attr-blood-type/v0.1.1
 [0.1.0]: https://github.com/ladrost/princesspink/releases/tag/attr-blood-type/v0.1.0

@@ -8,6 +8,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 <!-- Move entries into a dated release section when bumping services/user-admin/VERSION. -->
 
+## [0.2.2] - 2026-12-31
+
+### Security
+
+- Upgraded `github.com/jackc/pgx/v5` from `v5.13.0` to `v5.14.1` (and indirect `github.com/jackc/puddle/v2` from `v2.2.3` to `v2.2.4`) to remediate `CVE-2026-160082` flagged by Qodana for Go.
+
 ## [0.2.1] - 2026-12-22
 
 ### Changed
@@ -81,7 +87,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - Enforced strict public `/auth/sign-up` `RegistrationRole` restriction (`PLAYER` | `SCIENTIST` only, auditing `REGISTRATION_PRIVILEGE_REJECTED`), `SYSTEM_ADMIN` hard single-role exclusivity, sealed first-run setup (`user_admin.system_state` + `BOOTSTRAP_ONBOARDING_ONLY` + `BOOTSTRAP_REPLAY_REJECTED`), peer `GAME_MASTER` promotion, `active_gm_count == 0` initial GM nomination, GM revocation, immediate `user.session.revoked` / `user.banned` revocation, `AuthorizationService` fresh `<= 5 min` MFA step-up checks, zero-PII structural audit sanitization (`SanitizeAuditEntry`), and Post-Quantum Hybrid TLS 1.3 / mTLS fail-fast cloud configuration (`ADR-0010`, `ADR-0012`, `ADR-0015`, `ADR-0016`, `ADR-0024`).
 
-[Unreleased]: https://github.com/ladrost/princesspink/compare/user-admin/v0.2.1...HEAD
+[Unreleased]: https://github.com/ladrost/princesspink/compare/user-admin/v0.2.2...HEAD
+[0.2.2]: https://github.com/ladrost/princesspink/compare/user-admin/v0.2.1...user-admin/v0.2.2
 [0.2.1]: https://github.com/ladrost/princesspink/releases/tag/user-admin/v0.2.1
 [0.2.0]: https://github.com/ladrost/princesspink/compare/user-admin/v0.1.5...user-admin/v0.2.0
 [0.1.5]: https://github.com/ladrost/princesspink/releases/tag/user-admin/v0.1.5
