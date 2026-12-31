@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-31
+
+### Security
+
+- Upgraded indirect dependency `github.com/jackc/pgx/v5` from `v5.13.0` to `v5.14.1` to remediate `CVE-2026-160082` flagged by Qodana for Go.
+
 ## [0.1.0] - 2026-12-24
 
 ### Added
@@ -20,5 +26,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Defense-in-depth future-date masking preventing scheduled `date_of_death > sim_date`, future `date_of_birth > sim_date`, or future `conceived_at_sim > sim_time` values from leaking into scalar values, summaries, or `structured_payload`, paired with `REALISTIC_FOG` filtering for subclinical `CONCEIVED` gestational precision.
 - Stateless zero-DB architecture enforcing mandatory cloud Post-Quantum Hybrid TLS 1.3 / mTLS (`libs/config`, `libs/proto/grpcutil`), strict RFC 9562 non-nil UUIDv7 and calendar-date validation, and zero-PII structured logging (`libs/logging`) with low-cardinality Prometheus metrics (`libs/telemetry`).
 
-[Unreleased]: https://github.com/ladrost/princesspink/compare/attr-biological-age/v0.1.0...HEAD
+[Unreleased]: https://github.com/ladrost/princesspink/compare/attr-biological-age/v0.1.1...HEAD
+[0.1.1]: https://github.com/ladrost/princesspink/compare/attr-biological-age/v0.1.0...attr-biological-age/v0.1.1
 [0.1.0]: https://github.com/ladrost/princesspink/releases/tag/attr-biological-age/v0.1.0

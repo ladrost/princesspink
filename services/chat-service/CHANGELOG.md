@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.1.6] - 2026-12-31
+
+### Security
+
+- Upgraded `github.com/jackc/pgx/v5` from `v5.13.0` to `v5.14.1` (and indirect `github.com/jackc/puddle/v2` from `v2.2.3` to `v2.2.4`) to remediate `CVE-2026-160082` flagged by Qodana for Go.
+
 ## [0.1.5] - 2026-12-22
 
 ### Changed
@@ -48,7 +54,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - Isolated `CHAT_KEK_FILE` + `chat.encryption_keys` HPKE `ML-KEM-1024+P-384` DEK wrapping (`ADR-0024`), least-privilege `chat_service_app` table/RLS isolation, Group-GM moderation authorization (`AUTHORIZATION_ACTION_CHAT_MODERATE_GROUP`), and PII-scrubbed append-only `chat.moderation_logs` entries.
 
-[Unreleased]: https://github.com/ladrost/princesspink/compare/chat-service/v0.1.5...HEAD
+[Unreleased]: https://github.com/ladrost/princesspink/compare/chat-service/v0.1.6...HEAD
+[0.1.6]: https://github.com/ladrost/princesspink/compare/chat-service/v0.1.5...chat-service/v0.1.6
 [0.1.5]: https://github.com/ladrost/princesspink/releases/tag/chat-service/v0.1.5
 [0.1.4]: https://github.com/ladrost/princesspink/compare/chat-service/v0.1.3...chat-service/v0.1.4
 [0.1.3]: https://github.com/ladrost/princesspink/compare/chat-service/v0.1.2...chat-service/v0.1.3

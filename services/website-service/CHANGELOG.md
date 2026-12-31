@@ -8,6 +8,12 @@ and this service adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ---
 ## [Unreleased]
 
+## [0.1.8] - 2026-12-31
+
+### Security
+
+- Upgraded `github.com/jackc/pgx/v5` from `v5.13.0` to `v5.14.1` (and indirect `github.com/jackc/puddle/v2` from `v2.2.3` to `v2.2.4`) to remediate `CVE-2026-160082` flagged by Qodana for Go.
+
 ## [0.1.7] - 2026-12-26
 
 ### Changed
@@ -62,7 +68,8 @@ and this service adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Synchronous `user-admin.AuthorizationService` RBAC + MFA enforcement, `/portal/*` encrypted snapshot buffering with bounded `errgroup` refresh and graceful stale fallback, `WEBSITE_EVENTS` transactional outbox relay, GDPR Art. 15/20 export collector, and `USERS_GOVERNANCE` Art. 17/19 erasure consumer.
 - Static multi-stage Linux container build (`Dockerfile`, `CGO_ENABLED=0`, `distroless/static-debian13:nonroot`).
 
-[Unreleased]: https://github.com/ladrost/princesspink/compare/website-service/v0.1.7...HEAD
+[Unreleased]: https://github.com/ladrost/princesspink/compare/website-service/v0.1.8...HEAD
+[0.1.8]: https://github.com/ladrost/princesspink/compare/website-service/v0.1.7...website-service/v0.1.8
 [0.1.7]: https://github.com/ladrost/princesspink/releases/tag/website-service/v0.1.7
 [0.1.6]: https://github.com/ladrost/princesspink/releases/tag/website-service/v0.1.6
 [0.1.5]: https://github.com/ladrost/princesspink/compare/website-service/v0.1.4...website-service/v0.1.5
