@@ -8,6 +8,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 <!-- Move entries into a dated release section when bumping libs/proto/VERSION. -->
 
+## [0.2.7] - 2026-12-31
+
+### Security
+
+- Upgraded indirect dependency `github.com/jackc/pgx/v5` from `v5.13.0` to `v5.14.1` to remediate `CVE-2026-160082` flagged by Qodana for Go.
+
 ## [0.2.6] - 2026-12-22
 
 ### Added
@@ -88,9 +94,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Promoted `buf`-governed Protobuf schemas (`princesspink.common.v1` and `princesspink.useradmin.v1` including `AuthService`, `UserService`, `GdprService`, `RoleGovernanceService`, `EcoPolicyService`, `GroupService`, `AuthorizationService`, and strictly non-PII `USERS_GOVERNANCE` events) with committed Go stubs under `gen/go/`.
 - Shared `grpcutil` server/client factories enforcing cloud Post-Quantum Hybrid mTLS (`TLS 1.3`, rejecting `insecure.NewCredentials()` and classical-only curve overrides), `otelgrpc` / `grpclog` interceptors, correlation/version metadata propagation, panic recovery, default client call deadlines, `grpc.health.v1.Health` drain hooks, `local`/`dev`-only reflection, and compulsory `ADR-0014` docs with runnable `Example*` tests.
 
-[Unreleased]: https://github.com/ladrost/princesspink/compare/libs/proto/v0.2.6...HEAD
-[0.2.6]:
-(https://github.com/ladrost/princesspink/compare/libs/proto/v0.2.5...libs/proto/v0.2.6)
+[Unreleased]: https://github.com/ladrost/princesspink/compare/libs/proto/v0.2.7...HEAD
+[0.2.7]: https://github.com/ladrost/princesspink/compare/libs/proto/v0.2.6...libs/proto/v0.2.7
+[0.2.6]: https://github.com/ladrost/princesspink/compare/libs/proto/v0.2.5...libs/proto/v0.2.6
 [0.2.5]: https://github.com/ladrost/princesspink/compare/libs/proto/v0.2.4...libs/proto/v0.2.5
 [0.2.4]: https://github.com/ladrost/princesspink/compare/libs/proto/v0.2.3...libs/proto/v0.2.4
 [0.2.3]: https://github.com/ladrost/princesspink/compare/libs/proto/v0.2.2...libs/proto/v0.2.3

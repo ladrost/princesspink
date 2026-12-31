@@ -4,9 +4,9 @@ go 1.27.5
 
 require (
 	github.com/ladrost/princesspink/libs/config v0.1.4
-	github.com/ladrost/princesspink/libs/logging v0.1.7
-	github.com/ladrost/princesspink/libs/telemetry v0.1.7
-	github.com/ladrost/princesspink/libs/uuid v0.1.3
+	github.com/ladrost/princesspink/libs/logging v0.1.8
+	github.com/ladrost/princesspink/libs/telemetry v0.1.8
+	github.com/ladrost/princesspink/libs/uuid v0.1.4
 	go.opentelemetry.io/otel v1.48.0
 	go.opentelemetry.io/otel/sdk v1.48.0
 	go.opentelemetry.io/otel/trace v1.48.0
@@ -22,7 +22,7 @@ require (
 	github.com/go-logr/stdr v1.2.2 // indirect
 	github.com/google/uuid v1.6.0 // indirect
 	github.com/grpc-ecosystem/grpc-gateway/v2 v2.34.0 // indirect
-	github.com/jackc/pgx/v5 v5.13.0 // indirect
+	github.com/jackc/pgx/v5 v5.14.1 // indirect
 	github.com/munnerz/goautoneg v0.0.0-20191010083416-a7dc8b61c822 // indirect
 	github.com/pandatix/go-abnf v0.5.5 // indirect
 	github.com/prometheus/client_golang v1.25.0 // indirect
