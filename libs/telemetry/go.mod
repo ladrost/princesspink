@@ -3,7 +3,7 @@ module github.com/ladrost/princesspink/libs/telemetry
 go 1.27.5
 
 require (
-	github.com/gin-gonic/gin v1.12.0
+	github.com/gin-gonic/gin v1.13.0
 	github.com/ladrost/princesspink/libs/config v0.1.4
 	github.com/nats-io/nats.go v1.56.0
 	github.com/prometheus/client_golang v1.25.0
