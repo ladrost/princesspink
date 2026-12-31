@@ -8,6 +8,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 <!-- Move entries into a dated release section when bumping libs/logging/VERSION. -->
 
+## [0.1.8] - 2026-12-31
+
+### Security
+
+- Upgraded `github.com/gin-gonic/gin` from `v1.12.0` to `v1.13.0` to remediate `CVE-2026-160081` flagged by Qodana for Go.
+- Upgraded indirect dependency `github.com/jackc/pgx/v5` from `v5.13.0` to `v5.14.1` to remediate `CVE-2026-160082` flagged by Qodana for Go.
+
 ## [0.1.7] - 2026-12-22
 
 ### Changed
@@ -58,7 +65,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Initial Phase 1 release of `github.com/ladrost/princesspink/libs/logging` (`libs/logging/v0.1.0`; `P1-04`/`#105`, `P1-25`, `ADR-0003`).
 - Stdlib `log/slog` JSON stdout logger (`New`, `*slog.LevelVar`) with cloud text-format rejection (`ErrCloudTextFormatForbidden`), `ContextHandler` attaching `trace_id`/`span_id` and typed `libs/uuid` domain identifiers (`correlation_id`, `user_uuid`, `group_id`, `character_uuid`, `world_server_id`), unconditional `ReplaceAttr` PII/secret redaction (`[REDACTED]`), race-safe `NewTestLogger`, focused transport subpackages (`ginlog`, `grpclog`, `natslog`), and compulsory `ADR-0014` docs with runnable `Example*` tests.
 
-[Unreleased]: https://github.com/ladrost/princesspink/compare/libs/logging/v0.1.7...HEAD
+[Unreleased]: https://github.com/ladrost/princesspink/compare/libs/logging/v0.1.8...HEAD
+[0.1.8]: https://github.com/ladrost/princesspink/compare/libs/logging/v0.1.7...libs/logging/v0.1.8
 [0.1.7]: https://github.com/ladrost/princesspink/compare/libs/logging/v0.1.6...libs/logging/v0.1.7
 [0.1.6]: https://github.com/ladrost/princesspink/compare/libs/logging/v0.1.5...libs/logging/v0.1.6
 [0.1.5]: https://github.com/ladrost/princesspink/compare/libs/logging/v0.1.4...libs/logging/v0.1.5
