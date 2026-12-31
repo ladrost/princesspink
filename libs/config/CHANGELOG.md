@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 <!-- Move entries into a dated release section when bumping libs/config/VERSION. -->
 
+- adjusted version in README.md 
+
 ## [0.1.4] - 2026-12-22
 
 ### Added
