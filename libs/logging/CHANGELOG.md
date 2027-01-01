@@ -8,6 +8,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 <!-- Move entries into a dated release section when bumping libs/logging/VERSION. -->
 
+### Changed
+- Updated LICENSE
+
 ## [0.1.8] - 2026-12-31
 
 ### Security
