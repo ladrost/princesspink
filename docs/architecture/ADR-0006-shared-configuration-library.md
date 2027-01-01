@@ -13,7 +13,7 @@
 Every PrincessPink microservice runs across multiple environments—local developer machines, Docker Compose / `kind`, GitHub Actions CI, and **Azure Kubernetes Service (AKS)** (`dev`, `staging`, `prod`)—and integrates with shared platform infrastructure:
 
 - **Azure Database for PostgreSQL Flexible Server (19+)** with Microsoft Entra ID / `SCRAM-SHA-256` authentication and auto-scaling `worker` I/O (`io_min_workers` / `io_max_workers`; [ADR-0001](ADR-0001-minimum-postgresql-version.md)).
-- **Azure Key Vault / Managed HSM + Secrets Store CSI Driver**, which mounts database credentials, `ML-DSA-65`/`Ed25519` JWT signing keys, per-bounded-context KEKs/DEKs (`ADR-0024`), and TLS/mTLS certificates as **files** inside AKS pods (Concept §6.2).
+- **Azure Key Vault Premium (FIPS 140-3 Level 3 HSM-backed keys) + Secrets Store CSI Driver**, which mounts database credentials, `ML-DSA-65`/`Ed25519` JWT signing keys, per-bounded-context KEKs/DEKs (`ADR-0024`), and TLS/mTLS certificates as **files** inside AKS pods (Concept §6.2).
 - **NATS JetStream**, **OpenTelemetry Collector**, **SQLite** database paths (read-only reference DBs, writable `StatefulSet` PVCs, Egg-Reserve and Ejaculation artifact storage), and build-time service versions (`VERSION`, `Commit`, `BuildDate`).
 
 At the same time, Concept §4.4 requires a strict separation between **operational runtime configuration** (ports, timeouts, endpoints, secrets) and **versioned scientific simulation parameters** (e.g., luteal phase distributions, mutation rates, receptor-binding thresholds).
