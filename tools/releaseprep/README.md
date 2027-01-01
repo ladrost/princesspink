@@ -1,7 +1,7 @@
 # `tools/releaseprep` — Multi-Module Release Preparation & Verification CLI
 
 - **Module Path:** `github.com/ladrost/princesspink/tools/releaseprep`
-- **Module Version:** [`VERSION`](VERSION) (`0.1.0`, release tag format `tools/releaseprep/v<VERSION>`)
+- **Module Version:** [`VERSION`](VERSION) (`0.1.1`, release tag format `tools/releaseprep/v<VERSION>`)
 - **Changelog:** [`CHANGELOG.md`](CHANGELOG.md)
 - **Go Baseline:** Go 1.27.5+ (standalone Go module verified with `GOWORK=off`; zero third-party dependencies; Linux-only static `GOOS=linux` `CGO_ENABLED=0` binaries per [`ADR-0011`](../../docs/architecture/ADR-0011-go-as-sole-programming-language.md) & [`ADR-0023`](../../docs/architecture/ADR-0023-linux-binaries-only-for-dev-test-and-prod.md))
 - **License:** [BSD-3-Clause](LICENSE)

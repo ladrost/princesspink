@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed
+- Updated LICENSE
 - Changed README.md due to adding gosec to quality gate
 
 <!-- Move entries into a dated release section when bumping libs/crypto/VERSION. -->
