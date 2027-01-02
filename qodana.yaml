@@ -193,13 +193,14 @@ profile:
         # Main binary build-metadata vars injected via Makefile `-ldflags -X`
         # in services/attr-biological-age, services/attr-blood-type,
         # services/attr-height, services/attr-weight, services/attr-heart-health,
-        # and services/attr-waking-heart-rate.
+        # services/attr-waking-heart-rate, and services/attr-muscle-condition.
         - "services/attr-biological-age/cmd/attr-biological-age/main.go"
         - "services/attr-blood-type/cmd/attr-blood-type/main.go"
         - "services/attr-height/cmd/attr-height/main.go"
         - "services/attr-weight/cmd/attr-weight/main.go"
         - "services/attr-heart-health/cmd/attr-heart-health/main.go"
         - "services/attr-waking-heart-rate/cmd/attr-waking-heart-rate/main.go"
+        - "services/attr-muscle-condition/cmd/attr-muscle-condition/main.go"
     # Idiomatic Go value types (like stdlib time.Time / netip.Addr) must define
     # value receivers for String/LogValue/Value/Marshal* and pointer receivers
     # for Scan/Unmarshal*.
