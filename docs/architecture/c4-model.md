@@ -1,10 +1,10 @@
 # PrincessPink — C4 Architecture Model (Levels 1–4)
 
-- **Status:** Authoritative Specification *(Phase 0 Complete — Gate 2 / Issue `#49`, Reconciled via Phase 0 Exit Audit `#54`, Amended `2026-12-05` via `#128` / `P1-81` for PG 19+ & [`ADR-0024`](ADR-0024-quantum-safe-cryptography-encryption-at-rest-and-column-field-encryption.md), Amended `2026-12-26` for the Love Pound In-Game Economy `economy-service` / `economy.*` / `attr-wallet-balance` per [`ADR-0026`](ADR-0026-ingame-currency-love-pound-pricing-child-support-and-economy.md); Wave 1B `P1-09` [`#109`], `libs/crypto` `P1-20` [`#131`] & PQ TLS/PG 19+ Hardening `P1-21` [`#132`] Reconciled `2026-12-06`)*
-- **Last Updated:** 2026-12-26
+- **Status:** Authoritative Specification *(Phase 0 Complete — Gate 2 / Issue `#49`, Reconciled via Phase 0 Exit Audit `#54`, Amended `2026-12-05` via `#128` / `P1-81` for PG 19+ & [`ADR-0024`](ADR-0024-quantum-safe-cryptography-encryption-at-rest-and-column-field-encryption.md), Amended `2026-12-26` for the Love Pound In-Game Economy `economy-service` / `economy.*` / `attr-wallet-balance` per [`ADR-0026`](ADR-0026-ingame-currency-love-pound-pricing-child-support-and-economy.md), Amended `2027-01-02` for fractioned character life segments, fixed-`T_sim` non-aging standalone runs & irreversible post-death gap decisions per [`ADR-0027`](ADR-0027-fractioned-character-life-segments-and-standalone-timeline-semantics.md); Wave 1B `P1-09` [`#109`], `libs/crypto` `P1-20` [`#131`] & PQ TLS/PG 19+ Hardening `P1-21` [`#132`] Reconciled `2026-12-06`)*
+- **Last Updated:** 2027-01-02
 - **License:** [BSD-3-Clause](../../LICENSE)
 - **Companion System Context & Infrastructure Strategy:** [`docs/architecture/system-context.md`](system-context.md)
-- **Authoritative References:** [`docs/Concept.md`](../Concept.md), [`docs/domain/data-models.md`](../domain/data-models.md), [`docs/api/README.md`](../api/README.md), [`docs/api/websockets/websocket-contracts-v1.md`](../api/websockets/websocket-contracts-v1.md), [`docs/SETUP.md`](../SETUP.md), [`docs/ROADMAP.md`](../ROADMAP.md), [`AGENTS.md`](../../AGENTS.md), [`ADR-0001`](ADR-0001-minimum-postgresql-version.md)–[`ADR-0026`](ADR-0026-ingame-currency-love-pound-pricing-child-support-and-economy.md)
+- **Authoritative References:** [`docs/Concept.md`](../Concept.md), [`docs/domain/data-models.md`](../domain/data-models.md), [`docs/api/README.md`](../api/README.md), [`docs/api/websockets/websocket-contracts-v1.md`](../api/websockets/websocket-contracts-v1.md), [`docs/SETUP.md`](../SETUP.md), [`docs/ROADMAP.md`](../ROADMAP.md), [`AGENTS.md`](../../AGENTS.md), [`ADR-0001`](ADR-0001-minimum-postgresql-version.md)–[`ADR-0027`](ADR-0027-fractioned-character-life-segments-and-standalone-timeline-semantics.md)
 
 ---
 
@@ -447,14 +447,14 @@ flowchart TB
     Callers["frontend-sheets / frontend-gm / portrait-renderer / sim-* (mTLS gRPC)"]
 
     subgraph SA["[Container: sheet-aggregator] (Tier 2A · Zero DB Creds)"]
-        Cache["[Component: ViewerPartitionedCache]<br/>Keyed by (character_uuid, sim_tick, viewer_user_id);<br/>Long-Lived Immutable Cache + Reappearance-Window Invalidation"]
+        Cache["[Component: ViewerPartitionedCache]<br/>Keyed by (character_uuid, sim_tick, viewer_user_id);<br/>Segment-Scoped Immutable Cache + Segment/Pregnancy Invalidation"]
         FanOut["[Component: ErrgroupFanoutOrchestrator]<br/>Bounded Parallel gRPC Calls with Per-Call Deadlines<br/>& Graceful Degradation Markers"]
-        Fog["[Component: DiscoveryModeFilter]<br/>Applies REALISTIC_FOG vs. CLINICAL_TRANSPARENT<br/>& Signals is_immutable_replay UI Lock"]
+        Fog["[Component: DiscoveryModeFilter]<br/>Applies REALISTIC_FOG (incl. Earlier-Era Death Masking)<br/>& Signals is_immutable_replay / is_projected_unsimulated"]
     end
 
     subgraph CR["[Container: character-registry] (Tier 2B · Sole Writer of character_registry.*)"]
-        Ledger["[Component: TemporalLedgerEngine]<br/>Append-Only character_attribute_history,<br/>GetCharacterStateAtSimTick (Pregnancy Precedence),<br/>REPLAY_IMMUTABLE Guard & §2.8.3 Pregnancy Allow-List"]
-        WinVal["[Component: BiologicalWindowValidator]<br/>Canonical-UUID FOR UPDATE Locks:<br/>ValidateSimulationPairAndTimelines (2-Char & Timelines)<br/>& 6-Gate ValidateFemaleBiologicalWindow"]
+        Ledger["[Component: TemporalLedgerEngine]<br/>Disjoint character_simulated_segments (GiST),<br/>3-Regime GetCharacterStateAtSimTick (Pure Gap Projection),<br/>Irreversible post_death_gap_decision & §2.8.3 Pregnancy Allow-List"]
+        WinVal["[Component: BiologicalWindowValidator]<br/>Canonical-UUID FOR UPDATE Locks:<br/>Fixed-T_sim Non-Aging ValidateSimulationPairAndTimelines<br/>& 6-Gate Full-Lifespan ValidateFemaleBiologicalWindow"]
         LinACL["[Component: LineageProjectionEngine (ACL)]<br/>Bounded PG 19 WITH RECURSIVE ... CYCLE / SQL-PGQ DAG;<br/>Compile-Time oneof OwnedLineageNode vs.<br/>3-Field RedactedLineageNode(uuid, name, dob)"]
         Xfer["[Component: TransferCoordinator]<br/>GIFT/REQUEST, Dual Acceptance CHECK,<br/>Lazy 7d UTC Expiry + 3x Prolongation,<br/>GM Reversal (IN_GROUP Active Only) & Archive Sealing"]
         DesireOv["[Component: GroupDesireCheckpointStore]<br/>Isolates REPLAY_IMMUTABLE Encounter DP Depletion<br/>Without Mutating Canonical History (ADR-0020)"]
