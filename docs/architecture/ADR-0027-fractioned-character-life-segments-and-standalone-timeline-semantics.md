@@ -83,10 +83,10 @@ stateDiagram-v2
     [*] --> NOT_APPLICABLE : Character born or generated (LIVE_SIMULATING)
 
     NOT_APPLICABLE --> NOT_APPLICABLE : Prenatal loss OR reaches date_of_death with U(C) == empty -> life_simulation_status = COMPLETED
-    NOT_APPLICABLE --> PENDING : Reaches date_of_death while unsimulated gaps U(C) != empty (date_of_death locked; gap starts held)
+    NOT_APPLICABLE --> PENDING : Reaches date_of_death while unsimulated gaps U(C) != empty (date_of_death locked - gap starts held)
 
     PENDING --> LOCK_LIFE_FINAL : Owning Player confirms irreversible LOCK_LIFE_FINAL via Attention Dialog -> life_simulation_status = COMPLETED (gaps permanently closed)
-    PENDING --> ALLOW_GAP_SIMULATION : Owning Player confirms irreversible ALLOW_GAP_SIMULATION via Attention Dialog -> gaps unlocked; auto-COMPLETED once U(C) == empty
+    PENDING --> ALLOW_GAP_SIMULATION : Owning Player confirms irreversible ALLOW_GAP_SIMULATION via Attention Dialog -> gaps unlocked - auto-COMPLETED once U(C) == empty
 
     LOCK_LIFE_FINAL --> [*] : Permanently Sealed (DB Trigger + gRPC Reject Any Change)
     ALLOW_GAP_SIMULATION --> [*] : Permanently Sealed (DB Trigger + gRPC Reject Any Change)
